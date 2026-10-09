@@ -1,113 +1,123 @@
 // test_autopilot_core.cpp — 核心集成（对应开发文档 §5 + P9 整改回归）
-#include "autopilot_core.hpp"
+#include "autopilot_core.h"
 #include <gtest/gtest.h>
 #include <algorithm>
-using namespace ar;
+#include <cmath>
 
 TEST(AutopilotCore, DefaultModeIsManual) {
-    AutopilotCore ap;
-    EXPECT_EQ(ap.mode(), Mode::MANUAL);
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
+    EXPECT_EQ(autopilot_core_mode(&ap), AP_MODE_MANUAL);
 }
 
 TEST(AutopilotCore, ManualPassesRudderThrough) {
-    AutopilotCore ap;
-    ap.setMode(Mode::MANUAL);
-    SensorInput s{0, 0, 7.5, 10, 0};
-    EXPECT_NEAR(ap.step(s, 0.02), 7.5, 1e-9);
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
+    autopilot_core_set_mode(&ap, AP_MODE_MANUAL);
+    sensor_input_t s = {0, 0, 7.5, 10, 0};
+    EXPECT_NEAR(autopilot_core_step(&ap, &s, 0.02), 7.5, 1e-9);
 }
 
 TEST(AutopilotCore, AutoHeadingProducesNonzeroRudder) {
-    AutopilotCore ap;
-    ap.setMode(Mode::AUTO_HEADING);
-    ap.setHeadingRef(30.0);
-    SensorInput s{0, 0, 0, 10, 0};
-    double cmd = ap.step(s, 0.02);
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
+    autopilot_core_set_mode(&ap, AP_MODE_AUTO_HEADING);
+    autopilot_core_set_heading_ref(&ap, 30.0);
+    sensor_input_t s = {0, 0, 0, 10, 0};
+    double cmd = autopilot_core_step(&ap, &s, 0.02);
     EXPECT_GT(std::abs(cmd), 0.0);
 }
 
 TEST(AutopilotCore, SetModeResetsState) {
     // P9 整改：切模式应清理状态
-    AutopilotCore ap;
-    ap.setMode(Mode::AUTO_HEADING);
-    ap.setHeadingRef(30.0);
-    SensorInput s{0, 0, 0, 10, 0};
-    for (int k = 0; k < 50; ++k) ap.step(s, 0.02);  // 累积状态
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
+    autopilot_core_set_mode(&ap, AP_MODE_AUTO_HEADING);
+    autopilot_core_set_heading_ref(&ap, 30.0);
+    sensor_input_t s = {0, 0, 0, 10, 0};
+    for (int k = 0; k < 50; ++k) autopilot_core_step(&ap, &s, 0.02);  // 累积状态
     // 切回 MANUAL 再切 AUTO_HEADING，PD 状态应被清
-    ap.setMode(Mode::MANUAL);
-    ap.setMode(Mode::AUTO_HEADING);
-    ap.setHeadingRef(30.0);
-    double cmd = ap.step(s, 0.02);  // 首拍，应从 0 基准开始
+    autopilot_core_set_mode(&ap, AP_MODE_MANUAL);
+    autopilot_core_set_mode(&ap, AP_MODE_AUTO_HEADING);
+    autopilot_core_set_heading_ref(&ap, 30.0);
+    double cmd = autopilot_core_step(&ap, &s, 0.02);  // 首拍，应从 0 基准开始
     // 首拍舵速限幅：cmd 应 ≤ 0.2°（从 prevOut=0 起算）
     EXPECT_LE(std::abs(cmd), 0.2 + 1e-9);
 }
 
 TEST(AutopilotCore, HoldFreezesLastRudder) {
     // P9 整改：HOLD 保持上一拍舵角，而非输出 0
-    AutopilotCore ap;
-    ap.setMode(Mode::AUTO_HEADING);
-    ap.setHeadingRef(30.0);
-    SensorInput s{0, 0, 0, 10, 0};
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
+    autopilot_core_set_mode(&ap, AP_MODE_AUTO_HEADING);
+    autopilot_core_set_heading_ref(&ap, 30.0);
+    sensor_input_t s = {0, 0, 0, 10, 0};
     double lastCmd = 0;
-    for (int k = 0; k < 100; ++k) { lastCmd = ap.step(s, 0.02); }
+    for (int k = 0; k < 100; ++k) { lastCmd = autopilot_core_step(&ap, &s, 0.02); }
     // 切 HOLD
-    ap.setMode(Mode::HOLD);
-    double holdCmd = ap.step(s, 0.02);
+    autopilot_core_set_mode(&ap, AP_MODE_HOLD);
+    double holdCmd = autopilot_core_step(&ap, &s, 0.02);
     EXPECT_NEAR(holdCmd, lastCmd, 1e-9);  // 冻结上一拍
 }
 
 TEST(AutopilotCore, HoldThenManualClears) {
-    AutopilotCore ap;
-    ap.setMode(Mode::AUTO_HEADING);
-    ap.setHeadingRef(30.0);
-    SensorInput s{0, 0, 0, 10, 0};
-    for (int k = 0; k < 50; ++k) ap.step(s, 0.02);
-    ap.setMode(Mode::HOLD);
-    ap.step(s, 0.02);
-    ap.setMode(Mode::MANUAL);
-    SensorInput s2{0, 0, 5.0, 10, 0};
-    EXPECT_NEAR(ap.step(s2, 0.02), 5.0, 1e-9);  // MANUAL 透传
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
+    autopilot_core_set_mode(&ap, AP_MODE_AUTO_HEADING);
+    autopilot_core_set_heading_ref(&ap, 30.0);
+    sensor_input_t s = {0, 0, 0, 10, 0};
+    for (int k = 0; k < 50; ++k) autopilot_core_step(&ap, &s, 0.02);
+    autopilot_core_set_mode(&ap, AP_MODE_HOLD);
+    autopilot_core_step(&ap, &s, 0.02);
+    autopilot_core_set_mode(&ap, AP_MODE_MANUAL);
+    sensor_input_t s2 = {0, 0, 5.0, 10, 0};
+    EXPECT_NEAR(autopilot_core_step(&ap, &s2, 0.02), 5.0, 1e-9);  // MANUAL 透传
 }
 
 TEST(AutopilotCore, HighSpeedDisablesTuner) {
-    AutopilotCore ap;
-    ap.setMode(Mode::AUTO_HEADING);
-    ap.setHeadingRef(0.0);
-    SensorInput s{0, 0, 0, 20.0, 0};  // 20 kn > 15 kn 去激活阈值
-    ap.step(s, 0.02);
-    EXPECT_FALSE(ap.tuner().enabled());
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
+    autopilot_core_set_mode(&ap, AP_MODE_AUTO_HEADING);
+    autopilot_core_set_heading_ref(&ap, 0.0);
+    sensor_input_t s = {0, 0, 0, 20.0, 0};  // 20 kn > 15 kn 去激活阈值
+    autopilot_core_step(&ap, &s, 0.02);
+    EXPECT_FALSE(autopilot_core_tuner(&ap)->enabled_);
 }
 
 TEST(AutopilotCore, LowSpeedEnablesTuner) {
-    AutopilotCore ap;
-    ap.setMode(Mode::AUTO_HEADING);
-    ap.setHeadingRef(0.0);
-    SensorInput s{0, 0, 0, 10.0, 0};  // 10 kn < 15 kn
-    ap.step(s, 0.02);
-    EXPECT_TRUE(ap.tuner().enabled());
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
+    autopilot_core_set_mode(&ap, AP_MODE_AUTO_HEADING);
+    autopilot_core_set_heading_ref(&ap, 0.0);
+    sensor_input_t s = {0, 0, 0, 10.0, 0};  // 10 kn < 15 kn
+    autopilot_core_step(&ap, &s, 0.02);
+    EXPECT_TRUE(autopilot_core_tuner(&ap)->enabled_);
 }
 
 TEST(AutopilotCore, ManeuverCompletesToAutoHeading) {
-    AutopilotCore ap;
-    auto legs = ManeuverSequencer::circles(15.0, 90.0);
-    ap.startManeuver(legs);
-    EXPECT_EQ(ap.mode(), Mode::AUTO_MANEUVER);
-    SensorInput s{0, 0, 0, 10, 0};
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
+    maneuver_leg_t legs[MANEUVER_SEQUENCER_MAX_LEGS];
+    const size_t nLegs = maneuver_sequencer_circles(legs, MANEUVER_SEQUENCER_MAX_LEGS, 15.0, 90.0);
+    autopilot_core_start_maneuver(&ap, legs, nLegs);
+    EXPECT_EQ(autopilot_core_mode(&ap), AP_MODE_AUTO_MANEUVER);
+    sensor_input_t s = {0, 0, 0, 10, 0};
     double hdg = 0.0;
     double prevCmd = 0.0, completionCmd = 0.0;
     bool gotCompletion = false;
-    for (int k = 0; k < 2000 && ap.mode() == Mode::AUTO_MANEUVER; ++k) {
+    for (int k = 0; k < 2000 && autopilot_core_mode(&ap) == AP_MODE_AUTO_MANEUVER; ++k) {
         s.headingDeg = hdg;
         s.rateDegS = 5.0;
         s.rudderDeg = prevCmd;  // 舵面跟随指令
         hdg += 5.0 * 0.02;
-        const double cmd = ap.step(s, 0.02);
-        if (ap.mode() == Mode::AUTO_HEADING && !gotCompletion) {
+        const double cmd = autopilot_core_step(&ap, &s, 0.02);
+        if (autopilot_core_mode(&ap) == AP_MODE_AUTO_HEADING && !gotCompletion) {
             completionCmd = cmd;      // 机动完成拍的输出
             gotCompletion = true;
         }
         prevCmd = cmd;
     }
-    EXPECT_EQ(ap.mode(), Mode::AUTO_HEADING);  // 完成后回到 AUTO_HEADING
+    EXPECT_EQ(autopilot_core_mode(&ap), AP_MODE_AUTO_HEADING);  // 完成后回到 AUTO_HEADING
     ASSERT_TRUE(gotCompletion);
     // P11 整改：完成拍必须输出 PD 闭环结果（经舵速限幅），而非 0 初始值瞬跳。
     // 本场景：完成时舵角 15°，完成拍 e=0 进入死区，输出限幅回中 15-0.2=14.8
@@ -119,35 +129,37 @@ TEST(AutopilotCore, ManeuverCompletesToAutoHeading) {
 // P11 整改回归：切入 AUTO_HEADING 的首拍以实际舵角为舵速限幅基准，
 //               舵令不得从 0° 爬升
 TEST(AutopilotCore, EnterAutoHeadingSeedsRudderBaseline) {
-    AutopilotCore ap;
-    ap.setMode(Mode::AUTO_HEADING);
-    ap.setHeadingRef(30.0);
-    SensorInput s{0, 0, 0, 10, 0};
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
+    autopilot_core_set_mode(&ap, AP_MODE_AUTO_HEADING);
+    autopilot_core_set_heading_ref(&ap, 30.0);
+    sensor_input_t s = {0, 0, 0, 10, 0};
     // 先把舵角指令跑到 10°（0.2°/拍 × 50 拍）
     double lastCmd = 0.0;
-    for (int k = 0; k < 50; ++k) lastCmd = ap.step(s, 0.02);
+    for (int k = 0; k < 50; ++k) lastCmd = autopilot_core_step(&ap, &s, 0.02);
     EXPECT_NEAR(lastCmd, 10.0, 1e-9);
     // HOLD 冻结舵角，实际舵面保持在 10°
-    ap.setMode(Mode::HOLD);
+    autopilot_core_set_mode(&ap, AP_MODE_HOLD);
     s.rudderDeg = 10.0;
-    ap.step(s, 0.02);
+    autopilot_core_step(&ap, &s, 0.02);
     // 切回 AUTO_HEADING：首拍输出应从 10° 基准出发（≤ ddMax·dt），而非从 0 爬升
-    ap.setMode(Mode::AUTO_HEADING);
-    const double cmd = ap.step(s, 0.02);
+    autopilot_core_set_mode(&ap, AP_MODE_AUTO_HEADING);
+    const double cmd = autopilot_core_step(&ap, &s, 0.02);
     EXPECT_NEAR(cmd, 10.0, 10.0 * 0.02 + 1e-9);
     EXPECT_GT(cmd, 1.0);  // 明确不在 0 附近
 }
 
 // P11 整改回归：ESC 基线建立后，扰动载波真实叠加到 PD 实际增益
 TEST(AutopilotCore, EscDitherReachesPdGainsAfterBaseline) {
-    AutopilotCore ap;
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
     // 加快载波便于观察（1 s 周期）
-    auto tp = ap.tuner().params();
+    auto_tuner_params_t tp = *auto_tuner_params(autopilot_core_tuner(&ap));
     tp.escFreq = 2.0 * M_PI;
-    ap.setTunerParams(tp);
-    ap.setMode(Mode::AUTO_HEADING);
-    ap.setHeadingRef(0.0);
-    SensorInput s{0, 0, 0, 10, 0};
+    autopilot_core_set_tuner_params(&ap, &tp);
+    autopilot_core_set_mode(&ap, AP_MODE_AUTO_HEADING);
+    autopilot_core_set_heading_ref(&ap, 0.0);
+    sensor_input_t s = {0, 0, 0, 10, 0};
 
     // 合成 Nomoto 数据驱动在线辨识：±25° Z 形（8/3 拍保持），K=0.2 T=8
     // 辨识器每 50 拍（1 s）采样一次，收敛后极点配置建立基线（Kp≈1.6）
@@ -165,8 +177,8 @@ TEST(AutopilotCore, EscDitherReachesPdGainsAfterBaseline) {
             s.rateDegS = r;
             if (++cnt >= hold[phase]) { cnt = 0; phase = 1 - phase; }
         }
-        ap.step(s, 0.02);
-        const double kpNow = ap.pd().params().Kp;
+        autopilot_core_step(&ap, &s, 0.02);
+        const double kpNow = pd_controller_params(autopilot_core_pd(&ap))->Kp;
         if (k == 0) schedKp = kpNow;  // 调度表增益（10 kn 海况 0 → 1.2）
         // 极点配置目标 Kp = 0.2²·8/0.2 = 1.6，与调度值 1.2 可区分
         // （阈值放宽到 ±0.2：同拍窗口结算可能先钳一步 ±10%）
@@ -183,8 +195,8 @@ TEST(AutopilotCore, EscDitherReachesPdGainsAfterBaseline) {
             s.rateDegS = r;
             if (++cnt >= hold[phase]) { cnt = 0; phase = 1 - phase; }
         }
-        ap.step(s, 0.02);
-        const double kpNow = ap.pd().params().Kp;
+        autopilot_core_step(&ap, &s, 0.02);
+        const double kpNow = pd_controller_params(autopilot_core_pd(&ap))->Kp;
         mn = std::min(mn, kpNow); mx = std::max(mx, kpNow);
     }
     EXPECT_GT(mx - mn, 0.5 * 2.0 * tp.escAmp * 1.6);  // 至少一半理论峰-峰
@@ -193,16 +205,18 @@ TEST(AutopilotCore, EscDitherReachesPdGainsAfterBaseline) {
 TEST(AutopilotCore, NoBaselinePassesScheduleGainsThrough) {
     // R1（替代被删除的 runEscTuning 的 P9 用例）：基线未建立时，
     // tick 不结算、不扰动——调度增益原样直通到 PD
-    AutopilotCore ap;
-    ap.scheduleMut().setTable({{0.0, 100.0, 0, 1.2, 0.5}});  // 辨识度高的调度值
-    ap.setMode(Mode::AUTO_HEADING);
-    ap.setHeadingRef(0.0);
-    SensorInput s{0, 0, 0, 10, 0};
-    EXPECT_FALSE(ap.tuner().baselineEstablished());
-    for (int k = 0; k < 100; ++k) ap.step(s, 0.02);
-    EXPECT_NEAR(ap.pd().params().Kp, 1.2, 1e-9);
-    EXPECT_NEAR(ap.pd().params().Kd, 0.5, 1e-9);
-    EXPECT_FALSE(ap.tuner().baselineEstablished());  // 无激励，基线不建立
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
+    const gain_point_t table[] = {{0.0, 100.0, 0, 1.2, 0.5}};  // 辨识度高的调度值
+    gain_schedule_set_table(autopilot_core_schedule_mut(&ap), table, 1);
+    autopilot_core_set_mode(&ap, AP_MODE_AUTO_HEADING);
+    autopilot_core_set_heading_ref(&ap, 0.0);
+    sensor_input_t s = {0, 0, 0, 10, 0};
+    EXPECT_FALSE(autopilot_core_tuner(&ap)->baseline_established_);
+    for (int k = 0; k < 100; ++k) autopilot_core_step(&ap, &s, 0.02);
+    EXPECT_NEAR(pd_controller_params(autopilot_core_pd(&ap))->Kp, 1.2, 1e-9);
+    EXPECT_NEAR(pd_controller_params(autopilot_core_pd(&ap))->Kd, 0.5, 1e-9);
+    EXPECT_FALSE(autopilot_core_tuner(&ap)->baseline_established_);  // 无激励，基线不建立
 }
 
 // P12 整改回归：ESC 拥有增益后，辨识更新不再盲目覆写；
@@ -213,14 +227,15 @@ TEST(AutopilotCore, NoBaselinePassesScheduleGainsThrough) {
 //   旧实现此时每秒都被覆写到 placement≈(2.0, 12+)；t≈284s 漂移越阈触发显式
 //   重基线，增益跳到新 placement≈(2.12, 12.54) 并保持。
 TEST(AutopilotCore, IdentUpdatesDoNotOverwriteEscGains) {
-    AutopilotCore ap;
-    auto tp = ap.tuner().params();
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
+    auto_tuner_params_t tp = *auto_tuner_params(autopilot_core_tuner(&ap));
     tp.escFreq = 2.0 * M_PI;   // 1 s 载波：50 拍均值恰好整周期去抖
     tp.windowSec = 10.0;       // 缩短 ESC 窗口加快测试
-    ap.setTunerParams(tp);
-    ap.setMode(Mode::AUTO_HEADING);
-    ap.setHeadingRef(0.0);
-    SensorInput s{0, 0, 0, 10, 0};
+    autopilot_core_set_tuner_params(&ap, &tp);
+    autopilot_core_set_mode(&ap, AP_MODE_AUTO_HEADING);
+    autopilot_core_set_heading_ref(&ap, 0.0);
+    sensor_input_t s = {0, 0, 0, 10, 0};
 
     // 合成 Nomoto 数据驱动在线辨识：±25° Z 形（8/3 拍保持）
     double K = 0.2, T = 8.0;
@@ -233,15 +248,15 @@ TEST(AutopilotCore, IdentUpdatesDoNotOverwriteEscGains) {
         s.rudderDeg = d;
         s.rateDegS = r;
         if (++cnt >= hold[phase]) { cnt = 0; phase = 1 - phase; }
-        for (int k = 0; k < 50; ++k) ap.step(s, 0.02);
+        for (int k = 0; k < 50; ++k) autopilot_core_step(&ap, &s, 0.02);
     };
     // 50 拍（载波整周期）PD 增益均值 = 去抖后的 ESC 持久增益
     auto gainCenter = [&](double& kpC, double& kdC) {
         kpC = 0.0; kdC = 0.0;
         for (int k = 0; k < 50; ++k) {
-            ap.step(s, 0.02);
-            kpC += ap.pd().params().Kp;
-            kdC += ap.pd().params().Kd;
+            autopilot_core_step(&ap, &s, 0.02);
+            kpC += pd_controller_params(autopilot_core_pd(&ap))->Kp;
+            kdC += pd_controller_params(autopilot_core_pd(&ap))->Kd;
         }
         kpC /= 50.0; kdC /= 50.0;
     };
@@ -258,7 +273,8 @@ TEST(AutopilotCore, IdentUpdatesDoNotOverwriteEscGains) {
     for (int sec = 0; sec < 70; ++sec) step1s();  // t≈270 s
     // 检查点1：估计已明显移动（T̂>8.6，较基线估计 +13% 以上），但 25% 阈值未到，
     //          增益必须仍钉在旧基线（盲目覆写实现此时已跳到 placement≈(2.0,12+)）
-    EXPECT_GT(ap.identifier().T(), 8.6) << "辨识未跟上新对象，测试前提不成立";
+    EXPECT_GT(nomoto_identifier_get_t(autopilot_core_identifier(&ap)), 8.6)
+        << "辨识未跟上新对象，测试前提不成立";
     double Kp1, Kd1;
     gainCenter(Kp1, Kd1);
     EXPECT_NEAR(Kp1, KpB, 0.06) << "Kp 被辨识更新覆写";
@@ -280,14 +296,15 @@ TEST(AutopilotCore, IdentUpdatesDoNotOverwriteEscGains) {
 //   ESC 更新被接受、Kp 上移；再改注零均值振荡误差（峰-峰 12° > oscMax 5°），
 //   窗口结算被稳定门拒绝 → revert 回基线。
 TEST(AutopilotCore, EscFallbackRestoresBaselineOnOscillation) {
-    AutopilotCore ap;
-    auto tp = ap.tuner().params();
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
+    auto_tuner_params_t tp = *auto_tuner_params(autopilot_core_tuner(&ap));
     tp.escFreq = 2.0 * M_PI;   // 1 s 载波（50 拍整周期）
     tp.windowSec = 10.0;       // 500 拍窗口
-    ap.setTunerParams(tp);
-    ap.setMode(Mode::AUTO_HEADING);
-    ap.setHeadingRef(0.0);
-    SensorInput s{0, 0, 0, 10, 0};
+    autopilot_core_set_tuner_params(&ap, &tp);
+    autopilot_core_set_mode(&ap, AP_MODE_AUTO_HEADING);
+    autopilot_core_set_heading_ref(&ap, 0.0);
+    sensor_input_t s = {0, 0, 0, 10, 0};
 
     double K = 0.2, T = 8.0;
     double r = 0.0;
@@ -305,18 +322,18 @@ TEST(AutopilotCore, EscFallbackRestoresBaselineOnOscillation) {
         if (++cnt >= hold[phase]) { cnt = 0; phase = 1 - phase; }
         for (int k = 0; k < 50; ++k, ++kGlobal) {
             if (eFn) s.headingDeg = -eFn(kGlobal, k0);  // e = -heading（ref=0）
-            ap.step(s, 0.02);
-            if (kGlobal == 0) schedKp = ap.pd().params().Kp;
-            if (k0 < 0 && std::abs(ap.pd().params().Kp - schedKp) > 0.01 * schedKp)
+            autopilot_core_step(&ap, &s, 0.02);
+            if (kGlobal == 0) schedKp = pd_controller_params(autopilot_core_pd(&ap))->Kp;
+            if (k0 < 0 && std::abs(pd_controller_params(autopilot_core_pd(&ap))->Kp - schedKp) > 0.01 * schedKp)
                 k0 = kGlobal;  // 首次极点配置接管的拍
         }
     };
     auto gainCenter = [&](double& kpC, double& kdC) {
         kpC = 0.0; kdC = 0.0;
         for (int k = 0; k < 50; ++k, ++kGlobal) {
-            ap.step(s, 0.02);
-            kpC += ap.pd().params().Kp;
-            kdC += ap.pd().params().Kd;
+            autopilot_core_step(&ap, &s, 0.02);
+            kpC += pd_controller_params(autopilot_core_pd(&ap))->Kp;
+            kdC += pd_controller_params(autopilot_core_pd(&ap))->Kd;
         }
         kpC /= 50.0; kdC /= 50.0;
     };
@@ -355,74 +372,81 @@ TEST(AutopilotCore, EscFallbackRestoresBaselineOnOscillation) {
 
 // P12 整改回归：振荡检测在参考机动期间不喂入（测量无效），参考稳定后恢复
 TEST(AutopilotCore, OscDetectorStarvedDuringReferenceMotion) {
-    AutopilotCore ap;
-    ap.setMode(Mode::AUTO_HEADING);
-    SensorInput s{0, 0, 0, 10, 0};
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
+    autopilot_core_set_mode(&ap, AP_MODE_AUTO_HEADING);
+    sensor_input_t s = {0, 0, 0, 10, 0};
     // 参考每 15 s 翻转（--esc Z 形节拍），航向误差 ±8° 摆动：
     // 若检测器照常喂入，幅值会顶到 16° 并锁死稳定门
     double maxAmp = 0.0;
     for (int k = 0; k < 60 * 50; ++k) {  // 60 s
-        ap.setHeadingRef((k / 750) % 2 == 0 ? 40.0 : -40.0);
+        autopilot_core_set_heading_ref(&ap, (k / 750) % 2 == 0 ? 40.0 : -40.0);
         s.headingDeg = 8.0 * std::sin(2.0 * M_PI * k / 250.0);
-        ap.step(s, 0.02);
-        maxAmp = std::max(maxAmp, ap.tuner().oscDetector().amplitude());
+        autopilot_core_step(&ap, &s, 0.02);
+        maxAmp = std::max(maxAmp,
+            oscillation_detector_amplitude(&autopilot_core_tuner(&ap)->osc_detector_));
     }
     EXPECT_DOUBLE_EQ(maxAmp, 0.0);  // 参考机动期间检测器不喂入
     // 参考稳定 30 s 后恢复喂入：±8° 摆动的峰-峰幅值 ≈16°
-    ap.setHeadingRef(0.0);
+    autopilot_core_set_heading_ref(&ap, 0.0);
     for (int k = 0; k < 45 * 50; ++k) {
         s.headingDeg = 8.0 * std::sin(2.0 * M_PI * k / 250.0);
-        ap.step(s, 0.02);
+        autopilot_core_step(&ap, &s, 0.02);
     }
-    EXPECT_GT(ap.tuner().oscDetector().amplitude(), 8.0);
+    EXPECT_GT(oscillation_detector_amplitude(&autopilot_core_tuner(&ap)->osc_detector_), 8.0);
 }
 
 // P13 整改回归：机动 HEADING 段必须应用增益调度（此前直接 pd_.update，
 // PD 全程停留在默认增益 Kp=1/Kd=0.5，慢船机动闭环形同虚设）
 TEST(AutopilotCore, ManeuverHeadingLegAppliesScheduledGains) {
-    AutopilotCore ap;
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
     // 安装具有辨识度的调度表增益（区别于默认值 1.0/0.5）
-    ap.scheduleMut().setTable({{0.0, 100.0, 0, 7.25, 33.5}});
+    const gain_point_t table[] = {{0.0, 100.0, 0, 7.25, 33.5}};
+    gain_schedule_set_table(autopilot_core_schedule_mut(&ap), table, 1);
     // 单段 HEADING 保持机动（trigger=NONE，永不推进，便于观察稳态增益）
-    Leg hold;
-    hold.mode = Leg::Mode::HEADING;
+    maneuver_leg_t hold;
+    hold.mode = MANEUVER_LEG_MODE_HEADING;
     hold.target = 20.0;
-    hold.trigger = Leg::Trigger::NONE;
+    hold.trigger = MANEUVER_LEG_TRIGGER_NONE;
     hold.threshold = 0.0;
     hold.next = -1;
-    ap.startManeuver({hold});
-    SensorInput s{0, 0, 0, 10, 0};
-    ap.step(s, 0.02);
-    EXPECT_DOUBLE_EQ(ap.pd().params().Kp, 7.25);
-    EXPECT_DOUBLE_EQ(ap.pd().params().Kd, 33.5);
+    autopilot_core_start_maneuver(&ap, &hold, 1);
+    sensor_input_t s = {0, 0, 0, 10, 0};
+    autopilot_core_step(&ap, &s, 0.02);
+    EXPECT_DOUBLE_EQ(pd_controller_params(autopilot_core_pd(&ap))->Kp, 7.25);
+    EXPECT_DOUBLE_EQ(pd_controller_params(autopilot_core_pd(&ap))->Kd, 33.5);
 }
 
 // P14 回归：自动 Z 形辨识试验——机动期间辨识器被喂入，收官自动辨识并应用极点配置增益
 TEST(AutopilotCore, IdentTrialIdentifiesAndAppliesGains) {
-    AutopilotCore ap;
-    ap.scheduleMut().setTable({{0.0, 100.0, 0, 1.0, 0.5}});  // 未标定冷启动
-    auto tp = ap.tuner().params(); tp.highSpeedDeactivateKn = -1.0;  // 无 ESC 载波
-    ap.setTunerParams(tp);
-    ap.startIdentifyTrial(20.0, 20.0, 4);
-    EXPECT_EQ(ap.mode(), Mode::AUTO_MANEUVER);
-    EXPECT_EQ(ap.identTrialState(), IdentTrialState::RUNNING);
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
+    const gain_point_t table[] = {{0.0, 100.0, 0, 1.0, 0.5}};  // 未标定冷启动
+    gain_schedule_set_table(autopilot_core_schedule_mut(&ap), table, 1);
+    auto_tuner_params_t tp = *auto_tuner_params(autopilot_core_tuner(&ap));
+    tp.highSpeedDeactivateKn = -1.0;  // 无 ESC 载波
+    autopilot_core_set_tuner_params(&ap, &tp);
+    autopilot_core_start_identify_trial(&ap, 20.0, 20.0, 4);
+    EXPECT_EQ(autopilot_core_mode(&ap), AP_MODE_AUTO_MANEUVER);
+    EXPECT_EQ(autopilot_core_ident_trial_state(&ap), IDENT_TRIAL_RUNNING);
     // 用 K=0.2/T=8 的 Nomoto 模型当船（与 sim/nomoto_plant.hpp 相同方程）
     double r = 0.0, psi = 0.0, deltaAct = 0.0;
-    for (int k = 0; k < 300 * 50 && ap.identTrialState() == IdentTrialState::RUNNING; ++k) {
-        SensorInput s{psi, r, deltaAct, 10.0, 0};
-        const double cmd = ap.step(s, 0.02);
+    for (int k = 0; k < 300 * 50 && autopilot_core_ident_trial_state(&ap) == IDENT_TRIAL_RUNNING; ++k) {
+        sensor_input_t s = {psi, r, deltaAct, 10.0, 0};
+        const double cmd = autopilot_core_step(&ap, &s, 0.02);
         double ddot = (cmd - deltaAct) / 0.3;
         ddot = std::clamp(ddot, -10.0, 10.0);
         deltaAct = std::clamp(deltaAct + ddot * 0.02, -35.0, 35.0);
         r += (0.2 * deltaAct - r) / 8.0 * 0.02;
         psi += r * 0.02;
     }
-    ASSERT_EQ(ap.identTrialState(), IdentTrialState::OK);
-    EXPECT_TRUE(ap.identifier().valid());
-    EXPECT_NEAR(ap.identifier().K(), 0.2, 0.05);
-    EXPECT_NEAR(ap.identifier().T(), 8.0, 2.0);
+    ASSERT_EQ(autopilot_core_ident_trial_state(&ap), IDENT_TRIAL_OK);
+    EXPECT_TRUE(nomoto_identifier_valid(autopilot_core_identifier(&ap)));
+    EXPECT_NEAR(nomoto_identifier_get_k(autopilot_core_identifier(&ap)), 0.2, 0.05);
+    EXPECT_NEAR(nomoto_identifier_get_t(autopilot_core_identifier(&ap)), 8.0, 2.0);
     // 试验后增益 = 极点配置 (ζ=0.85, ωn=0.2)：Kp=ωn²T/K=1.6，Kd=(2ζωnT−1)/K=8.6
-    EXPECT_NEAR(ap.pd().params().Kp, 1.6, 0.8);
-    EXPECT_NEAR(ap.pd().params().Kd, 8.6, 4.0);
-    EXPECT_EQ(ap.mode(), Mode::AUTO_HEADING);
+    EXPECT_NEAR(pd_controller_params(autopilot_core_pd(&ap))->Kp, 1.6, 0.8);
+    EXPECT_NEAR(pd_controller_params(autopilot_core_pd(&ap))->Kd, 8.6, 4.0);
+    EXPECT_EQ(autopilot_core_mode(&ap), AP_MODE_AUTO_HEADING);
 }

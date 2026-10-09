@@ -1,10 +1,13 @@
 add_executable(ar_sim
-    main.cpp
+    main.c
 )
 target_link_libraries(ar_sim PRIVATE ar_headers)
+if(AR_HAVE_LIB_M)
+    target_link_libraries(ar_sim PRIVATE m)
+endif()
 # 不强制 -O2：优化等级由 CMAKE_BUILD_TYPE 决定，避免覆盖 Debug/ASan 构建
 target_compile_options(ar_sim PRIVATE
-    $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall -Wextra -Wpedantic>)
+    $<$<COMPILE_LANG_AND_ID:C,GNU,Clang,AppleClang>:-Wall -Wextra -Wpedantic>)
 
 # ar_sim 冒烟测试（依赖修复后的退出码语义：任一 FAIL → 非零退出）
 if(AR_BUILD_TESTS)

@@ -1,5 +1,10 @@
-cmake_minimum_required(VERSION 3.14)
-project(auto_rudder_control CXX)
+cmake_minimum_required(VERSION 3.15)
+project(auto_rudder_control C CXX)
+
+# 算法库已移植为 C99 header-only；tests 仍为 C++17
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -17,7 +22,12 @@ option(AR_BUILD_TOOLS  "Build debug/commissioning tools" ON)
 add_library(ar_headers INTERFACE)
 target_include_directories(ar_headers INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_options(ar_headers INTERFACE
-    $<$<AND:$<CONFIG:Debug>,$<CXX_COMPILER_ID:GNU,Clang,AppleClang>>:-Wall -Wextra -Wpedantic>)
+    $<$<AND:$<CONFIG:Debug>,$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>>:-Wall -Wextra -Wpedantic>
+    $<$<AND:$<CONFIG:Debug>,$<COMPILE_LANG_AND_ID:C,GNU,Clang,AppleClang>>:-Wall -Wextra -Wpedantic>)
+
+# C 侧数学库：C++ 标准库会隐式带入 libm，纯 C 可执行目标需显式链接
+include(CheckLibraryExists)
+check_library_exists(m sqrt "" AR_HAVE_LIB_M)
 
 if(AR_BUILD_TESTS)
     enable_testing()
