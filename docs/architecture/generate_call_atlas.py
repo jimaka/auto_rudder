@@ -3,7 +3,7 @@
 
 Run from anywhere: python3 docs/architecture/generate_call_atlas.py
 No compilation, imports of project modules, network, or CodeGraph reindexing.
-This is a conservative source scanner, NOT a C++/JS compiler or runtime tracer.
+This is a conservative source scanner, NOT a C/C++/JS compiler or runtime tracer.
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ KEYWORDS = set("if for while switch catch sizeof alignof decltype static_cast dy
 
 
 def masked(src):
-    """Keep offsets and newlines; remove comments and C++/JS string literals."""
+    """Keep offsets and newlines; remove comments and C/C++/JS string literals."""
     pattern = r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`(?:\\.|[^`\\])*`'
     return re.sub(pattern, lambda m: re.sub(r"[^\n]", " ", m[0]), src)
 
@@ -52,7 +52,7 @@ def add(path, name, start, end, body, kind="function", scope="", node=None):
     uid = "f-" + hashlib.sha1(f"{path}:{start}:{name}".encode()).hexdigest()[:14]
     item = dict(id=uid, file=path, name=name, line=line, end_line=end_line,
                 start=start, end=end, body=body, kind=kind, scope=scope,
-                language={".py": "Python", ".sh": "Shell", ".html": "JavaScript"}.get(Path(path).suffix, "C++"),
+                language={".py": "Python", ".sh": "Shell", ".html": "JavaScript", ".c": "C", ".h": "C"}.get(Path(path).suffix, "C++"),
                 unresolved=[], _node=node)
     FUNCTIONS.append(item)
     return item
@@ -122,7 +122,8 @@ def scan_cpp(path):
     for start, end, body, name, scope, default in by_body.values():
         add(path, name, start, end, body,
             "test" if name.startswith("TEST(") else "defaulted" if default else "function", scope)
-    # Explicit lambdas, including callbacks passed to ParamStore.
+    # Explicit lambdas; only the C++17 tests and diagnostic probes use them
+    # (the C99 library takes plain function pointers, not lambdas).
     for m in re.finditer(r"\[[^\[\]\n]*\]\s*(?:\([^{};]*\))?\s*(?:mutable\s*)?(?:->\s*[\w:<> &*]+\s*)?\{", clean):
         op = m.end() - 1
         if op in mate:
@@ -236,18 +237,18 @@ def own_body(f, clean):
 
 
 def graph_cpp_js():
-    cpp = [f for f in FUNCTIONS if f["language"] == "C++" and f["kind"] not in ("lambda", "test")]
+    cpp = [f for f in FUNCTIONS if f["language"] in ("C", "C++") and f["kind"] not in ("lambda", "test")]
     classes = {part for f in cpp for part in f["scope"].split("::") if part and part != "ar"}
     members = defaultdict(set)
     for path, src in SOURCES.items():
-        if Path(path).suffix not in (".cpp", ".hpp"):
+        if Path(path).suffix not in (".c", ".h", ".cpp"):
             continue
         clean = masked(src)
         for typ in classes:
             for m in re.finditer(r"\b" + re.escape(typ) + r"(?:\s*<[^;{}]+>)?\s*[*&]?\s+(\w+)\b", clean):
                 members[(path, m[1])].add(typ)
     for f in FUNCTIONS:
-        if f["language"] not in ("C++", "JavaScript") or f["kind"] == "defaulted":
+        if f["language"] not in ("C", "C++", "JavaScript") or f["kind"] == "defaulted":
             continue
         src = SOURCES[f["file"]]
         body = own_body(f, masked(src))
@@ -273,6 +274,12 @@ def graph_cpp_js():
                 targets = [x for x in cpp if x["name"] == f["scope"] + "::" + name] if f["scope"] else []
                 if not targets:
                     targets = [x for x in cpp if x["name"] in (name, "ar::" + name) and (x["file"] == f["file"] or x["name"].startswith("ar::"))]
+                if not targets:
+                    # C has one global namespace and the header-only library
+                    # defines each function exactly once, so a unique plain-name
+                    # hit is unambiguous (also resolves C++ tests and stale
+                    # probes calling the C API across files).
+                    targets = [x for x in cpp if x["language"] == "C" and x["name"] == name]
                 if not targets and name in classes:
                     targets = [x for x in cpp if x["name"].endswith("::" + name + "::" + name)]
             if len(targets) == 1:
@@ -291,7 +298,7 @@ def graph_cpp_js():
 def codegraph_cpp():
     db = ROOT / ".codegraph/codegraph.db"
     if not db.exists():
-        AUDIT.append("CodeGraph DB unavailable; lexical C++/JS graph only.")
+        AUDIT.append("CodeGraph DB unavailable; lexical C/C++/JS graph only.")
         return
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
@@ -319,7 +326,7 @@ def codegraph_cpp():
         if x and y:
             meta = json.loads(r["metadata"] or "{}")
             # Index name-tail heuristics can confuse vector::size with our
-            # RingBuffer::size, or an unrelated update/reset. Do not promote
+            # ring-buffer size, or an unrelated update/reset. Do not promote
             # those guesses merely because the source hash matches.
             if (x["id"], y["id"], "call") not in EDGES and meta.get("confidence", 0) < .85:
                 rejected += 1
@@ -423,16 +430,16 @@ def semantic_edges():
         result = [f for f in FUNCTIONS if f["file"] == path and f["name"] == name]
         return result[0] if len(result) == 1 else None
     ui = "control/ui/debug_ui.html"
-    debug = "control/include/tuner_debug_api.hpp"
-    tuner = "control/include/auto_tuner.hpp"
+    debug = "control/include/tuner_debug_api.h"
+    tuner = "control/include/auto_tuner.h"
     for source_name, expression, target_name in (
-        ("oscFeed", "t_.oscDetector_.update", "ar::AutoTuner::OscillationDetector::update"),
-        ("oscReset", "t_.oscDetector_.reset", "ar::AutoTuner::OscillationDetector::reset"),
-        ("oscAmplitude", "t_.oscDetector_.amplitude", "ar::AutoTuner::OscillationDetector::amplitude"),
-        ("snapshot", "t_.oscDetector_.amplitude", "ar::AutoTuner::OscillationDetector::amplitude"),
-        ("snapshot", "t_.windowErr_.size", "ar::RingBuffer::size"),
+        ("tuner_debug_api_osc_feed", "oscillation_detector_update(&self->t->osc_detector_", "oscillation_detector_update"),
+        ("tuner_debug_api_osc_reset", "oscillation_detector_reset(&self->t->osc_detector_", "oscillation_detector_reset"),
+        ("tuner_debug_api_osc_amplitude", "oscillation_detector_amplitude(&self->t->osc_detector_", "oscillation_detector_amplitude"),
+        ("tuner_debug_api_snapshot_of", "oscillation_detector_amplitude(&tuner->osc_detector_", "oscillation_detector_amplitude"),
+        ("tuner_debug_api_snapshot_of", "auto_tuner_ring_buffer_size(&tuner->window_err_", "auto_tuner_ring_buffer_size"),
     ):
-        source = one(debug, "ar::TunerDebugApi::" + source_name)
+        source = one(debug, source_name)
         target = one(tuner, target_name)
         if source and target:
             segment = SOURCES[debug][source["body"]:source["end"]]
@@ -491,8 +498,8 @@ def export():
                  edges=len(EDGES), by_language=dict(Counter(f["language"] for f in FUNCTIONS if f["kind"] != "entry")),
                  by_kind=dict(Counter(f["kind"] for f in FUNCTIONS)),
                  test_cases=sum(f["kind"] == "test" for f in FUNCTIONS))
-    payload = dict(scope="Repository-owned .cpp/.hpp/.py/.sh plus control/ui/debug_ui.html; excludes build/cache/vendor and docs/architecture generator/output itself.",
-                   method="Fresh lexical C++/JS/Shell definition scan, Python AST; hash-verified read-only CodeGraph C++ call edges; conservative local resolution. Not compiler-complete and not execution traces.",
+    payload = dict(scope="Repository-owned .c/.h/.cpp/.py/.sh plus control/ui/debug_ui.html; excludes build/cache/vendor and docs/architecture generator/output itself.",
+                   method="Fresh lexical C/C++/JS/Shell definition scan, Python AST; hash-verified read-only CodeGraph C++ call edges; conservative local resolution. Not compiler-complete and not execution traces.",
                    stats=stats, audit=AUDIT, source_sha256=hashes, functions=public, edges=list(EDGES.values()))
     (OUT / "functions.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     counts = defaultdict(Counter)
@@ -529,7 +536,7 @@ def export():
 <details><summary>当前源码摘录</summary><pre>{e(excerpt)}</pre></details></article>''')
     page = '''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>自动舵 · 全函数调用图谱</title>
 <style>:root{color-scheme:light}*{box-sizing:border-box}body{margin:0;background:#eef3f7;color:#193348;font:15px/1.65 system-ui,"Noto Sans CJK JP",sans-serif}header{position:sticky;top:0;z-index:2;background:#102d46;color:white;padding:14px max(24px,calc((100vw - 1200px)/2));box-shadow:0 3px 16px #1233}h1{font-size:23px;margin:0 0 8px}header a{color:#a3e0fa}input{width:min(700px,80vw);padding:11px;border:0;border-radius:7px;font:inherit}main{max-width:1200px;margin:auto;padding:22px}article{background:white;border:1px solid #d5e1e9;border-radius:12px;padding:22px;margin:22px 0;scroll-margin-top:170px}article:target{outline:3px solid #e4a843}h2{font-size:19px;overflow-wrap:anywhere;margin:0 0 4px}.meta{color:#577080;margin-top:0}svg{width:100%;height:auto}a{color:#006a9b}details{margin:9px 0}summary{cursor:pointer}pre{background:#f3f6f8;overflow:auto;padding:14px;font:12px/1.65 monospace}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccd8e2;padding:6px;text-align:left}code{overflow-wrap:anywhere}#count{margin-left:12px}.note{padding:16px;border-left:5px solid #e4a843;background:#fff8e7}button{cursor:pointer;border:1px solid #bfd4df;background:white;padding:8px;border-radius:5px}</style>
-<header><h1>自动舵 · 全函数调用图谱</h1><input id="q" placeholder="搜索函数、文件或语言，例如 AutoTuner / test_ / JavaScript"><span id="count"></span><div><a href="项目架构说明.html">架构主文档</a> · <a href="全函数索引.md">全函数索引</a> · <a href="functions.json">机器可读数据</a></div></header><main>
+<header><h1>自动舵 · 全函数调用图谱</h1><input id="q" placeholder="搜索函数、文件或语言，例如 auto_tuner / test_ / JavaScript"><span id="count"></span><div><a href="项目架构说明.html">架构主文档</a> · <a href="全函数索引.md">全函数索引</a> · <a href="functions.json">机器可读数据</a></div></header><main>
 <p class="note">这是静态关系图，不是运行轨迹或完整控制流图。实线表示源码调用依赖（可能在分支、循环中发生）；虚线表示匿名函数定义/注册/传递，执行时机由运行库、事件或外部回调决定。调用顺序和条件请看主文档。第三方实现、隐式构造/析构、模板实例化及动态目标不作为“已完整解析”处理。</p>
 <p>SUMMARY</p>CARDS</main><script>
 const q=document.getElementById('q'), cards=[...document.querySelectorAll('article')], count=document.getElementById('count');
@@ -558,7 +565,7 @@ window.addEventListener('hashchange',reveal);filter();reveal();
 
 
 def main():
-    paths = subprocess.check_output(["rg", "--files", "--hidden", "-g", "*.cpp", "-g", "*.hpp", "-g", "*.py", "-g", "*.sh", "-g", "!docs/architecture/**"], cwd=ROOT, text=True).splitlines()
+    paths = subprocess.check_output(["rg", "--files", "--hidden", "-g", "*.c", "-g", "*.h", "-g", "*.cpp", "-g", "*.py", "-g", "*.sh", "-g", "!docs/architecture/**"], cwd=ROOT, text=True).splitlines()
     paths.append("control/ui/debug_ui.html")
     for path in sorted(set(paths)):
         if any(part in SKIP or part.startswith("build") for part in Path(path).parts):
@@ -567,7 +574,7 @@ def main():
             continue
         SOURCES[path] = (ROOT / path).read_text(encoding="utf-8")
     for path in SOURCES:
-        {".py": scan_python, ".cpp": scan_cpp, ".hpp": scan_cpp, ".html": scan_js, ".sh": scan_shell}[Path(path).suffix](path)
+        {".py": scan_python, ".c": scan_cpp, ".h": scan_cpp, ".cpp": scan_cpp, ".html": scan_js, ".sh": scan_shell}[Path(path).suffix](path)
     graph_cpp_js()
     codegraph_cpp()
     graph_python()

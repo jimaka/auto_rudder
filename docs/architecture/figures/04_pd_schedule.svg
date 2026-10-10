@@ -6,7 +6,7 @@
   <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
    <cc:Work>
     <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
-    <dc:date>2026-09-15T11:53:34.128234</dc:date>
+    <dc:date>2026-10-10T11:49:17.678334</dc:date>
     <dc:format>image/svg+xml</dc:format>
     <dc:creator>
      <cc:Agent>
@@ -32,92 +32,92 @@ z
    <g id="patch_2">
     <path d="M 162.401416 207.429614 
 Q 162.401416 224.478109 162.401416 239.961357 
-" clip-path="url(#p64bc06dbd7)" style="fill: none; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: none; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
     <path d="M 165.001416 234.761357 
 L 162.401416 239.961357 
 L 159.801416 234.761357 
 z
-" clip-path="url(#p64bc06dbd7)" style="fill: #647d90; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: #647d90; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
    </g>
    <g id="patch_3">
     <path d="M 162.401416 301.251152 
 Q 162.401416 318.299648 162.401416 333.782895 
-" clip-path="url(#p64bc06dbd7)" style="fill: none; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: none; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
     <path d="M 165.001416 328.582895 
 L 162.401416 333.782895 
 L 159.801416 328.582895 
 z
-" clip-path="url(#p64bc06dbd7)" style="fill: #647d90; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: #647d90; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
    </g>
    <g id="patch_4">
     <path d="M 164.373481 299.569401 
 Q 278.832754 318.295022 391.747316 336.767927 
-" clip-path="url(#p64bc06dbd7)" style="fill: none; stroke-dasharray: 5.18,2.24; stroke-dashoffset: 0; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: none; stroke-dasharray: 5.18,2.24; stroke-dashoffset: 0; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
     <path d="M 387.03532 333.362476 
 L 391.747316 336.767927 
 L 386.195758 338.494253 
 z
-" clip-path="url(#p64bc06dbd7)" style="fill: #647d90; stroke-dasharray: 5.18,2.24; stroke-dashoffset: 0; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: #647d90; stroke-dasharray: 5.18,2.24; stroke-dashoffset: 0; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
    </g>
    <g id="patch_5">
     <path d="M 162.401416 395.072691 
 Q 162.401416 412.121186 162.401416 427.604434 
-" clip-path="url(#p64bc06dbd7)" style="fill: none; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: none; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
     <path d="M 165.001416 422.404434 
 L 162.401416 427.604434 
 L 159.801416 422.404434 
 z
-" clip-path="url(#p64bc06dbd7)" style="fill: #647d90; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: #647d90; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
    </g>
    <g id="patch_6">
     <path d="M 162.401416 488.894229 
 Q 162.401416 505.942725 162.401416 521.425972 
-" clip-path="url(#p64bc06dbd7)" style="fill: none; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: none; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
     <path d="M 165.001416 516.225972 
 L 162.401416 521.425972 
 L 159.801416 516.225972 
 z
-" clip-path="url(#p64bc06dbd7)" style="fill: #647d90; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: #647d90; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
    </g>
    <g id="patch_7">
     <path d="M 395.268531 395.072691 
 Q 395.268531 412.121186 395.268531 427.604434 
-" clip-path="url(#p64bc06dbd7)" style="fill: none; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: none; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
     <path d="M 397.868531 422.404434 
 L 395.268531 427.604434 
 L 392.668531 422.404434 
 z
-" clip-path="url(#p64bc06dbd7)" style="fill: #647d90; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: #647d90; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
    </g>
    <g id="patch_8">
     <path d="M 261.433425 459.027692 
 Q 278.83729 459.027692 294.675907 459.027692 
-" clip-path="url(#p64bc06dbd7)" style="fill: none; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: none; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
     <path d="M 289.475907 456.427692 
 L 294.675907 459.027692 
 L 289.475907 461.627692 
 z
-" clip-path="url(#p64bc06dbd7)" style="fill: #647d90; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: #647d90; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
    </g>
    <g id="patch_9">
     <path d="M 628.135646 207.429614 
 Q 628.135646 224.478109 628.135646 239.961357 
-" clip-path="url(#p64bc06dbd7)" style="fill: none; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: none; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
     <path d="M 630.735646 234.761357 
 L 628.135646 239.961357 
 L 625.535646 234.761357 
 z
-" clip-path="url(#p64bc06dbd7)" style="fill: #647d90; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: #647d90; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
    </g>
    <g id="patch_10">
     <path d="M 628.135646 488.894229 
 Q 628.135646 505.942725 628.135646 521.425972 
-" clip-path="url(#p64bc06dbd7)" style="fill: none; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: none; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
     <path d="M 630.735646 516.225972 
 L 628.135646 521.425972 
 L 625.535646 516.225972 
 z
-" clip-path="url(#p64bc06dbd7)" style="fill: #647d90; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: #647d90; stroke: #647d90; stroke-width: 1.4; stroke-linecap: round"/>
    </g>
    <g id="patch_11">
     <path d="M 69.577996 206.846769 
@@ -130,7 +130,7 @@ Q 63.756319 148.279385 63.756319 153.396923
 L 63.756319 201.729231 
 Q 63.756319 206.846769 69.577996 206.846769 
 z
-" clip-path="url(#p64bc06dbd7)" style="fill: #e6f2fb; stroke: #2776ad; stroke-width: 1.3; stroke-linejoin: miter"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: #e6f2fb; stroke: #2776ad; stroke-width: 1.3; stroke-linejoin: miter"/>
    </g>
    <g id="patch_12">
     <path d="M 69.577996 300.668308 
@@ -143,7 +143,7 @@ Q 63.756319 242.100923 63.756319 247.218462
 L 63.756319 295.550769 
 Q 63.756319 300.668308 69.577996 300.668308 
 z
-" clip-path="url(#p64bc06dbd7)" style="fill: #fff3d8; stroke: #b68019; stroke-width: 1.3; stroke-linejoin: miter"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: #fff3d8; stroke: #b68019; stroke-width: 1.3; stroke-linejoin: miter"/>
    </g>
    <g id="patch_13">
     <path d="M 69.577996 394.489846 
@@ -156,7 +156,7 @@ Q 63.756319 335.922462 63.756319 341.04
 L 63.756319 389.372308 
 Q 63.756319 394.489846 69.577996 394.489846 
 z
-" clip-path="url(#p64bc06dbd7)" style="fill: #e6f2fb; stroke: #2776ad; stroke-width: 1.3; stroke-linejoin: miter"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: #e6f2fb; stroke: #2776ad; stroke-width: 1.3; stroke-linejoin: miter"/>
    </g>
    <g id="patch_14">
     <path d="M 69.577996 488.311385 
@@ -169,7 +169,7 @@ Q 63.756319 429.744 63.756319 434.861538
 L 63.756319 483.193846 
 Q 63.756319 488.311385 69.577996 488.311385 
 z
-" clip-path="url(#p64bc06dbd7)" style="fill: #e6f2fb; stroke: #2776ad; stroke-width: 1.3; stroke-linejoin: miter"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: #e6f2fb; stroke: #2776ad; stroke-width: 1.3; stroke-linejoin: miter"/>
    </g>
    <g id="patch_15">
     <path d="M 69.577996 582.132923 
@@ -182,7 +182,7 @@ Q 63.756319 523.565538 63.756319 528.683077
 L 63.756319 577.015385 
 Q 63.756319 582.132923 69.577996 582.132923 
 z
-" clip-path="url(#p64bc06dbd7)" style="fill: #e5f5ee; stroke: #258566; stroke-width: 1.3; stroke-linejoin: miter"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: #e5f5ee; stroke: #258566; stroke-width: 1.3; stroke-linejoin: miter"/>
    </g>
    <g id="patch_16">
     <path d="M 302.445112 394.489846 
@@ -195,7 +195,7 @@ Q 296.623434 335.922462 296.623434 341.04
 L 296.623434 389.372308 
 Q 296.623434 394.489846 302.445112 394.489846 
 z
-" clip-path="url(#p64bc06dbd7)" style="fill: #e6f2fb; stroke: #2776ad; stroke-width: 1.3; stroke-linejoin: miter"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: #e6f2fb; stroke: #2776ad; stroke-width: 1.3; stroke-linejoin: miter"/>
    </g>
    <g id="patch_17">
     <path d="M 302.445112 488.311385 
@@ -208,7 +208,7 @@ Q 296.623434 429.744 296.623434 434.861538
 L 296.623434 483.193846 
 Q 296.623434 488.311385 302.445112 488.311385 
 z
-" clip-path="url(#p64bc06dbd7)" style="fill: #e6f2fb; stroke: #2776ad; stroke-width: 1.3; stroke-linejoin: miter"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: #e6f2fb; stroke: #2776ad; stroke-width: 1.3; stroke-linejoin: miter"/>
    </g>
    <g id="patch_18">
     <path d="M 535.312227 206.846769 
@@ -221,7 +221,7 @@ Q 529.490549 148.279385 529.490549 153.396923
 L 529.490549 201.729231 
 Q 529.490549 206.846769 535.312227 206.846769 
 z
-" clip-path="url(#p64bc06dbd7)" style="fill: #e6f2fb; stroke: #2776ad; stroke-width: 1.3; stroke-linejoin: miter"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: #e6f2fb; stroke: #2776ad; stroke-width: 1.3; stroke-linejoin: miter"/>
    </g>
    <g id="patch_19">
     <path d="M 535.312227 300.668308 
@@ -234,7 +234,7 @@ Q 529.490549 242.100923 529.490549 247.218462
 L 529.490549 295.550769 
 Q 529.490549 300.668308 535.312227 300.668308 
 z
-" clip-path="url(#p64bc06dbd7)" style="fill: #e6f2fb; stroke: #2776ad; stroke-width: 1.3; stroke-linejoin: miter"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: #e6f2fb; stroke: #2776ad; stroke-width: 1.3; stroke-linejoin: miter"/>
    </g>
    <g id="patch_20">
     <path d="M 535.312227 488.311385 
@@ -247,7 +247,7 @@ Q 529.490549 429.744 529.490549 434.861538
 L 529.490549 483.193846 
 Q 529.490549 488.311385 535.312227 488.311385 
 z
-" clip-path="url(#p64bc06dbd7)" style="fill: #e6f2fb; stroke: #2776ad; stroke-width: 1.3; stroke-linejoin: miter"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: #e6f2fb; stroke: #2776ad; stroke-width: 1.3; stroke-linejoin: miter"/>
    </g>
    <g id="patch_21">
     <path d="M 535.312227 582.132923 
@@ -260,13 +260,13 @@ Q 529.490549 523.565538 529.490549 528.683077
 L 529.490549 577.015385 
 Q 529.490549 582.132923 535.312227 582.132923 
 z
-" clip-path="url(#p64bc06dbd7)" style="fill: #e5f5ee; stroke: #258566; stroke-width: 1.3; stroke-linejoin: miter"/>
+" clip-path="url(#pcc7b16e5bc)" style="fill: #e5f5ee; stroke: #258566; stroke-width: 1.3; stroke-linejoin: miter"/>
    </g>
    <g id="text_1">
-    <text style="font-weight: 700; font-size: 10.4px; font-family: 'Noto Sans CJK JP'; text-anchor: middle; fill: #17334d" x="162.401416" y="170.359438" transform="rotate(-0 162.401416 170.359438)">PdController::update</text>
+    <text style="font-weight: 700; font-size: 10.4px; font-family: 'Noto Sans CJK JP'; text-anchor: middle; fill: #17334d" x="162.401416" y="170.359438" transform="rotate(-0 162.401416 170.359438)">pd_controller_update</text>
    </g>
    <g id="text_2">
-    <text style="font-size: 8.7px; font-family: 'Noto Sans CJK JP'; text-anchor: middle; fill: #40596b" x="162.401416" y="191.406049" transform="rotate(-0 162.401416 191.406049)">angleDiffDeg(ref, heading)</text>
+    <text style="font-size: 8.7px; font-family: 'Noto Sans CJK JP'; text-anchor: middle; fill: #40596b" x="162.401416" y="191.406049" transform="rotate(-0 162.401416 191.406049)">ar_angle_diff_deg(ref, heading)</text>
    </g>
    <g id="text_3">
     <text style="font-weight: 700; font-size: 10.4px; font-family: 'Noto Sans CJK JP'; text-anchor: middle; fill: #17334d" x="162.401416" y="264.180976" transform="rotate(-0 162.401416 264.180976)">死区判断</text>
@@ -290,22 +290,22 @@ z
     <text style="font-weight: 700; font-size: 10.4px; font-family: 'Noto Sans CJK JP'; text-anchor: middle; fill: #17334d" x="162.401416" y="545.645591" transform="rotate(-0 162.401416 545.645591)">保存内部状态</text>
    </g>
    <g id="text_10">
-    <text style="font-size: 8.7px; font-family: 'Noto Sans CJK JP'; text-anchor: middle; fill: #40596b" x="162.401416" y="566.687445" transform="rotate(-0 162.401416 566.687445)">prevErr / prevD / prevOut</text>
+    <text style="font-size: 8.7px; font-family: 'Noto Sans CJK JP'; text-anchor: middle; fill: #40596b" x="162.401416" y="566.687445" transform="rotate(-0 162.401416 566.687445)">prev_err_ / prev_deriv_ / prev_out_</text>
    </g>
    <g id="text_11">
-    <text style="font-weight: 700; font-size: 10.4px; font-family: 'Noto Sans CJK JP'; text-anchor: middle; fill: #17334d" x="395.268531" y="358.117077" transform="rotate(-0 395.268531 358.117077)">saturate(raw)</text>
+    <text style="font-weight: 700; font-size: 10.4px; font-family: 'Noto Sans CJK JP'; text-anchor: middle; fill: #17334d" x="395.268531" y="358.002514" transform="rotate(-0 395.268531 358.002514)">pd_controller_saturate</text>
    </g>
    <g id="text_12">
     <text style="font-size: 8.7px; font-family: 'Noto Sans CJK JP'; text-anchor: middle; fill: #40596b" x="395.268531" y="379.044368" transform="rotate(-0 395.268531 379.044368)">独立舵角模式/死区复用限幅</text>
    </g>
    <g id="text_13">
-    <text style="font-weight: 700; font-size: 10.4px; font-family: 'Noto Sans CJK JP'; text-anchor: middle; fill: #17334d" x="395.268531" y="452.006053" transform="rotate(-0 395.268531 452.006053)">quantize(x)</text>
+    <text style="font-weight: 700; font-size: 10.4px; font-family: 'Noto Sans CJK JP'; text-anchor: middle; fill: #17334d" x="395.268531" y="451.89149" transform="rotate(-0 395.268531 451.89149)">pd_controller_quantize_</text>
    </g>
    <g id="text_14">
-    <text style="font-size: 8.7px; font-family: 'Noto Sans CJK JP'; text-anchor: middle; fill: #40596b" x="395.268531" y="472.865906" transform="rotate(-0 395.268531 472.865906)">std::round，按舵角分辨率量化</text>
+    <text style="font-size: 8.7px; font-family: 'Noto Sans CJK JP'; text-anchor: middle; fill: #40596b" x="395.268531" y="472.926398" transform="rotate(-0 395.268531 472.926398)">round()，按舵角分辨率量化</text>
    </g>
    <g id="text_15">
-    <text style="font-weight: 700; font-size: 10.4px; font-family: 'Noto Sans CJK JP'; text-anchor: middle; fill: #17334d" x="628.135646" y="170.37975" transform="rotate(-0 628.135646 170.37975)">GainSchedule::query</text>
+    <text style="font-weight: 700; font-size: 10.4px; font-family: 'Noto Sans CJK JP'; text-anchor: middle; fill: #17334d" x="628.135646" y="170.281437" transform="rotate(-0 628.135646 170.281437)">gain_schedule_query</text>
    </g>
    <g id="text_16">
     <text style="font-size: 8.7px; font-family: 'Noto Sans CJK JP'; text-anchor: middle; fill: #40596b" x="628.135646" y="191.401291" transform="rotate(-0 628.135646 191.401291)">海况归一化 + 当前表逐项扫描</text>
@@ -317,10 +317,10 @@ z
     <text style="font-size: 8.7px; font-family: 'Noto Sans CJK JP'; text-anchor: middle; fill: #40596b" x="628.135646" y="285.222829" transform="rotate(-0 628.135646 285.222829)">同海况相邻锚点；边界用端点</text>
    </g>
    <g id="text_19">
-    <text style="font-weight: 700; font-size: 10.4px; font-family: 'Noto Sans CJK JP'; text-anchor: middle; fill: #17334d" x="628.135646" y="451.75174" transform="rotate(-0 628.135646 451.75174)">angleDiffDeg / Rad</text>
+    <text style="font-weight: 700; font-size: 10.4px; font-family: 'Noto Sans CJK JP'; text-anchor: middle; fill: #17334d" x="628.135646" y="451.75174" transform="rotate(-0 628.135646 451.75174)">ar_angle_diff_deg / _rad</text>
    </g>
    <g id="text_20">
-    <text style="font-size: 8.7px; font-family: 'Noto Sans CJK JP'; text-anchor: middle; fill: #40596b" x="628.135646" y="472.774828" transform="rotate(-0 628.135646 472.774828)">normalizeAngleDeg / Rad</text>
+    <text style="font-size: 8.7px; font-family: 'Noto Sans CJK JP'; text-anchor: middle; fill: #40596b" x="628.135646" y="472.774828" transform="rotate(-0 628.135646 472.774828)">ar_normalize_angle_deg / _rad</text>
    </g>
    <g id="text_21">
     <text style="font-weight: 700; font-size: 10.4px; font-family: 'Noto Sans CJK JP'; text-anchor: middle; fill: #17334d" x="628.135646" y="545.645591" transform="rotate(-0 628.135646 545.645591)">环绕角差</text>
@@ -373,7 +373,7 @@ z
   </g>
  </g>
  <defs>
-  <clipPath id="p64bc06dbd7">
+  <clipPath id="pcc7b16e5bc">
    <rect x="23.328" y="100.8" width="730.944" height="554.4"/>
   </clipPath>
  </defs>

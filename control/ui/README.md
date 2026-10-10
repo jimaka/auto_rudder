@@ -8,7 +8,7 @@
 
 ## 1. 概述
 
-调试界面根据 `control/include/` 下的 C++ 控制算法参数编写，提供：
+调试界面根据 `control/include/` 下的 C 控制算法头文件参数编写，提供：
 
 - **参数在线编辑**：PD、增益调度、辨识器、自动优化全部参数
 - **实时曲线**：航向、舵角、误差/转向率三路 Canvas 绘图
@@ -35,12 +35,12 @@
 
 ### 左侧参数面板（4 个标签）
 
-| 标签 | 对应 C++ 模块 | 参数 |
-|------|---------------|------|
-| **PD** | `pd_controller.hpp` | Kp, Kd, dMax, ddMax, deadzone, tau, quant, dt |
-| **调度** | `gain_schedule.hpp` | 调度表（船速/海况 → Kp/Kd），可增删行 |
-| **辨识** | `nomoto_identifier.hpp` | λ, dt, δ激励, r激励, P0 |
-| **优化** | `auto_tuner.hpp` | ζ, ωn, ESC 参数, 性能权重, 安全约束 |
+| 标签 | 对应 C 模块 | 参数 |
+|------|-------------|------|
+| **PD** | `pd_controller.h` | Kp, Kd, dMax, ddMax, deadzone, tau, quant, dt |
+| **调度** | `gain_schedule.h` | 调度表（船速/海况 → Kp/Kd），可增删行 |
+| **辨识** | `nomoto_identifier.h` | λ, dt, δ激励, r激励, P0 |
+| **优化** | `auto_tuner.h` | ζ, ωn, ESC 参数, 性能权重, 安全约束 |
 
 ### 中部曲线区
 
@@ -154,37 +154,37 @@ ECU 收到参数后回复确认：
 
 ---
 
-## 5. 与 C++ 代码的参数映射
+## 5. 与 C 代码的参数映射
 
-| UI 参数 | C++ 字段 | C++ 默认值 |
-|---------|----------|--------|
-| Kp | `PdController::Params::Kp` | 1.0 |
-| Kd | `PdController::Params::Kd` | 0.5 |
-| 舵角限幅 | `PdController::Params::dMax` | 35 |
-| 舵速限幅 | `PdController::Params::ddMax` | 10 |
-| 死区 | `PdController::Params::deadzone` | 0.3 |
-| 滤波τ | `PdController::Params::tau` | 0.2 |
-| 量化 | `PdController::Params::quant` | 0.1 |
-| 周期 | `PdController::Params::dt` | 0.02 |
-| 遗忘因子λ | `NomotoIdentifier::Params::lambda` | 0.98 |
-| δ激励 | `NomotoIdentifier::Params::deltaMin` | 3 |
-| r激励 | `NomotoIdentifier::Params::rMin` | 0.5 |
-| P0 | `NomotoIdentifier::Params::p0` | 1.0 |
-| ζ目标 | `AutoTuner::Params::zeta` | 0.85 |
-| ωn | `AutoTuner::Params::wn` | 0.20 |
-| ESC 扰动幅 | `AutoTuner::Params::escAmp` | 0.05 |
-| ESC 频率 | `AutoTuner::Params::escFreq` | 0.05 |
-| ESC 步长 | `AutoTuner::Params::escStep` | 0.02 |
-| wU | `AutoTuner::Params::wU` | 0.01 |
-| wDu | `AutoTuner::Params::wDu` | 0.005 |
-| 更新幅≤ | `AutoTuner::Params::maxUpdateFrac` | 0.10 |
-| ζmin | `AutoTuner::Params::zetaMin` | 0.6 |
-| ωn max | `AutoTuner::Params::wnMax` | 0.5 |
-| 振荡° | `AutoTuner::Params::oscMax` | 5 |
-| 高速去激活 | `AutoTuner::Params::highSpeedDeactivateKn` | 15 |
-| 窗口 | `AutoTuner::Params::windowSec` | 60 |
+| UI 参数 | C 字段 | C 默认值 |
+|---------|--------|----------|
+| Kp | `pd_controller_params_t.Kp` | 1.0 |
+| Kd | `pd_controller_params_t.Kd` | 0.5 |
+| 舵角限幅 | `pd_controller_params_t.dMax` | 35 |
+| 舵速限幅 | `pd_controller_params_t.ddMax` | 10 |
+| 死区 | `pd_controller_params_t.deadzone` | 0.3 |
+| 滤波τ | `pd_controller_params_t.tau` | 0.2 |
+| 量化 | `pd_controller_params_t.quant` | 0.1 |
+| 周期 | `pd_controller_params_t.dt` | 0.02 |
+| 遗忘因子λ | `nomoto_identifier_params_t.lambda` | 0.98 |
+| δ激励 | `nomoto_identifier_params_t.delta_min` | 3 |
+| r激励 | `nomoto_identifier_params_t.r_min` | 0.5 |
+| P0 | `nomoto_identifier_params_t.p0` | 1.0 |
+| ζ目标 | `auto_tuner_params_t.zeta` | 0.85 |
+| ωn | `auto_tuner_params_t.wn` | 0.20 |
+| ESC 扰动幅 | `auto_tuner_params_t.escAmp` | 0.05 |
+| ESC 频率 | `auto_tuner_params_t.escFreq` | 0.05 |
+| ESC 步长 | `auto_tuner_params_t.escStep` | 0.02 |
+| wU | `auto_tuner_params_t.wU` | 0.01 |
+| wDu | `auto_tuner_params_t.wDu` | 0.005 |
+| 更新幅≤ | `auto_tuner_params_t.maxUpdateFrac` | 0.10 |
+| ζmin | `auto_tuner_params_t.zetaMin` | 0.6 |
+| ωn max | `auto_tuner_params_t.wnMax` | 0.5 |
+| 振荡° | `auto_tuner_params_t.oscMax` | 5 |
+| 高速去激活 | `auto_tuner_params_t.highSpeedDeactivateKn` | 15 |
+| 窗口 | `auto_tuner_params_t.windowSec` | 60 |
 
-> 注：表中为 C++ 结构体默认值；UI 自身的初始值 Kp=1.5、Kd=0.6、P0=1e6 与之不同（见 `debug_ui.html` 中 `State.pd` / `State.id`）。
+> 注：表中为 C 结构体默认值（由各模块 `*_default_params()` 函数返回）；UI 自身的初始值 Kp=1.5、Kd=0.6、P0=1e6 与之不同（见 `debug_ui.html` 中 `State.pd` / `State.id`）。
 
 ---
 
@@ -296,9 +296,9 @@ index,heading,headingRef,rudder,rudderCmd,error,rate
 
 ## 9. 注意事项
 
-- **纯算法层**：UI 中的算法实现与 C++ 头文件一一对应，仅用于调试可视化，**不可直接用于实船控制**。实船必须使用 C++ ECU。
+- **纯算法层**：UI 中的算法实现与 C 头文件一一对应，仅用于调试可视化，**不可直接用于实船控制**。实船必须使用 ECU 端的 C 算法实现。
 - **WebSocket 可选**：未连接 ECU 时使用内置仿真器；连接后仿真器自动旁路，UI 仅显示 ECU 上报数据。
-- **参数持久化**：UI 的"保存/加载"仅在内存中；真实持久化由 ECU 端 `ParamStore` 完成。
+- **参数持久化**：UI 的"保存/加载"仅在内存中；真实持久化由 ECU 端 `param_store_t`（`param_store.h`）完成。
 - **浏览器兼容**：需支持 Canvas、WebSocket、ES6（Chrome/Firefox/Edge 最新版均可）。
 
 ---

@@ -4,6 +4,8 @@
 
 主机环境：GCC 15.2.0、CMake 4.2.3、Python 3.14.4。对象大小仅代表此主机 ABI；没有目标 STM32 内存/时序结果。
 
+> **2026-10-10 注**：control/ 已由 C++17 移植为 C99（行为零变化，API 映射见 `control/C语言移植修改记录.md` §4）。下面两个探针与"关键输出"均为 C++ 时期的审查证据，原样保留；直接编译需检出上述基线提交。其中 storage 探针的 111/112 行容量实验依赖 C++ 时期无上限的 `std::vector` 调度表，C 版调度表为定长 32 行（`PARAM_STORE_MAX_SCHED_POINTS`），该实验在新代码上不可复现；其余实验如需在新代码复现，按移植记录 §4 改写即可。文末 `--validate` 与 plot_sim.py 命令不受移植影响，仍然有效。
+
 - `validation_review_v2.png`：当前 `--validate` 四场景重新生成的航向曲线，随报告保留。
 - `control_review_probe.cpp`：PD 量化/微分、ESC 包络与生命周期、RLS 坏帧时间的独立复现。
 - `storage_review_probe.cpp`：参数容量、范围检查、失败保存与主机对象大小的独立复现。
@@ -22,7 +24,7 @@ g++ -std=c++17 -O2 -I control/include docs/optimization_assets/storage_review_pr
 "$review_dir/storage_probe"
 ```
 
-当前关键输出：
+关键输出（2026-09-09 实录，C++ 时期）：
 
 ```text
 quant_rate dt=0.016 cmd=0.2 bound=0.16

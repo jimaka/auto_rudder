@@ -32,7 +32,7 @@
 
 ### 1.2 不在本次实施主线内
 
-不引入 Newton 型 ESC，不重写整个自动舵，不把 `TunerDebugApi::force*` 接到正常航行路径，不为制造梯度信号而自动发起航向机动，也不要求 MCU 运行时解析 YAML。BSP 从零建设、多种芯片同时适配、整船安全认证需要另行立项和估算。
+不引入 Newton 型 ESC，不重写整个自动舵，不把调试接口的 `tuner_debug_api_force_*` 系列强制注入函数接到正常航行路径，不为制造梯度信号而自动发起航向机动，也不要求 MCU 运行时解析 YAML。BSP 从零建设、多种芯片同时适配、整船安全认证需要另行立项和估算。
 
 本文是路线和验收计划，不是已创建的工单集合。批准开工后，按仓库约定在 `.scratch/esc-parameter-reduction/spec.md` 保存正式规格，每个实现任务单独放入该目录的 `issues/NN-*.md`；本文的任务编号用于后续拆单和追踪。
 
@@ -42,26 +42,26 @@
 
 | 当前源码事实 | 对实施计划的影响 | 主要落点 |
 |---|---|---|
-| `AutoTuner::Params` 有 17 个字段 | 分类为用户设置、船型配置、安全配置、派生值和运行时输入 | A1/B/C/D1 |
-| 参考稳定计时用 `in.dt`，ESC 相位/窗口/积分用 `p_.dt` | 必须先明确实际采样时钟与掉拍策略 | A0 |
-| 三路 `RingBuffer<double,3000>`；J 遍历保留样本 | 长窗不能靠扩大 `windowSec` 解决；先建立完整窗口统计 | A0 |
-| `tick` 窗末稳定检查后再注入载波 | 必须检查最终含扰动增益，不能只检查中心 | A0/C |
-| `suspend/rebaseEsc` 未同路径清除全部参考/振荡历史 | 要定义状态迁移，而不是简单“全部清零”或“只禁用” | A0 |
-| `setParams` 会 `reset` | 增加受控的配置事务，不能假设已有无扰热更新 | A1/D1 |
+| `auto_tuner_params_t` 有 17 个字段 | 分类为用户设置、船型配置、安全配置、派生值和运行时输入 | A1/B/C/D1 |
+| 参考稳定计时用入参 `in->dt`，ESC 相位/窗口/积分用内部参数 `p_.dt` | 必须先明确实际采样时钟与掉拍策略 | A0 |
+| 三路 `auto_tuner_ring_buffer_t`（容量宏 `AUTO_TUNER_WIN_N`=3000）；J 遍历保留样本 | 长窗不能靠扩大 `windowSec` 解决；先建立完整窗口统计 | A0 |
+| `auto_tuner_tick()` 窗末稳定检查后再注入载波 | 必须检查最终含扰动增益，不能只检查中心 | A0/C |
+| `auto_tuner_suspend()`/`auto_tuner_rebase_esc()` 未同路径清除全部参考/振荡历史 | 要定义状态迁移，而不是简单“全部清零”或“只禁用” | A0 |
+| `auto_tuner_set_params()` 会 `auto_tuner_reset()` | 增加受控的配置事务，不能假设已有无扰热更新 | A1/D1 |
 | Core 的机动启动/结束存在直接模式赋值路径 | 覆盖这些入口的挂起、重锚、恢复契约 | A0 |
-| `TunerDebugApi` 直接读取私有字段，CLI/Python 依赖快照 | 改统计或状态时同步迁移调试接口与解析器 | A0/B/D1 |
-| `runTuneConvergence` 根据 J 清零推断结算 | 加显式窗口事件和版本化日志，避免把重锚误认成正常结算 | A0/D1 |
-| `ParamStore::load` 未调用 `validateRange`，也没有新 ESC schema | 配置存储要显式校验、事务提交和版本迁移 | D1/D2 |
-| 网页有独立 JavaScript 演示算法；无现成 ECU WebSocket 服务端 | 不以网页曲线作为 C++ 新算法验收证据 | D1 |
-| 当前控制构建是主机 C++17，没有现成 STM32/RH850 BSP | 芯片/工具链/驱动确认后才进入设备验收 | D2 |
+| `tuner_debug_api.h` 直接读取 `auto_tuner_t` 结构体字段（语义等价于原 C++ 的 friend 直访），CLI/Python 依赖快照 | 改统计或状态时同步迁移调试接口与解析器 | A0/B/D1 |
+| `simulator_run_tune_convergence()` 根据 J 清零推断结算 | 加显式窗口事件和版本化日志，避免把重锚误认成正常结算 | A0/D1 |
+| `param_store_load()` 未调用 `control_params_validate_range()`，也没有新 ESC schema | 配置存储要显式校验、事务提交和版本迁移 | D1/D2 |
+| 网页有独立 JavaScript 演示算法；无现成 ECU WebSocket 服务端 | 不以网页曲线作为 C 算法实现的验收证据 | D1 |
+| 当前控制构建为主机构建（算法库与仿真器为 C99 header-only，单元测试仍为 C++17 gtest），没有现成 STM32/RH850 BSP | 芯片/工具链/驱动确认后才进入设备验收 | D2 |
 
-源码入口：[auto_tuner.hpp](../control/include/auto_tuner.hpp)、[autopilot_core.hpp](../control/include/autopilot_core.hpp)、[tuner_debug_api.hpp](../control/include/tuner_debug_api.hpp)、[param_store.hpp](../control/include/param_store.hpp)、[simulator.hpp](../control/sim/simulator.hpp)、[debug_ui.html](../control/ui/debug_ui.html)。上述事实来自源码核对，不以历史 PASS 数量证明新方案可用。
+源码入口：[auto_tuner.h](../control/include/auto_tuner.h)、[autopilot_core.h](../control/include/autopilot_core.h)、[tuner_debug_api.h](../control/include/tuner_debug_api.h)、[param_store.h](../control/include/param_store.h)、[simulator.h](../control/sim/simulator.h)、[debug_ui.html](../control/ui/debug_ui.html)。上述事实来自源码核对，不以历史 PASS 数量证明新方案可用。
 
 ### 2.2 模块边界
 
 ![拟议模块改造边界](esc_parameter_reduction/implementation/figures/02_module_boundaries.png)
 
-遵守现有 R1 架构：`AutoTuner::tick()` 保持每拍单入口，基线、窗口、载波、梯度、重锚和回退状态继续由 `AutoTuner` 持有；`AutopilotCore` 负责模式、传感器/辨识快照与结果转发。可以拆内部纯函数或小对象，但不要把 ESC 计数器和增益副本重新搬回 Core。
+遵守现有 R1 架构：`auto_tuner_tick()` 保持每拍单入口，基线、窗口、载波、梯度、重锚和回退状态继续由 `auto_tuner_t` 持有；`autopilot_core_t` 负责模式、传感器/辨识快照与结果转发。可以拆内部纯函数或小对象，但不要把 ESC 计数器和增益副本重新搬回 Core。
 
 以下是**拟议类型/文件名，不是现有接口**，应在 P0/A1 评审后定稿：
 
@@ -72,14 +72,14 @@
 | `EscRuntimePlan` | 经验证且有版本的派生参数，窗口内不可变 | A1 |
 | `EscWindowStats` | 常数空间累计、有效窗长、显式窗口事件 | A0 |
 | `EscStatus`、原因码 | 预热/学习/禁止/信号不足/回退及错误解释 | A0 起逐步补齐 |
-| `esc_plan.hpp` / `esc_window.hpp` | 纯推导与统计辅助实现；可先内部实现，按测试边界再拆文件 | A0/A1 |
-| `test_esc_plan.cpp` 等新目标 | 独立测试新契约；须加入 `control/tests/CMakeLists.txt` | A1 起 |
+| `esc_plan.h` / `esc_window.h` | 纯推导与统计辅助实现；可先内部实现，按测试边界再拆文件 | A0/A1 |
+| `test_esc_plan.cpp` 等新目标 | 独立测试新契约（测试仍为 C++17 gtest）；须加入 `control/tests/CMakeLists.txt` | A1 起 |
 
 ## 3. 人员、工作量与待决策项
 
 ### 3.1 建议分工与粗估
 
-角色是建议职责，不是已分配给具体人员的承诺。算法负责人维护模型/优化契约，控制开发负责 C++ 实现，测试负责人维护对照与判据，平台负责人负责时钟/BSP/NVM，整机负责人批准安全策略和实船试验。
+角色是建议职责，不是已分配给具体人员的承诺。算法负责人维护模型/优化契约，控制开发负责 C 实现（单元测试为 C++17 gtest），测试负责人维护对照与判据，平台负责人负责时钟/BSP/NVM，整机负责人批准安全策略和实船试验。
 
 | 阶段 | 主责角色 | 初步工程工作量 | 估算前提 |
 |---|---|---:|---|
@@ -116,7 +116,7 @@ P0～C 合计约 **22～35 人日**；加 D1/D2 约 **31～49 人日**，不含�
 | P0-03 指标冻结 | 确定外部性能指标、模型/工况集合、随机种子、物理观察时长、容差和资源预算 | 评审签认的测试计划与阈值表 |
 | P0-04 契约定稿 | 审定观测时间、命令应用时间、模型质量/新鲜度、配置生效、故障输出、旧接口兼容策略 | 接口草图、状态迁移表、待决策清单 |
 
-**明确约定：** 当前 `IdSnapshot` 的 `{excited,valid,K,T}` 不等于有统计置信度或模型年龄，`GainCommand` 当前只含 `Kp/Kd`。新增质量/故障信息需要可审计的接口扩展或明确的配套状态契约，不能假设这些信息已经存在。
+**明确约定：** 当前 `id_snapshot_t` 的 `{excited,valid,K,T}` 不等于有统计置信度或模型年龄，`gain_command_t` 当前只含 `Kp/Kd`。新增质量/故障信息需要可审计的接口扩展或明确的配套状态契约，不能假设这些信息已经存在。
 
 **出口 G0：** 能在同一冻结输入下重现现状；每个已知失败都有归因和后续任务；安全处置接口不留“返回 NaN/零即可”的隐含约定。未修正原算法仅作历史参照 `R0`，不能因为需要比较就拿它作安全可发布版本。
 
@@ -128,12 +128,12 @@ P0～C 合计约 **22～35 人日**；加 D1/D2 约 **31～49 人日**，不含�
 
 | 任务 | 改造内容 | 主要文件/函数 | 必须出现的测试 |
 |---|---|---|---|
-| A0-01 真实时钟 | 校验 `dt` 有限/正值/允许间隔；用有效实际时间推进相位、滤波和窗口，严重掉拍作废 | `tick/accumulate/escDither`；Core 输入边界 | 非正/NaN/Inf、抖动、跳时、长空档，不得污染后续状态 |
-| A0-02 全窗统计 | 流式累计完整窗口；J 时间权重不再由环形缓冲大小决定；历史曲线转为独立诊断数据 | `computeJ/accumulate/escStep`、调试快照 | 超过 3000/6000 样本仍与离线参考一致；窗末计算量不随窗长线性增长 |
-| A0-03 观测相位 | 记录应用相位/时间并与观测对齐；区分采样/计算延迟和对象物理相位 | `tick`、输入契约、仿真喂样逻辑 | 已知观测延迟、跨边界采样、丢失应用记录；不把新指令与旧观测直接相关 |
-| A0-04 最终安全门 | 对含载波最终增益检查有限性、适用模型与安全范围；受裁剪窗口不学习 | `stabilityCheck/settleWindow_/tick` | 中心合规但扰动峰值越界、非法增益、无适用基线、更新被执行器约束破坏 |
-| A0-05 生命周期 | 明确正常结算、挂起、参考变更、机动、重锚、故障和恢复的清理范围 | `reset/suspend/rebaseEsc`；Core 全部模式入口 | 手动↔自动、机动启动/结束、辨识试验收尾、振荡历史与首拍舵速初始化 |
-| A0-06 显式事件 | 增加窗口编号、结束原因、有效时长与接受/拒绝记录；同步快照/CLI/解析器 | `TunerDebugApi`、`runTuneConvergence`、监视器/验收脚本 | 不再用 `Jpre>0 && Jpost==0` 区分正常结算、清窗和重锚 |
+| A0-01 真实时钟 | 校验 `dt` 有限/正值/允许间隔；用有效实际时间推进相位、滤波和窗口，严重掉拍作废 | `auto_tuner_tick`/`auto_tuner_accumulate`/`auto_tuner_esc_dither`；Core 输入边界 | 非正/NaN/Inf、抖动、跳时、长空档，不得污染后续状态 |
+| A0-02 全窗统计 | 流式累计完整窗口；J 时间权重不再由环形缓冲大小决定；历史曲线转为独立诊断数据 | `auto_tuner_compute_j`/`auto_tuner_accumulate`/`auto_tuner_esc_step`、调试快照 | 超过 3000/6000 样本仍与离线参考一致；窗末计算量不随窗长线性增长 |
+| A0-03 观测相位 | 记录应用相位/时间并与观测对齐；区分采样/计算延迟和对象物理相位 | `auto_tuner_tick`、输入契约、仿真喂样逻辑 | 已知观测延迟、跨边界采样、丢失应用记录；不把新指令与旧观测直接相关 |
+| A0-04 最终安全门 | 对含载波最终增益检查有限性、适用模型与安全范围；受裁剪窗口不学习 | `auto_tuner_stability_check`/`auto_tuner_settle_window`/`auto_tuner_tick` | 中心合规但扰动峰值越界、非法增益、无适用基线、更新被执行器约束破坏 |
+| A0-05 生命周期 | 明确正常结算、挂起、参考变更、机动、重锚、故障和恢复的清理范围 | `auto_tuner_reset`/`auto_tuner_suspend`/`auto_tuner_rebase_esc`；Core 全部模式入口 | 手动↔自动、机动启动/结束、辨识试验收尾、振荡历史与首拍舵速初始化 |
+| A0-06 显式事件 | 增加窗口编号、结束原因、有效时长与接受/拒绝记录；同步快照/CLI/解析器 | `tuner_debug_api.h`、`simulator_run_tune_convergence`、监视器/验收脚本 | 不再用 `Jpre>0 && Jpost==0` 区分正常结算、清窗和重锚 |
 
 ### 5.2 避免“修窗口”时顺手改变全部数学语义
 
@@ -211,7 +211,7 @@ Jbar = Σ(c·Δt) / Weff
 
 | 任务 | 内容 | 验收重点 |
 |---|---|---|
-| C-01 q 坐标与映射 | `q=ln(ωn/ωn,b)`；固定 ζ*；使用现有 `AutoTuner::polePlacement` 唯一公式 | 原方案手算点；映射单调性/有限性/符号约定 |
+| C-01 q 坐标与映射 | `q=ln(ωn/ωn,b)`；固定 ζ*；使用现有 `auto_tuner_pole_placement()` 唯一公式 | 原方案手算点；映射单调性/有限性/符号约定 |
 | C-02 搜索可行域 | 结合模型、硬件、增益和稳定约束确定连通可行区间 | 近零/负 K、T 失效、Kd 下界、空区间拒绝 |
 | C-03 扰动包络 | `a=ln(1+p)`；中心约束到 `[qL+a,qU−a]`，逐拍再查最终 Kp/Kd | 中心合法峰值越界、边界投影、失真窗口作废 |
 | C-04 窗末更新 | 一个窗口中心固定，可信相关量生成受限 Δq；模型漂移触发重锚 | 无信号/零幅值不除零、不更新；旧梯度不带入新模型 |
@@ -239,10 +239,10 @@ Kd = (2·ζ*·ωn_applied·That − 1)/Khat
 | 任务 | 内容 | 验收证据 |
 |---|---|---|
 | D1-01 三项设置 | 为已选单变量版本展示学习速度、带宽探索幅度、活动权重；显示预计周期和限制 | 每个 UI 字段唯一映射到已验证计划；不允许直接放宽安全项 |
-| D1-02 正式配置入口 | 通过校验/推导/计划事务应用，不通过 `force*` 注入状态 | 非法/未知版本/重复/中途请求用例；请求与生效确认区分 |
+| D1-02 正式配置入口 | 通过校验/推导/计划事务应用，不通过调试接口的 `tuner_debug_api_force_*` 系列注入状态 | 非法/未知版本/重复/中途请求用例；请求与生效确认区分 |
 | D1-03 状态与日志 | 预热、学习、信号不足、工况禁止、窗口作废、回退、故障；记录原因和版本 | CLI/Python/CSV/界面对同一快照解释一致 |
-| D1-04 调试协议兼容 | 更新 `TunerDebugApi`、CLI、验收和监视器；版本化旧字段和 `currentJ` 含义 | 旧协议明确兼容或拒绝，不悄悄把 ITAE 改叫 Jbar |
-| D1-05 网页边界 | 明确“本地 JS 演示”与“C++/设备遥测”模式；若接 WebSocket，单列桥接实现与测试 | 未连接显示断开/陈旧；不把本地假 CRC/演示曲线当设备数据 |
+| D1-04 调试协议兼容 | 更新 `tuner_debug_api.h`、CLI、验收和监视器；版本化旧字段和 `currentJ` 含义 | 旧协议明确兼容或拒绝，不悄悄把 ITAE 改叫 Jbar |
+| D1-05 网页边界 | 明确“本地 JS 演示”与“主机/设备遥测”模式；若接 WebSocket，单列桥接实现与测试 | 未连接显示断开/陈旧；不把本地假 CRC/演示曲线当设备数据 |
 
 最小遥测建议包含：`algorithmVersion/profileVersion/planId`、模型来源/年龄/质量、P/W/`Weff`、状态/原因、窗口编号、q 或二维中心、**含载波实际 Kp/Kd**、Jbar/旧代价版本、梯度/信号质量、结算/接受/回退计数。诊断日志采取有界缓冲与非阻塞输出，不占用控制路径做文件写入。
 
@@ -268,7 +268,7 @@ Kd = (2·ζ*·ωn_applied·That − 1)/Khat
 
 ### 10.2 不应沿用的假设
 
-当前 `ParamStore` 不是新方案的完整存储层：其 `version` 是保存时递增的字段，不等于新增算法/schema 的迁移分派；`load` 直接修改目标并仅走解析/CRC 路径。新实现应先对受界限约束的临时记录完成长度、CRC、范围、版本与适用性校验，再原子应用，不让损坏计数触发无界分配。
+当前 `param_store_t`/`control_params_t` 不是新方案的完整存储层：其 `version` 是保存时递增的字段，不等于新增算法/schema 的迁移分派；`param_store_load()` 直接修改目标并仅走解析/CRC 路径。新实现应先对受界限约束的临时记录完成长度、CRC、范围、版本与适用性校验，再原子应用，不让损坏计数触发无界分配。
 
 主机 YAML 可以作为配置源；设备端从受校验的二进制记录得到设置和 profile 标识，重新推导计划。保存经明确确认的配置/基线，不每拍保存载波相位、半窗梯度或滤波中间量；重启后重新检查模型/工况并预热。
 
@@ -360,7 +360,7 @@ Flash 写擦是否阻塞取指、是否有可用 Data Flash、ECC 和写入原�
 
 ## 14. 建议拆分顺序与首轮交付
 
-不要按“一次提交重写 AutoTuner”的方式实施。建议把高风险语义变化拆成可单独复核的变更包：
+不要按“一次提交重写 auto_tuner 模块”的方式实施。建议把高风险语义变化拆成可单独复核的变更包：
 
 | 顺序 | 变更包 | 主要验证 |
 |---:|---|---|

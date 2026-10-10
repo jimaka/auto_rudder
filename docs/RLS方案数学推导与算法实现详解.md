@@ -7,7 +7,7 @@ pre.mermaid-block svg { max-height: 940px; }
 
 > 本文档是船舶自动舵 RLS（Recursive Least Squares，递归最小二乘）在线辨识方案的专项技术文档，包含两部分：**数学推导**（第 2~8 章，不跳步的完整推导）与**算法实现**（第 9 章，代码级流程），并给出仿真验证（第 10 章）与已知限制的诚实讨论（第 11 章）。
 >
-> 事实来源约定：一切公式与流程均与源码严格对齐——`control/include/nomoto_identifier.hpp`（辨识器本体）、`control/include/auto_tuner.hpp`（消费方：极点配置 / 稳定门 / 漂移门）、`control/include/autopilot_core.hpp`（调用方：模式与主循环）、`control/include/maneuver_sequencer.hpp`（Z 形机动生成）。引用格式：`文件路径:行号`，所有数值默认值以源码为准。高层背景参见 `docs/工程总体分析与ESC方案原理.md` §2.3 与第 3 节；辨识结果的应用侧（极点配置基线、ESC 微调）的完整推导见姊妹篇 `docs/ESC方案数学推导与算法实现详解.md`。
+> 事实来源约定：一切公式与流程均与源码严格对齐——`control/include/nomoto_identifier.h`（辨识器本体）、`control/include/auto_tuner.h`（消费方：极点配置 / 稳定门 / 漂移门）、`control/include/autopilot_core.h`（调用方：模式与主循环）、`control/include/maneuver_sequencer.h`（Z 形机动生成）。引用格式：`文件路径:行号`，所有数值默认值以源码为准。算法库已于 feat/c-port 分支由 C++17 移植为 C99（header-only `static inline`，行为逐字节不变，见 `control/C语言移植修改记录.md`），本文文件名、符号名与行号均以 C 版为准。高层背景参见 `docs/工程总体分析与ESC方案原理.md` §2.3 与第 3 节；辨识结果的应用侧（极点配置基线、ESC 微调）的完整推导见姊妹篇 `docs/ESC方案数学推导与算法实现详解.md`。
 >
 > 记号约定：$\delta$ 为舵角（deg），$r=\dot\psi$ 为艏摇率/转向率（deg/s），$\dot r$ 为转向加速度（deg/s²），$K$、$T$ 为 Nomoto 一阶模型参数，$\hat K,\hat T$ 为其 RLS 估计值；$\varphi$ 为回归向量，$\theta=[K,T]^{\mathsf T}$ 为被估参数，$P$ 为协方差矩阵，$\lambda$ 为遗忘因子。所有公式使用 KaTeX 兼容 LaTeX 记法。
 
@@ -48,21 +48,21 @@ pre.mermaid-block svg { max-height: 940px; }
 
 工程采用由粗到细的三层调参结构（设计文档 §3.10，`docs/工程总体分析与ESC方案原理.md` §3.1）：
 
-1. **层 1 增益调度表**（`gain_schedule.hpp`）：按船速 × 海况查表给名义增益，管"快变量"（航速），是任何情况下的兜底；
-2. **层 2 RLS 辨识 + 极点配置**（`nomoto_identifier.hpp` + `AutoTuner::polePlacement`，**本文主题**）：在线辨识 $\hat K,\hat T$，解析反解 PD 增益，建立**基线（baseline）**——一个"已验证安全"的锚点；
-3. **层 3 ESC 极值搜索**（`AutoTuner` 的 ESC 环节）：在基线附近注入 ±5% 正交载波，实测性能梯度做连续微调，吸收辨识残差与非线性影响。
+1. **层 1 增益调度表**（`gain_schedule.h`）：按船速 × 海况查表给名义增益，管"快变量"（航速），是任何情况下的兜底；
+2. **层 2 RLS 辨识 + 极点配置**（`nomoto_identifier.h` + `auto_tuner_pole_placement`，**本文主题**）：在线辨识 $\hat K,\hat T$，解析反解 PD 增益，建立**基线（baseline）**——一个"已验证安全"的锚点；
+3. **层 3 ESC 极值搜索**（`auto_tuner_t` 的 ESC 环节）：在基线附近注入 ±5% 正交载波，实测性能梯度做连续微调，吸收辨识残差与非线性影响。
 
-层 2 是承上启下的枢纽：向上它把"船当前是什么动态"凝缩成两个数 $\hat K,\hat T$；向下它通过极点配置（§9.5）把这两个数变成 PD 增益基线，交给 ESC 在其邻域内微调。辨识误差到增益的映射是单调有理的（§9.5），因此辨识精度直接决定基线质量——这是全文对误差来源（§8、§11）斤斤计较的原因。基线建立后增益所有权移交 `AutoTuner`，不再跟随调度表每拍刷新（`auto_tuner.hpp:155`）；当辨识显示 $K,T$ 相对基线漂移超 ±25% 阈值时重新极点配置并重锚 ESC（P12 漂移重基线，§9.5）。
+层 2 是承上启下的枢纽：向上它把"船当前是什么动态"凝缩成两个数 $\hat K,\hat T$；向下它通过极点配置（§9.5）把这两个数变成 PD 增益基线，交给 ESC 在其邻域内微调。辨识误差到增益的映射是单调有理的（§9.5），因此辨识精度直接决定基线质量——这是全文对误差来源（§8、§11）斤斤计较的原因。基线建立后增益所有权移交 `auto_tuner_t`，不再跟随调度表每拍刷新（`auto_tuner.h:583`）；当辨识显示 $K,T$ 相对基线漂移超 ±25% 阈值时重新极点配置并重锚 ESC（P12 漂移重基线，§9.5）。
 
 ### 1.3 全链路速览
 
 ```
-船舶(δ→r) → NomotoIdentifier.update(δ,r,dt)   [50 Hz 调用，1 Hz RLS 拍]
-          → IdSnapshot{excited,valid,K,T}     autopilot_core.hpp:176-178
-          → AutoTuner.tick()                  auto_tuner.hpp:150-183
-              ├─ 漂移门 ±25%                   auto_tuner.hpp:312-315
-              ├─ 极点配置 polePlacement        auto_tuner.hpp:228-237
-              └─ 稳定门 stabilityCheck         auto_tuner.hpp:241-254
+船舶(δ→r) → nomoto_identifier_update(δ,r,dt)   [50 Hz 调用，1 Hz RLS 拍]
+          → id_snapshot_t{excited,valid,K,T}   autopilot_core.h:117-126
+          → auto_tuner_tick()                  auto_tuner.h:574-617
+              ├─ 漂移门 ±25%                    auto_tuner.h:520-531
+              ├─ 极点配置 pole_placement        auto_tuner.h:335-345
+              └─ 稳定门 stability_check         auto_tuner.h:350-365
           → PD 增益基线 → ESC 微调
 ```
 
@@ -122,7 +122,7 @@ $$
 T = \frac{\mathcal I}{\mathcal N}, \qquad K = \frac{\mathcal M}{\mathcal N}
 $$
 
-对航向稳定的船舶，等效阻尼 $\mathcal N>0$（在常用符号约定下），故 $T>0$、$K>0$——这是 `valid()` 物理门限要求 $K>0$、$T\ge 1$ 的力学依据（`nomoto_identifier.hpp:119-124`，详见 §8.4）。
+对航向稳定的船舶，等效阻尼 $\mathcal N>0$（在常用符号约定下），故 $T>0$、$K>0$——这是 `nomoto_identifier_valid()` 物理门限要求 $K>0$、$T\ge 1$ 的力学依据（`nomoto_identifier.h:176-183`，详见 §8.4）。
 
 ### 2.3 参数的物理意义与量纲
 
@@ -191,7 +191,7 @@ $$
 
 **关键点**：$K$、$T$ 以线性方式出现，整个辨识问题归结为（加权）线性最小二乘，无需任何非线性迭代；这是选择"对 $r$ 回归"而非"对 $\psi$ 回归"或"直接拟合传递函数"的原因。
 
-实现对应：回归化写在模块头注释（`nomoto_identifier.hpp:3-4`），差分在 `nomoto_identifier.hpp:65-67`，$\varphi$ 构造在 `nomoto_identifier.hpp:76`，$y=r$ 在 `nomoto_identifier.hpp:88`。
+实现对应：回归化写在模块头注释（`nomoto_identifier.h:3-4`），差分在 `nomoto_identifier.h:117-119`，$\varphi$ 构造在 `nomoto_identifier.h:128`，$y=r$ 在 `nomoto_identifier.h:140`。
 
 回归化的几何图像：每个样本 $(\delta_k,\,-dr_k,\,r_k)$ 是三维空间中的一个点，真参数 $\theta^*$ 决定一张过原点的平面 $y=\varphi^{\mathsf T}\theta^*$，辨识就是在噪声数据上拟合这张平面；批处理最小二乘一次给出平面，RLS 做的是同一平面的逐拍递推。
 
@@ -216,9 +216,9 @@ $$
 
 同一传感器，仅把差分间隔从 20 ms 放大到 1 s，$dr$ 噪声标准差压低 **50 倍**。而只要船舶动态远慢于 $1/\Delta t$（$T\ge1\,\mathrm{s}$ 保证），差分对**真实信号** $\dot r$ 的估计基本不损失（见 §7.2）。信噪比因此近似正比于 $\Delta t$ 改善——这是 §7 自降频设计的核心收益。
 
-实现中首拍无差分锚点，置 $dr=0$ 跳过（`first_` 标志，`nomoto_identifier.hpp:66`）；被拒绝的非法输入拍**不写** `prevR_`，防止毛刺成为下一拍的差分锚点（`nomoto_identifier.hpp:50-55`，详见 §6.4）。
+实现中首拍无差分锚点，置 $dr=0$ 跳过（`first` 标志，`nomoto_identifier.h:118`）；被拒绝的非法输入拍**不写** `prev_r`，防止毛刺成为下一拍的差分锚点（`nomoto_identifier.h:102-107`，详见 §6.4）。
 
-### 3.3 归一化：dScale/drScale 消除量级病态
+### 3.3 归一化：d_scale/dr_scale 消除量级病态
 
 原始回归量两个分量量级悬殊：舵角 $\delta$ 典型变化幅度 $3^\circ\sim35^\circ$（激励门限 3°、舵限幅 35°），差分加速度 $dr$ 典型幅度 $0.2\sim1\ \mathrm{deg/s^2}$。设二者的 RMS 幅度为 $\delta_{\mathrm{rms}}\approx 10$、$dr_{\mathrm{rms}}\approx 0.5$，则信息矩阵
 
@@ -229,26 +229,26 @@ $$
 
 的对角元之比达 $(\delta_{\mathrm{rms}}/dr_{\mathrm{rms}})^2 \approx (10/0.5)^2 = 400$，工况变化时可达 $10^3\sim10^4$。$R_N$ 的病态直接传染给协方差 $P_N = R_N^{-1}$（条件数相同量级），使增益向量 $L_N$ 的数值计算在 $T$ 方向上分辨率粗劣、对舍入误差敏感。
 
-实现做法：给两个回归分量各配一个归一化尺度，令其均为 $O(1)$（`nomoto_identifier.hpp:24-26`）：
+实现做法：给两个回归分量各配一个归一化尺度，令其均为 $O(1)$（`nomoto_identifier.h:33-35`）：
 
 $$
-\varphi_k = \begin{bmatrix} \delta_k / \mathrm{dScale} \\ -dr_k / \mathrm{drScale} \end{bmatrix}
+\varphi_k = \begin{bmatrix} \delta_k / \mathrm{d\_scale} \\ -dr_k / \mathrm{dr\_scale} \end{bmatrix}
 = \begin{bmatrix} \delta_k / 50 \\ -dr_k / 1 \end{bmatrix}
 $$
 
-这等价于对参数做对角预 conditioning：记 $S = \mathrm{diag}(1/\mathrm{dScale},\,1/\mathrm{drScale})$，则归一化回归 $\varphi = S\varphi_{\mathrm{raw}}$，归一化参数 $\theta_n = S^{-1}\theta$，即
+这等价于对参数做对角预 conditioning：记 $S = \mathrm{diag}(1/\mathrm{d\_scale},\,1/\mathrm{dr\_scale})$，则归一化回归 $\varphi = S\varphi_{\mathrm{raw}}$，归一化参数 $\theta_n = S^{-1}\theta$，即
 
 $$
-\theta_n = \begin{bmatrix} K\cdot\mathrm{dScale} \\ T\cdot\mathrm{drScale} \end{bmatrix} = \begin{bmatrix} 50K \\ T \end{bmatrix}
+\theta_n = \begin{bmatrix} K\cdot\mathrm{d\_scale} \\ T\cdot\mathrm{dr\_scale} \end{bmatrix} = \begin{bmatrix} 50K \\ T \end{bmatrix}
 $$
 
-估计完成后反归一化还原物理量（`nomoto_identifier.hpp:112-115`）：
+估计完成后反归一化还原物理量（`nomoto_identifier.h:164-171`）：
 
 $$
-K = \frac{\theta_0}{\mathrm{dScale}} = \frac{\theta_0}{50},\qquad T = \frac{\theta_1}{\mathrm{drScale}} = \theta_1
+K = \frac{\theta_0}{\mathrm{d\_scale}} = \frac{\theta_0}{50},\qquad T = \frac{\theta_1}{\mathrm{dr\_scale}} = \theta_1
 $$
 
-效果：回归分量 $\varphi_0\in[-0.7,\,0.7]$（35°/50）、$\varphi_1$ 为 $O(0.2\sim1)$，信息矩阵条件数从 $10^3\sim10^4$ 压到 $O(1\sim10^2)$；同时归一化参数 $\theta_0 = 50K \in (0,100]$、$\theta_1 = T \in [1,60]$ 同为 $O(1\sim10^2)$，使协方差初值可以取统一的 $p_0 = 1$（`nomoto_identifier.hpp:23` 注释"归一化后回归量 O(1)，p0 取 1 量级"）。注意归一化不改变最小二乘的数学解，只改变数值条件与 $P$ 阵的坐标标度——$P$ 的保底值 1e-3（§5.4）也因此在归一化坐标下才有统一意义。
+效果：回归分量 $\varphi_0\in[-0.7,\,0.7]$（35°/50）、$\varphi_1$ 为 $O(0.2\sim1)$，信息矩阵条件数从 $10^3\sim10^4$ 压到 $O(1\sim10^2)$；同时归一化参数 $\theta_0 = 50K \in (0,100]$、$\theta_1 = T \in [1,60]$ 同为 $O(1\sim10^2)$，使协方差初值可以取统一的 $p_0 = 1$（`nomoto_identifier.h:32` 注释"归一化后回归量 O(1)，p0 取 1 量级"）。注意归一化不改变最小二乘的数学解，只改变数值条件与 $P$ 阵的坐标标度——$P$ 的保底值 1e-3（§5.4）也因此在归一化坐标下才有统一意义。
 
 ---
 
@@ -262,7 +262,7 @@ $$
 
 $$
 \boxed{\;J_N(\theta) = \sum_{k=1}^{N}\lambda^{\,N-k}\,\bigl(y_k - \varphi_k^{\mathsf T}\theta\bigr)^2\;}
-\qquad (\lambda = 0.98,\ \texttt{nomoto\_identifier.hpp:18})
+\qquad (\lambda = 0.98,\ \texttt{nomoto\_identifier.h:51})
 $$
 
 当前样本权重 1，$a$ 拍之前的样本权重 $\lambda^a$：$\lambda=1$ 退化为普通最小二乘；$\lambda$ 越小遗忘越快。权重序列 $\{\lambda^a\}_{a=0}^{\infty}$ 之和 $= 1/(1-\lambda)$ 是"有效记忆窗口"的样本数（§5.1 展开）。
@@ -423,24 +423,24 @@ $$
 \boxed{\;
 \begin{aligned}
 L_N &= \frac{P_{N-1}\,\varphi_N}{\lambda + \varphi_N^{\mathsf T}P_{N-1}\varphi_N}
-&& \text{增益} & \texttt{nomoto\_identifier.hpp:79-85} \\
+&& \text{增益} & \texttt{nomoto\_identifier.h:130-137} \\
 e_N &= y_N - \varphi_N^{\mathsf T}\theta_{N-1}
-&& \text{新息} & \texttt{nomoto\_identifier.hpp:88-90} \\
+&& \text{新息} & \texttt{nomoto\_identifier.h:140-142} \\
 \theta_N &= \theta_{N-1} + L_N\,e_N
-&& \text{参数更新} & \texttt{nomoto\_identifier.hpp:93-94} \\
+&& \text{参数更新} & \texttt{nomoto\_identifier.h:145-146} \\
 P_N &= \frac{1}{\lambda}\Bigl(P_{N-1} - L_N\varphi_N^{\mathsf T}P_{N-1}\Bigr)
-&& \text{协方差更新} & \texttt{nomoto\_identifier.hpp:97-103}
+&& \text{协方差更新} & \texttt{nomoto\_identifier.h:148-155}
 \end{aligned}\;}
 $$
 
 代码逐行对应（2 维显式展开，无矩阵库依赖）：
 
-- `Pphi[2]` $= P_{N-1}\varphi_N$（`nomoto_identifier.hpp:79-82`）；
-- `denom` $= \lambda + \varphi^{\mathsf T}P\varphi$，并带 $|\mathrm{denom}|<10^{-12}$ 除零保护（`:83-84`）；
-- `gainK[2]` $= L_N$（`:85`）；
-- `err` $= e_N$（`:88-90`）；
-- `theta_[i] += gainK[i]*err`（`:93-94`）；
-- `P_[i][j] = (1/λ)(P_[i][j] − gainK[i]*Pphi[j])`，注意 `gainK[i]*Pphi[j]` $= L_N\varphi_N^{\mathsf T}P_{N-1}$ 的第 $(i,j)$ 元（`:99-103`）。
+- `Pphi[2]` $= P_{N-1}\varphi_N$（`nomoto_identifier.h:131-134`）；
+- `denom` $= \lambda + \varphi^{\mathsf T}P\varphi$，并带 $|\mathrm{denom}|<10^{-12}$ 除零保护（`:135-136`）；
+- `gainK[2]` $= L_N$（`:137`）；
+- `err` $= e_N$（`:140-142`）；
+- `theta[i] += gainK[i]*err`（`:145-146`）；
+- `P[i][j] = (1/λ)(P[i][j] − gainK[i]*Pphi[j])`，注意 `gainK[i]*Pphi[j]` $= L_N\varphi_N^{\mathsf T}P_{N-1}$ 的第 $(i,j)$ 元（`:151-155`）。
 
 **每拍计算量**：2 维情形下为常数次乘加（约 20 次 FLOP 量级），1 Hz 节拍对 ECU 完全无负担。
 
@@ -456,7 +456,7 @@ $$
 \mathrm{Cov}[\theta_N - \theta^*] = \sigma^2\,R_N^{-1}\,\Bigl(\sum_k \lambda^{2(N-k)}\varphi_k\varphi_k^{\mathsf T}\Bigr)\,R_N^{-1}\;\propto\; P_N
 $$
 
-（$\lambda\to1$ 时严格有 $\mathrm{Cov} = \sigma^2 P_N$——中间的双重加权因子退化为 $R_N$ 自身；$\lambda<1$ 时只差一个 $O(1)$ 的加权系数，§8.2 给出平稳情形的精确值 $\frac{1-\lambda}{1+\lambda}\sigma^2\bar R^{-1}$。）因此 **$P$ 的对角元正比于对应参数的估计方差**：$P_{00}$ 大 $\Rightarrow$ $\theta_0$（即 $50K$）不确定；$P_{11}$ 大 $\Rightarrow$ $T$ 不确定。初值 $P_0 = p_0 I$（$p_0=1$）表达"重置后完全不确定"（`nomoto_identifier.hpp:38-39`），随有效样本进入 $P$ 单调收缩（在持续激励下），增益随之减小——估计器从"轻信新数据"过渡到"渐进固化"。两个极端的防护（发散与塌陷）见 §5.3–5.4。
+（$\lambda\to1$ 时严格有 $\mathrm{Cov} = \sigma^2 P_N$——中间的双重加权因子退化为 $R_N$ 自身；$\lambda<1$ 时只差一个 $O(1)$ 的加权系数，§8.2 给出平稳情形的精确值 $\frac{1-\lambda}{1+\lambda}\sigma^2\bar R^{-1}$。）因此 **$P$ 的对角元正比于对应参数的估计方差**：$P_{00}$ 大 $\Rightarrow$ $\theta_0$（即 $50K$）不确定；$P_{11}$ 大 $\Rightarrow$ $T$ 不确定。初值 $P_0 = p_0 I$（$p_0=1$）表达"重置后完全不确定"（`nomoto_identifier.h:65-66`），随有效样本进入 $P$ 单调收缩（在持续激励下），增益随之减小——估计器从"轻信新数据"过渡到"渐进固化"。两个极端的防护（发散与塌陷）见 §5.3–5.4。
 
 ---
 
@@ -494,11 +494,11 @@ $$
 P_N = \frac{1}{\lambda}\Bigl(P_{N-1} - \underbrace{L_N\varphi_N^{\mathsf T}P_{N-1}}_{\approx\,0}\Bigr) \approx \frac{P_{N-1}}{\lambda}
 $$
 
-**每拍放大 $1/\lambda \approx 1.0204$（+2.04%）**，指数发散：50 拍后 $P$ 膨胀至 $e^{50\times0.0202}\approx 2.75$ 倍，500 拍（约 8 分钟直航）后约 $2.2\times10^{4}$ 倍。$P$ 发散 $\Rightarrow$ 增益 $L_N$ 发散 $\Rightarrow$ 一旦重新出现激励，$\theta$ 会被微小新息剧烈拉动，产生危险的增益跳变。这就是激励门控的第一重作用：**$\varphi$ 没有足够能量时整拍跳过，$P$ 冻结**（门控实现见 `nomoto_identifier.hpp:68-73`，数学对应见 §6）。
+**每拍放大 $1/\lambda \approx 1.0204$（+2.04%）**，指数发散：50 拍后 $P$ 膨胀至 $e^{50\times0.0202}\approx 2.75$ 倍，500 拍（约 8 分钟直航）后约 $2.2\times10^{4}$ 倍。$P$ 发散 $\Rightarrow$ 增益 $L_N$ 发散 $\Rightarrow$ 一旦重新出现激励，$\theta$ 会被微小新息剧烈拉动，产生危险的增益跳变。这就是激励门控的第一重作用：**$\varphi$ 没有足够能量时整拍跳过，$P$ 冻结**（门控实现见 `nomoto_identifier.h:120-125`，数学对应见 §6）。
 
 ### 5.4 $P$ 对角保底 1e-3 的作用与代价
 
-与发散相对的另一个极端是**塌陷**：在持续激励下 $P \to 0$，增益趋于零，估计器"睡死"，丧失对后续参数漂移的跟踪能力（§4.1 的等权 LS 困境在数值上同样会发生——浮点下 $P$ 的最小特征值可能压到与舍入误差相当，更新式失去数值意义）。实现对 $P$ 的对角元加下界（`nomoto_identifier.hpp:98,105-106`）：
+与发散相对的另一个极端是**塌陷**：在持续激励下 $P \to 0$，增益趋于零，估计器"睡死"，丧失对后续参数漂移的跟踪能力（§4.1 的等权 LS 困境在数值上同样会发生——浮点下 $P$ 的最小特征值可能压到与舍入误差相当，更新式失去数值意义）。实现对 $P$ 的对角元加下界（`nomoto_identifier.h:150,157-158`）：
 
 $$
 P_{ii} \leftarrow \max\bigl(P_{ii},\ 10^{-3}\bigr),\qquad i = 0,1
@@ -543,10 +543,10 @@ $$
 
 ### 6.3 门控公式与 PE 的逐条对应
 
-实现中的激励门控（`nomoto_identifier.hpp:68-69`，参数在 `:20-22`）：
+实现中的激励门控（`nomoto_identifier.h:120-121`，参数在 `:29-31`，默认值 `:53-55`）：
 
 $$
-\text{本拍更新} \iff \lvert\delta\rvert > \underbrace{3.0^\circ}_{\texttt{deltaMin}} \;\wedge\; \Bigl(\lvert r\rvert > \underbrace{0.5^\circ/\mathrm{s}}_{\texttt{rMin}} \;\vee\; \lvert dr\rvert > \underbrace{0.2^\circ/\mathrm{s}^2}_{\texttt{drMin}}\Bigr)
+\text{本拍更新} \iff \lvert\delta\rvert > \underbrace{3.0^\circ}_{\texttt{delta\_min}} \;\wedge\; \Bigl(\lvert r\rvert > \underbrace{0.5^\circ/\mathrm{s}}_{\texttt{r\_min}} \;\vee\; \lvert dr\rvert > \underbrace{0.2^\circ/\mathrm{s}^2}_{\texttt{dr\_min}}\Bigr)
 $$
 
 逐条对应：
@@ -557,7 +557,7 @@ $$
 | $\lvert r\rvert>0.5^\circ/\mathrm{s}$ | 保证输出信号本身超出噪声，即新息 $e_N$ 中信噪比可接受（$K$ 方向的信息质量） |
 | $\lvert dr\rvert>0.2^\circ/\mathrm{s}^2$（**或**条件） | **专门把 $r$ 过零附近的高 $dr$ 瞬态保留进来**——按 §6.2，这正是 $\varphi_1$ 方向（$T$ 方向）能量最集中的样本群，是 PE 第二方向的来源。若没有这一条（只门 $\lvert r\rvert$），过零瞬态会被误杀，$T$ 依旧欠定 |
 
-三条合起来是 PE 条件的**在线启发式实现**：只有二维回归量的两个方向都被注入足够能量时才做递推。门控未通过的拍整体跳过（`return false`，`:70-73`），既不更新 $\theta/P$（同时避免 §5.3 的 $P$ 发散），也不让低质量样本稀释 $R_N$ 的有效条件数。
+三条合起来是 PE 条件的**在线启发式实现**：只有二维回归量的两个方向都被注入足够能量时才做递推。门控未通过的拍整体跳过（`return false`，`:122-125`），既不更新 $\theta/P$（同时避免 §5.3 的 $P$ 发散），也不让低质量样本稀释 $R_N$ 的有效条件数。
 
 ![持续激励（PE）与激励门控：什么样的数据才能辨识出 K 和 T](../assets/rls_math_pe.png)
 
@@ -565,10 +565,10 @@ $$
 
 ### 6.4 拒绝拍不写差分锚点（P11 整改）
 
-差分 $dr_k = (r_k - r_{k-1})/\Delta t$ 依赖上一拍锚点 $r_{k-1}$（`prevR_`）。实现区分两类拒绝：
+差分 $dr_k = (r_k - r_{k-1})/\Delta t$ 依赖上一拍锚点 $r_{k-1}$（`prev_r`）。实现区分两类拒绝：
 
-- **非法输入拍**（NaN/Inf、$\lvert\delta\rvert>35^\circ$、$\lvert r\rvert>30^\circ/\mathrm{s}$、$dt\le0$）：直接 `return false`，**不写** `prevR_`（`nomoto_identifier.hpp:53-55`）。若写了，毛刺 $r_{\text{bad}}$ 会成为下一拍差分锚点，$dr_{k+1} = (r_{k+1} - r_{\text{bad}})/\Delta t$ 被污染成一个虚假大值——它恰好能通过 §6.3 的 $\lvert dr\rvert$ 门控进入 $\varphi$，把毒化样本当作"高价值 $T$ 信息"永久写入 $R_N$（$R_N$ 只加不减，遗忘也要 50 拍才衰减）。
-- **未激励拍**：跳过递推但**仍写** `prevR_ = r`（`:70-72`）——保证差分锚点始终是"上一拍的样本"，维持点采样语义（见 §7.3），否则激励恢复时 $dr$ 会错误地跨多拍计算而与自测 $\Delta t$ 失配。
+- **非法输入拍**（NaN/Inf、$\lvert\delta\rvert>35^\circ$、$\lvert r\rvert>30^\circ/\mathrm{s}$、$dt\le0$）：直接 `return false`，**不写** `prev_r`（`nomoto_identifier.h:105-107`）。若写了，毛刺 $r_{\text{bad}}$ 会成为下一拍差分锚点，$dr_{k+1} = (r_{k+1} - r_{\text{bad}})/\Delta t$ 被污染成一个虚假大值——它恰好能通过 §6.3 的 $\lvert dr\rvert$ 门控进入 $\varphi$，把毒化样本当作"高价值 $T$ 信息"永久写入 $R_N$（$R_N$ 只加不减，遗忘也要 50 拍才衰减）。
+- **未激励拍**：跳过递推但**仍写** `prev_r = r`（`:122-124`）——保证差分锚点始终是"上一拍的样本"，维持点采样语义（见 §7.3），否则激励恢复时 $dr$ 会错误地跨多拍计算而与自测 $\Delta t$ 失配。
 
 数学含义一句话：**差分把单点毛刺放大成两点冲激，锚点管理决定这个冲激能否进入回归**。
 
@@ -578,7 +578,7 @@ $$
 
 ### 7.1 50 Hz → 1 Hz：辨识带宽够不够？
 
-控制主循环 50 Hz（$dt = 0.02$ s），RLS 拍固定 $1$ Hz（`beatSec = 1.0`，`nomoto_identifier.hpp:19`）：模块内部累计真实间隔，满 1 s 才递推一次（`:58-61`）。降频后采样率 $f_s = 1$ Hz，Nyquist 频率 $0.5$ Hz。
+控制主循环 50 Hz（$dt = 0.02$ s），RLS 拍固定 $1$ Hz（`beat_sec = 1.0`，`nomoto_identifier.h:52`）：模块内部累计真实间隔，满 1 s 才递推一次（`:109-113`）。降频后采样率 $f_s = 1$ Hz，Nyquist 频率 $0.5$ Hz。
 
 被辨识动态的带宽：一阶惯性环节 $K/(Ts+1)$ 的截止频率
 
@@ -604,18 +604,18 @@ $$
 \mathrm{SNR}_{dr} = \frac{|\dot r|^2\,\Delta t^2}{2\sigma_r^2} \;\propto\; \Delta t^2
 $$
 
-50 Hz（$\Delta t=0.02$）与 1 Hz（$\Delta t=1$）相比，**SNR 提升 $50^2 = 2500$ 倍（标准差口径 50 倍）**。举例：设 $r$ 量测噪声 $\sigma_r = 0.1^\circ/\mathrm{s}$，则 50 Hz 差分噪声 $\sigma_\nu \approx 7.1^\circ/\mathrm{s}^2$——比门控阈值 $0.2^\circ/\mathrm{s}^2$ 大 35 倍，真实瞬态完全淹没；1 Hz 差分噪声 $\sigma_\nu \approx 0.14^\circ/\mathrm{s}^2$——低于门控阈值，与真实 $dr$ 信号（换舵瞬态 $0.2\sim1^\circ/\mathrm{s}^2$）同量级且偏小。**降频不是为了省算力（§4.7 已说明算力可忽略），而是为了让差分这一回归分量在物理上可用**；`beatSec` 注释"降频以减轻 ECU 负担、保证差分信噪比"（`nomoto_identifier.hpp:19`）中的后一半才是主因。
+50 Hz（$\Delta t=0.02$）与 1 Hz（$\Delta t=1$）相比，**SNR 提升 $50^2 = 2500$ 倍（标准差口径 50 倍）**。举例：设 $r$ 量测噪声 $\sigma_r = 0.1^\circ/\mathrm{s}$，则 50 Hz 差分噪声 $\sigma_\nu \approx 7.1^\circ/\mathrm{s}^2$——比门控阈值 $0.2^\circ/\mathrm{s}^2$ 大 35 倍，真实瞬态完全淹没；1 Hz 差分噪声 $\sigma_\nu \approx 0.14^\circ/\mathrm{s}^2$——低于门控阈值，与真实 $dr$ 信号（换舵瞬态 $0.2\sim1^\circ/\mathrm{s}^2$）同量级且偏小。**降频不是为了省算力（§4.7 已说明算力可忽略），而是为了让差分这一回归分量在物理上可用**；`beat_sec` 注释"降频以减轻 ECU 负担、保证差分信噪比"（`nomoto_identifier.h:28`）中的后一半才是主因。
 
 ### 7.3 $\Delta t$ 自测的必要性
 
-差分公式里的 $\Delta t$ 必须是**两次 RLS 拍之间的真实间隔**，而非任何名义值。实现（`nomoto_identifier.hpp:58-61`）：
+差分公式里的 $\Delta t$ 必须是**两次 RLS 拍之间的真实间隔**，而非任何名义值。实现（`nomoto_identifier.h:109-113`）：
 
 $$
 \texttt{elapsed} \mathrel{+}= \texttt{dtNow};\quad
-\text{若}\ \texttt{elapsed} \ge \texttt{beatSec}:\ \Delta t = \texttt{elapsed},\ \texttt{elapsed} \leftarrow 0
+\text{若}\ \texttt{elapsed} \ge \texttt{beat\_sec}:\ \Delta t = \texttt{elapsed},\ \texttt{elapsed} \leftarrow 0
 $$
 
-即 $\Delta t$ 由模块对输入的真实时间戳自累计测得（$\approx 1$ s 但不假设恰为 1 s）。若改用名义常数（旧设计的"50 Hz × 1 s 计数器 + 改写 `Params.dt`"约定，见模块头注释 `:5-8`）：调用频率一旦偏离 50 Hz（任务调度抖动、与其他模块复用、仿真变速），每拍真实间隔与名义 $\Delta t$ 失配 $\Rightarrow$ $dr$ 整体错一个比例因子 $\Rightarrow$ 回归第二分量错一个比例因子 $\Rightarrow$ **$T$ 的估计静默地错同一个比例因子，且无任何报错**。自测 $\Delta t$ 把这个"调用频率语义陷阱"从设计上删除——这正是 `Params` 中不再有 `dt` 字段的原因。
+即 $\Delta t$ 由模块对输入的真实时间戳自累计测得（$\approx 1$ s 但不假设恰为 1 s）。若改用名义常数（旧设计的"50 Hz × 1 s 计数器 + 改写 `params.dt`"约定，见模块头注释 `:5-9`）：调用频率一旦偏离 50 Hz（任务调度抖动、与其他模块复用、仿真变速），每拍真实间隔与名义 $\Delta t$ 失配 $\Rightarrow$ $dr$ 整体错一个比例因子 $\Rightarrow$ 回归第二分量错一个比例因子 $\Rightarrow$ **$T$ 的估计静默地错同一个比例因子，且无任何报错**。自测 $\Delta t$ 把这个"调用频率语义陷阱"从设计上删除——这正是 `nomoto_identifier_params_t` 中不再有 `dt` 字段的原因。
 
 ---
 
@@ -677,11 +677,11 @@ $$
 
 例：靠港装卸致 $T$ 以 0.02 s/s 的相对速率漂移（$T=10$ s 时 $d = 0.2\% \cdot T$ 每拍），滞后偏差 $\approx 49\times0.2\% \approx 9.8\%\cdot T$——仍在 §9.5 的 ±25% 漂移门以内，ESC 自治吸收；若漂移更急（航速突变），滞后超限即触发显式重基线。
 
-**(c) 模型失配（结构型误差）**。一阶 Nomoto 是 §2.2 多重近似的产物：被略去的横荡动态、横倾耦合、舵机饱和/死区非线性、风浪外力矩都不在模型内。其效果是最小二乘意义下的"最优拟合参数"随激励频谱移动（低频激励拟合准、高频激励偏差大），且波频艏摇（遭遇频率约 $0.3\sim1.5$ rad/s，部分落在辨识带宽内）被当作噪声甚至信号参与拟合。工程对策都写在代码里：激励门控挑选信噪比最高的频段样本、$valid()$ 物理门限拦截失配产物（下节）、稳定门在应用侧兜底（§9.5）。
+**(c) 模型失配（结构型误差）**。一阶 Nomoto 是 §2.2 多重近似的产物：被略去的横荡动态、横倾耦合、舵机饱和/死区非线性、风浪外力矩都不在模型内。其效果是最小二乘意义下的"最优拟合参数"随激励频谱移动（低频激励拟合准、高频激励偏差大），且波频艏摇（遭遇频率约 $0.3\sim1.5$ rad/s，部分落在辨识带宽内）被当作噪声甚至信号参与拟合。工程对策都写在代码里：激励门控挑选信噪比最高的频段样本、`nomoto_identifier_valid()` 物理门限拦截失配产物（下节）、稳定门在应用侧兜底（§9.5）。
 
-### 8.4 $valid()$ 物理门限的依据
+### 8.4 `nomoto_identifier_valid()` 物理门限的依据
 
-`nomoto_identifier.hpp:119-124`：
+`nomoto_identifier.h:176-183`：
 
 $$
 \text{valid} \iff \hat K \in (0,\,2]\ \mathrm{s^{-1}} \;\wedge\; \hat T \in [1,\,60]\ \mathrm{s}
@@ -693,17 +693,17 @@ $$
 - $\hat K \le 2\ \mathrm{s^{-1}}$：覆盖快艇高舵效上限（35° 舵产生 $70^\circ/\mathrm{s}$ 转首率已远超实船物理）；
 - $\hat T \le 60$ s：覆盖大型满载油轮的最慢响应。
 
-越界即 `valid()=false`，下游整拍拒用（`auto_tuner.hpp:158,191`）——**辨识器自己不做钳位修正**（钳位会把系统性错误伪装成合法值），而是把"不合理"作为信号原样上报，由消费方保守拒绝。
+越界即 `nomoto_identifier_valid()=false`，下游整拍拒用（`auto_tuner.h:586,625`）——**辨识器自己不做钳位修正**（钳位会把系统性错误伪装成合法值），而是把"不合理"作为信号原样上报，由消费方保守拒绝。
 
 ---
 
 ## 9. 算法实现流程（代码级）
 
-本章把第 2~8 章的每个数学环节落到代码。核心文件：`control/include/nomoto_identifier.hpp`（辨识器本体，136 行，C++17 header-only，namespace `ar`）；关联文件：`control/include/autopilot_core.hpp`（调用方）、`control/include/auto_tuner.hpp`（消费方）、`control/include/maneuver_sequencer.hpp`（Z 形机动生成）。
+本章把第 2~8 章的每个数学环节落到代码。核心文件：`control/include/nomoto_identifier.h`（辨识器本体，189 行，C99 header-only：全部函数 `static inline`）；关联文件：`control/include/autopilot_core.h`（调用方）、`control/include/auto_tuner.h`（消费方）、`control/include/maneuver_sequencer.h`（Z 形机动生成）。算法库已于 feat/c-port 分支由 C++17 移植为 C99（namespace `ar` 取消，类 → `xxx_t` 结构体 typedef，方法 → `模块前缀_snake_case(&obj, ...)`；单元测试仍为 C++17 gtest，经 `extern "C"` 包含 C 头），移植行为逐字节不变（`control/C语言移植修改记录.md`），本章接口名与行号均以 C 版为准。
 
 ### 9.1 模块定位与链路总框图
 
-`NomotoIdentifier` 是一个纯函数式的递推估计器：对外仅暴露 `update(δ, r, dtNow)` 主入口与 `K()/T()/excited()/valid()` 四个只读访问器，不持有任何下游对象；辨识结果由调用方每拍组装成只读快照 `IdSnapshot{excited, valid, K, T}`（`auto_tuner.hpp:31-36`）传给调参器，**辨识器与调参器互不持有**。
+`nomoto_identifier_t` 是一个纯函数式的递推估计器：对外仅暴露 `nomoto_identifier_update(&id, δ, r, dtNow)` 主入口与 `nomoto_identifier_get_k()/get_t()/excited()/valid()` 四个只读访问器，不持有任何下游对象；辨识结果由调用方每拍组装成只读快照 `id_snapshot_t{excited, valid, K, T}`（`auto_tuner.h:65-72`）传给调参器，**辨识器与调参器互不持有**。
 
 ![RLS 在线辨识链路总框图（数据从传感器到下游调参消费）](../assets/rls_math_chain.png)
 
@@ -711,110 +711,110 @@ $$
 
 | 接口 | 行号 | 说明 |
 |---|---|---|
-| `struct Params` | `nomoto_identifier.hpp:17-27` | 参数组（默认值见附录 A） |
-| `NomotoIdentifier()` / `explicit NomotoIdentifier(const Params&)` | `:29-30` | 构造，`reset()` |
-| `void setParams(const Params&)` / `const Params& params() const` | `:32-33` | 整组设参（并 `reset()`）/ 只读参数 |
-| `void reset()` | `:35-44` | 全状态复位：$\theta\leftarrow0$、$P\leftarrow p_0 I$、`prevR_/elapsed_` 清零、`first_=true`、`excited_=false` |
-| `bool update(double delta, double r, double dtNow)` | `:49-110` | 主入口；返回"本拍 RLS 更新是否被接受" |
-| `double K() const` / `double T() const` | `:114-115` | 物理量 $K=\theta_0/\mathrm{dScale}$、$T=\theta_1/\mathrm{drScale}$（实时反归一化，无缓存） |
-| `bool excited() const` | `:116` | 最近一次判定是否满足激励条件 |
-| `bool valid() const` | `:119-124` | 物理合理性门限（§8.4） |
+| `nomoto_identifier_params_t` | `nomoto_identifier.h:26-36` | 参数组（默认值由 `nomoto_identifier_default_params()` 按值返回，`:49-60`；默认值见附录 A） |
+| `nomoto_identifier_init(&id)` / `nomoto_identifier_init_params(&id, &p)` | `:74-77, 80-84` | 构造（内部调 `nomoto_identifier_reset`） |
+| `nomoto_identifier_set_params(&id, &p)` / `nomoto_identifier_params(&id)` | `:86-90, 92-95` | 整组设参（并复位）/ 只读参数（返回 const 指针） |
+| `nomoto_identifier_reset(&id)` | `:62-71` | 全状态复位：$\theta\leftarrow0$、$P\leftarrow p_0 I$、`prev_r/elapsed` 清零、`first=true`、`excited=false` |
+| `nomoto_identifier_update(&id, delta, r, dtNow)` | `:100-162` | 主入口；返回"本拍 RLS 更新是否被接受" |
+| `nomoto_identifier_get_k(&id)` / `nomoto_identifier_get_t(&id)` | `:166-171` | 物理量 $K=\theta_0/\mathrm{d\_scale}$、$T=\theta_1/\mathrm{dr\_scale}$（实时反归一化，无缓存） |
+| `nomoto_identifier_excited(&id)` | `:172-174` | 最近一次判定是否满足激励条件 |
+| `nomoto_identifier_valid(&id)` | `:177-183` | 物理合理性门限（§8.4） |
 
-`update()` 输入契约（注释 `:46-48`）：`delta` 舵角（deg）、`r` 转向率（deg/s）、`dtNow` 距上次调用的真实间隔（s）；**可任意频率调用**，内部累计满 `beatSec` 才做一次 RLS 拍（点采样：取拍时刻样本，非拍内平均）；未到期/被拒一律返回 `false`。注意返回值的"被接受"仅指过了激励门且完成递推，调用方（`autopilot_core.hpp:163`）实际忽略返回值。
+`nomoto_identifier_update()` 输入契约（注释 `:97-99`）：`delta` 舵角（deg）、`r` 转向率（deg/s）、`dtNow` 距上次调用的真实间隔（s）；**可任意频率调用**，内部累计满 `beat_sec` 才做一次 RLS 拍（点采样：取拍时刻样本，非拍内平均）；未到期/被拒一律返回 `false`。注意返回值的"被接受"仅指过了激励门且完成递推，调用方（`autopilot_core.h:107`）实际忽略返回值。
 
-### 9.2 `update()` 每拍数据流
+### 9.2 `nomoto_identifier_update()` 每拍数据流
 
-`update()` 体（`:49-110`）按代码顺序分为八个环节，伪代码与行号一一对应：
+`nomoto_identifier_update()` 体（`:100-162`）按代码顺序分为八个环节，伪代码与行号一一对应：
 
 ```
-bool update(δ, r, dtNow):
-    # (a) 入口防御                                   :53-55
-    if !isfinite(δ) || !isfinite(r):  return false   # 不写 prevR_、不累计 elapsed_
+bool nomoto_identifier_update(&id, δ, r, dtNow):
+    # (a) 入口防御                                   :105-107
+    if !isfinite(δ) || !isfinite(r):  return false   # 不写 prev_r、不累计 elapsed
     if |δ| > 35.0 || |r| > 30.0:      return false
     if !(dtNow > 0):                  return false
-    # (b) 自降频                                     :58-61
-    elapsed_ += dtNow
-    if elapsed_ < beatSec: return false
-    beatDt = elapsed_; elapsed_ = 0
-    # (c) 差分                                       :65-67
-    dr = first_ ? 0 : (r − prevR_)/beatDt;  first_ = false
-    # (d) 激励门控                                   :68-73
-    excited_ = (|δ| > deltaMin) && (|r| > rMin || |dr| > drMin)
-    if !excited_: prevR_ = r; return false           # 未激励：写锚点、不递推
-    # (e) 回归向量（归一化）                          :76
-    φ = [δ/dScale, −dr/drScale]
-    # (f) 增益                                       :79-85
+    # (b) 自降频                                     :109-113
+    elapsed += dtNow
+    if elapsed < beat_sec: return false
+    beatDt = elapsed; elapsed = 0
+    # (c) 差分                                       :117-119
+    dr = first ? 0 : (r − prev_r)/beatDt;  first = false
+    # (d) 激励门控                                   :120-125
+    excited = (|δ| > delta_min) && (|r| > r_min || |dr| > dr_min)
+    if !excited: prev_r = r; return false            # 未激励：写锚点、不递推
+    # (e) 回归向量（归一化）                          :128
+    φ = [δ/d_scale, −dr/dr_scale]
+    # (f) 增益                                       :130-137
     Pφ = P·φ;  denom = λ + φᵀPφ
-    if |denom| < 1e-12: prevR_ = r; return false
+    if |denom| < 1e-12: prev_r = r; return false
     gainK = Pφ / denom
-    # (g) 残差与参数更新                              :88-94
+    # (g) 残差与参数更新                              :140-146
     err = r − φᵀθ
     θ += gainK · err
-    # (h) 协方差更新 + 对角保底                       :97-106
+    # (h) 协方差更新 + 对角保底                       :148-158
     P ← (1/λ)(P − gainK·(Pφ)ᵀ)
     P[0][0] = max(P[0][0], 1e-3);  P[1][1] = max(P[1][1], 1e-3)
-    prevR_ = r; return true                          :108-109
+    prev_r = r; return true                          :160-161
 ```
 
 对应的流程图：
 
 ```mermaid
 flowchart TD
-    A["update(δ, r, dtNow)<br/>50 Hz 主循环每拍调用"] --> B{"入口防御（:53-55）<br/>isfinite 且 |δ|≤35° 且 |r|≤30°/s<br/>且 dtNow>0？"}
-    B -->|"否"| R1["丢弃本拍<br/>不写 prevR_、不累计 elapsed_<br/>return false"]
-    B -->|"是"| C["elapsed_ += dtNow（:58）"]
-    C --> D{"elapsed_ ≥ beatSec(1 s)？（:59）<br/>自降频"}
+    A["nomoto_identifier_update(δ, r, dtNow)<br/>50 Hz 主循环每拍调用"] --> B{"入口防御（:105-107）<br/>isfinite 且 |δ|≤35° 且 |r|≤30°/s<br/>且 dtNow>0？"}
+    B -->|"否"| R1["丢弃本拍<br/>不写 prev_r、不累计 elapsed<br/>return false"]
+    B -->|"是"| C["elapsed += dtNow（:110）"]
+    C --> D{"elapsed ≥ beat_sec(1 s)？（:111）<br/>自降频"}
     D -->|"否（未到期）"| R2["仅累计，return false"]
-    D -->|"是"| E["beatDt = elapsed_（自测拍长）<br/>elapsed_ = 0（:60-61）"]
-    E --> F["差分 dr = (r − prevR_)/beatDt<br/>首拍 dr = 0（:65-67）"]
-    F --> G{"激励门控（:68-69）<br/>|δ|>3° 且（|r|>0.5°/s 或 |dr|>0.2°/s²）？"}
-    G -->|"否（未激励）"| R3["prevR_ = r（写锚点）<br/>不递推，return false（:70-73）"]
-    G -->|"是"| H["φ = [δ/50, −dr/1]（:76）<br/>Pφ = P·φ；denom = λ + φᵀPφ（:79-83）"]
-    H --> I{"|denom| ≥ 1e-12？（:84）"}
+    D -->|"是"| E["beatDt = elapsed（自测拍长）<br/>elapsed = 0（:112-113）"]
+    E --> F["差分 dr = (r − prev_r)/beatDt<br/>首拍 dr = 0（:117-119）"]
+    F --> G{"激励门控（:120-121）<br/>|δ|>3° 且（|r|>0.5°/s 或 |dr|>0.2°/s²）？"}
+    G -->|"否（未激励）"| R3["prev_r = r（写锚点）<br/>不递推，return false（:122-125）"]
+    G -->|"是"| H["φ = [δ/50, −dr/1]（:128）<br/>Pφ = P·φ；denom = λ + φᵀPφ（:131-136）"]
+    H --> I{"|denom| ≥ 1e-12？（:136）"}
     I -->|"否（除零保护）"| R3
-    I -->|"是"| J["gainK = Pφ/denom（:85）<br/>err = r − φᵀθ（:88-90）<br/>θ += gainK·err（:93-94）"]
-    J --> K["P ← (1/λ)(P − gainK·(Pφ)ᵀ)（:99-103）<br/>对角保底 P_ii ≥ 1e-3（:104-106）"]
-    K --> L["prevR_ = r<br/>return true（:108-109）"]
+    I -->|"是"| J["gainK = Pφ/denom（:137）<br/>err = r − φᵀθ（:140-142）<br/>θ += gainK·err（:145-146）"]
+    J --> K["P ← (1/λ)(P − gainK·(Pφ)ᵀ)（:151-155）<br/>对角保底 P_ii ≥ 1e-3（:156-158）"]
+    K --> L["prev_r = r<br/>return true（:160-161）"]
 ```
 
 几个值得注意的实现事实：
 
-- **两类拒绝的分野**（§6.4）：入口被拒拍（`:53-55`）连 `elapsed_` 都不累计（NaN 拍不推进降频时钟），也不写 `prevR_`；未激励拍（`:70-73`）与分母保护早退（`:84`）都会写 `prevR_`。
-- **`first_` 在首个通过降频的拍即被消耗**（`:66`），与该拍是否过激励门无关；由于未激励分支写 `prevR_`，第二拍起差分锚点始终有效。
-- **协方差更新利用对称性**：`gainK[i]*Pphi[j]` 即 $L_N\varphi_N^{\mathsf T}P_{N-1}$ 的第 $(i,j)$ 元（$P$ 对称，$\varphi^{\mathsf T}P=(P\varphi)^{\mathsf T}$），2×2 双循环显式展开（`:99-103`），无矩阵库依赖。
-- **非对角元无保底**：`P_[0][1]`/`P_[1][0]` 靠初值对称 + 更新式对称维持，代码未做显式对称化；长期浮点累积下的对称性漂移未防护（9 例单元测试与仿真未暴露问题，见 §11.6）。
-- **`excited_` 每个降频拍都刷新**（`:68`），未到期调用不刷新。
+- **两类拒绝的分野**（§6.4）：入口被拒拍（`:105-107`）连 `elapsed` 都不累计（NaN 拍不推进降频时钟），也不写 `prev_r`；未激励拍（`:122-125`）与分母保护早退（`:136`）都会写 `prev_r`。
+- **`first` 在首个通过降频的拍即被消耗**（`:118`），与该拍是否过激励门无关；由于未激励分支写 `prev_r`，第二拍起差分锚点始终有效。
+- **协方差更新利用对称性**：`gainK[i]*Pphi[j]` 即 $L_N\varphi_N^{\mathsf T}P_{N-1}$ 的第 $(i,j)$ 元（$P$ 对称，$\varphi^{\mathsf T}P=(P\varphi)^{\mathsf T}$），2×2 双循环显式展开（`:151-155`），无矩阵库依赖。
+- **非对角元无保底**：`P[0][1]`/`P[1][0]` 靠初值对称 + 更新式对称维持，代码未做显式对称化；长期浮点累积下的对称性漂移未防护（9 例单元测试与仿真未暴露问题，见 §11.6）。
+- **`excited` 每个降频拍都刷新**（`:120`），未到期调用不刷新。
 
 ### 9.3 每拍主数据流：从传感器到增益
 
-常规航向保持路径（`AUTO_HEADING`）每拍（50 Hz）数据流：
+常规航向保持路径（`AP_MODE_AUTO_HEADING`）每拍（50 Hz）数据流：
 
-1. `AutopilotCore::step(s, dt)`（`autopilot_core.hpp:82`）按模式分发，`AUTO_HEADING` → `headingControlStep(s, dt)`（`:91`）；
-2. `headingControlStep`（`:151-173`）依次：增益调度查询 `schedule_.query(speedKn, seaState, Kp, Kd)`（`:160`）→ **喂辨识器** `identifier_.update(s.rudderDeg, s.rateDegS, dt)`（`:163`，每拍无条件调用，自降频内部消化节拍）→ **组装快照并 tick 调参器** `tuner_.tick({...})`（`:166-167`），其中 `idSnapshot()`（`:176-178`）= `{identifier_.excited(), identifier_.valid(), identifier_.K(), identifier_.T()}` → `pd_.setGains → pd_.update`（`:170-172`）；
-3. `AutoTuner::tick(in)`（`auto_tuner.hpp:150-183`）内部：速度门控 `enabled_`（`:152`，默认 ≤15 kn）→ 基线未建立时跟随调度名义值（`:155`）→ **周期辨识评估** `if (enabled_ && in.id.excited && in.id.valid) applyEstimate_(in.id.K, in.id.T, osc, driftGate=true, forceRebase=false)`（`:158-161`）→ 振荡检测/成本累积（`:165-168`）→ ESC 窗口结算 `settleWindow_(in.id)`（`:171-177`）→ ESC 扰动注入并返回增益（`:180-182`）；
-4. `applyEstimate_(K, T, oscAmp, driftGate, forceRebase)`（`:311-332`）：漂移门（`:312-315`）→ 极点配置 `polePlacement`（`:318`，实现 `:228-237`）→ 稳定门 `stabilityCheck`（`:319`，实现 `:241-254`）→ 通过则 `setBaseline`、`curKp_/curKd_` 接管、`baseK_/baseT_` 记录基准（`:320-324`），`forceRebase || rebaseline` 时 `rebaseEsc()` 清 ESC 积分状态（`:325-329`）；
-5. ESC 窗口结算中的辨识消费（`settleWindow_` `:336-348`）：`Khat = id.valid ? id.K : 0.0`（`:340-341`），仅当 `Khat>0 && That>0` 且过稳定门才接受 ESC 更新，否则回退基线（`:342-347`）。
+1. `autopilot_core_step(&c, &s, dt)`（`autopilot_core.h:208-265`）按模式分发，`AP_MODE_AUTO_HEADING` → `autopilot_core_heading_control_step_(&c, &s, dt)`（`:217-218`）；
+2. `autopilot_core_heading_control_step_`（`:90-133`）依次：增益调度查询 `gain_schedule_query(&c->schedule_, s->speedKn, s->seaState, &Kp, &Kd)`（`:104`）→ **喂辨识器** `nomoto_identifier_update(&c->identifier_, s->rudderDeg, s->rateDegS, dt)`（`:107`，每拍无条件调用，自降频内部消化节拍）→ **组装快照并 tick 调参器** `auto_tuner_tick(&c->tuner_, &in)`（`:127`），其中快照内联组装（`:117-126`，对应原 C++ 的私有方法 `idSnapshot()`）= `{nomoto_identifier_excited(...), nomoto_identifier_valid(...), nomoto_identifier_get_k(...), nomoto_identifier_get_t(...)}` → `pd_controller_set_gains → pd_controller_update`（`:130-132`）；
+3. `auto_tuner_tick(&t, &in)`（`auto_tuner.h:574-617`）内部：速度门控 `enabled_`（`:580`，默认 ≤15 kn）→ 基线未建立时跟随调度名义值（`:583`）→ **周期辨识评估** `if (self->enabled_ && in->id.excited && in->id.valid) auto_tuner_apply_estimate(self, in->id.K, in->id.T, osc, drift_gate=true, force_rebase=false)`（`:585-590`）→ 振荡检测/成本累积（`:592-598`）→ ESC 窗口结算 `auto_tuner_settle_window(self, &in->id)`（`:600-610`）→ ESC 扰动注入并返回增益（`:612-616`）；
+4. `auto_tuner_apply_estimate(self, K, T, osc_amp, drift_gate, force_rebase)`（`:516-548`）：漂移门（`:520-531`）→ 极点配置 `auto_tuner_pole_placement`（`:532`，实现 `:335-345`）→ 稳定门 `auto_tuner_stability_check`（`:534`，实现 `:350-365`）→ 通过则 `auto_tuner_set_baseline`、`cur_kp_/cur_kd_` 接管、`base_k_/base_t_` 记录基准（`:537-540`），`force_rebase || rebaseline` 时 `auto_tuner_rebase_esc()` 清 ESC 积分状态（`:541-546`）；
+5. ESC 窗口结算中的辨识消费（`auto_tuner_settle_window` `:552-566`）：`Khat = id->valid ? id->K : 0.0`（`:557-558`），仅当 `Khat>0 && That>0` 且过稳定门才接受 ESC 更新，否则回退基线（`:559-565`）。
 
-MANUAL/HOLD 模式不喂辨识器（`step()` `:86-88, :129-132` 无 update 调用）；普通 `AUTO_MANEUVER`（非试验）也不喂（`:108` 的门条件是 `identTrial_ == RUNNING`）。
+`AP_MODE_MANUAL`/`AP_MODE_HOLD` 模式不喂辨识器（`autopilot_core_step()` `:213-215, :258-261` 无 update 调用）；普通 `AP_MODE_AUTO_MANEUVER`（非试验）也不喂（`:237` 的门条件是 `ident_trial_ == IDENT_TRIAL_RUNNING`）。
 
-### 9.4 辨识激励的两种来源与 `establishBaseline` 衔接
+### 9.4 辨识激励的两种来源与 `auto_tuner_establish_baseline` 衔接
 
 辨识结果经两条受控路径生效：
 
 ![辨识结果的两种应用路径：tick 周期评估（漂移门）与 Z 形试验收官（一次性建基线）](../assets/ident_workflow.png)
 
-**来源一：P14 自动 Z 形辨识试验**（`startIdentifyTrial`，`autopilot_core.hpp:69-77`）：
+**来源一：P14 自动 Z 形辨识试验**（`autopilot_core_start_identify_trial`，`autopilot_core.h:191-200`）：
 
-- 签名 `startIdentifyTrial(double dz = 20.0, double phiz = 20.0, int cycles = 4)`（`:72`）；流程：`identifier_.reset()`（`:73`，重新辨识不被历史污染）→ `sequencer_.setLegs(ManeuverSequencer::zigzag(0.0, dz, phiz, cycles, false))`（`:74`）→ `identTrial_ = RUNNING`（`:75`）→ `mode_ = AUTO_MANEUVER`（`:76`）。
-- Z 形腿生成（`maneuver_sequencer.hpp:125-150`）：共 $2N$ 段 RUDDER 段，交替 `target=±dz`（舵角），触发条件 `HEADING_REACHED`、`threshold=±phiz`（艏向到达即反向）；`returnToStart=false` 时无回航段。
-- 试验期间 `step()` 的 `AUTO_MANEUVER` 分支每拍喂辨识器（`:106-110`；注释明确：自降频任意频率均正确；试验显式发起，不受调参器速度门控影响——此处不调 `tuner_.tick`）。
-- 机动完成拍（`sequencer_.done()`，`:96`）调 `finalizeIdentTrial()`（`:184-187`）→ `AutoTuner::establishBaseline(snap)`（`auto_tuner.hpp:185-194`）：`!snap.excited || !snap.valid` → false（`:191`）；否则 `applyEstimate_(snap.K, snap.T, 0.0, driftGate=false, forceRebase=true)`（`:192-193`）——语义差异（注释 `:186-188`）：**不做漂移检查**（试验的明确产出）；振荡测量在机动刚结束时无效，osc 以 0 传入由 $\zeta/\omega_n$ 代数条件把关；恒重锚 ESC。
-- 状态机 `IdentTrialState {NONE, RUNNING, OK, FAILED}`（`autopilot_core.hpp:34`）；`setMode`（`:45`）与 `startManeuver`（`:64`）会取消进行中的试验。
+- 签名 `autopilot_core_start_identify_trial(&c, dz, phiz, cycles)`（`:191-192`；C 无默认实参，原 C++ 默认值 `dz=20.0, phiz=20.0, cycles=4` 须调用方显式给出，注释 `:190`）；流程：`nomoto_identifier_reset(&c->identifier_)`（`:196`，重新辨识不被历史污染）→ `maneuver_sequencer_zigzag(legs, MANEUVER_SEQUENCER_MAX_LEGS, 0.0, dz, phiz, cycles, false)` 生成航段后 `maneuver_sequencer_set_legs(&c->sequencer_, legs, n)`（`:193-197`）→ `ident_trial_ = IDENT_TRIAL_RUNNING`（`:198`）→ `mode_ = AP_MODE_AUTO_MANEUVER`（`:199`）。
+- Z 形腿生成（`maneuver_sequencer_zigzag`，`maneuver_sequencer.h:229-256`）：共 $2N$ 段 `MANEUVER_LEG_MODE_RUDDER` 段，交替 `target=±dz`（舵角），触发条件 `MANEUVER_LEG_TRIGGER_HEADING_REACHED`、`threshold=±phiz`（艏向到达即反向）；`return_to_start=false` 时无回航段。
+- 试验期间 `autopilot_core_step()` 的 `AP_MODE_AUTO_MANEUVER` 分支每拍喂辨识器（`:235-239`；注释明确：自降频任意频率均正确；试验显式发起，不受调参器速度门控影响——此处不调 `auto_tuner_tick`）。
+- 机动完成拍（`maneuver_sequencer_done()`，`:224`）调 `autopilot_core_finalize_ident_trial_()`（`:140-149`）→ `auto_tuner_establish_baseline(&t, &snap)`（`auto_tuner.h:624-628`）：`!snap->excited || !snap->valid` → false（`:625`）；否则 `auto_tuner_apply_estimate(self, snap->K, snap->T, 0.0, drift_gate=false, force_rebase=true)`（`:626-627`）——语义差异（注释 `:619-623`）：**不做漂移检查**（试验的明确产出）；振荡测量在机动刚结束时无效，osc 以 0 传入由 $\zeta/\omega_n$ 代数条件把关；恒重锚 ESC。
+- 状态机 `ident_trial_state_t {IDENT_TRIAL_NONE, IDENT_TRIAL_RUNNING, IDENT_TRIAL_OK, IDENT_TRIAL_FAILED}`（`autopilot_core.h:49-54`）；`autopilot_core_set_mode`（`:152-167`）与 `autopilot_core_start_maneuver`（`:179-184`）会取消进行中的试验。
 
 **来源二：常规机动/航向保持的在线辨识**：
 
-- `headingControlStep` 每拍 `identifier_.update(...)`（`autopilot_core.hpp:163`）：正常操舵（航向改变、抗风流通航）产生的舵角/转向率只要过激励门即被辨识利用。
-- 消费路径为 `tuner_.tick` 的周期评估（`auto_tuner.hpp:158-161`，带漂移门）与 ESC 窗口结算的稳定门（`:342-343`），不直接改增益——先过**极点配置 + 稳定门 + 漂移门**三重闸。
+- `autopilot_core_heading_control_step_` 每拍 `nomoto_identifier_update(...)`（`autopilot_core.h:107`）：正常操舵（航向改变、抗风流通航）产生的舵角/转向率只要过激励门即被辨识利用。
+- 消费路径为 `auto_tuner_tick` 的周期评估（`auto_tuner.h:585-590`，带漂移门）与 ESC 窗口结算的稳定门（`:559-561`），不直接改增益——先过**极点配置 + 稳定门 + 漂移门**三重闸。
 
 ### 9.5 与下游的衔接：极点配置、稳定门与 ±25% 漂移门
 
@@ -832,24 +832,24 @@ $$
 \frac{KK_p}{T} = \omega_n^2,\qquad \frac{1 + KK_d}{T} = 2\zeta\omega_n
 $$
 
-反解得极点配置公式（`AutoTuner::polePlacement`，`auto_tuner.hpp:228-237`，设计目标 $\zeta=0.85$、$\omega_n=0.20$ rad/s，`:84-85`）：
+反解得极点配置公式（`auto_tuner_pole_placement`，`auto_tuner.h:335-345`，设计目标 $\zeta=0.85$、$\omega_n=0.20$ rad/s，`:101-102, 238-239`）：
 
 $$
 \boxed{\;K_p = \frac{\omega_n^2\,\hat T}{\hat K},\qquad K_d = \frac{2\zeta\omega_n\,\hat T - 1}{\hat K}\;}
 $$
 
-（$K_d<0$ 时钳 0——负微分会反向放大振荡，`:235`；$\hat K,\hat T$ 退化到 $10^{-6}$ 以下直接拒绝，`:232`。）**辨识误差到增益的映射是单调有理的**：$\hat K$ 偏小 25% $\Rightarrow K_p,K_d$ 偏大 33%；$\hat T$ 偏大 25% $\Rightarrow K_p$ 偏大 25%、$K_d$ 同向。这是辨识精度要求的定量来源。
+（$K_d<0$ 时钳 0——负微分会反向放大振荡，`:343`；$\hat K,\hat T$ 退化到 $10^{-6}$ 以下直接拒绝，`:340`。）**辨识误差到增益的映射是单调有理的**：$\hat K$ 偏小 25% $\Rightarrow K_p,K_d$ 偏大 33%；$\hat T$ 偏大 25% $\Rightarrow K_p$ 偏大 25%、$K_d$ 同向。这是辨识精度要求的定量来源。
 
-**(2) 稳定门。** 极点配置给出的增益还要过四条件稳定门（`stabilityCheck`，`auto_tuner.hpp:241-254`）：把候选 $(K_p,K_d)$ 代回实测/估计模型，重算闭环指标
+**(2) 稳定门。** 极点配置给出的增益还要过四条件稳定门（`auto_tuner_stability_check`，`auto_tuner.h:350-365`）：把候选 $(K_p,K_d)$ 代回实测/估计模型，重算闭环指标
 
 $$
 \omega_n = \sqrt{\frac{K_p\hat K}{\hat T}},\qquad
 \zeta = \frac{1 + K_d\hat K}{2\sqrt{\hat T K_p \hat K}}
 $$
 
-要求 $\zeta \ge 0.6$（`zetaMin`）、$\omega_n \le 0.5$ rad/s（`wnMax`）、实测振荡幅值 $\le 5^\circ$（`oscMax`）（`:98-100`），外加 $K_p>0$ 与有限性检查。数学含义：极点配置是**设计点**的代数反解，稳定门是**鲁棒性包线**——辨识误差把真实闭环拖离设计点时（$\hat K/\hat T$ 与真值不符，上式算出的才是"真实" $\zeta,\omega_n$），门负责拦截。
+要求 $\zeta \ge 0.6$（`zetaMin`）、$\omega_n \le 0.5$ rad/s（`wnMax`）、实测振荡幅值 $\le 5^\circ$（`oscMax`）（`:115-117`，默认值 `:249-251`），外加 $K_p>0$ 与有限性检查。数学含义：极点配置是**设计点**的代数反解，稳定门是**鲁棒性包线**——辨识误差把真实闭环拖离设计点时（$\hat K/\hat T$ 与真值不符，上式算出的才是"真实" $\zeta,\omega_n$），门负责拦截。
 
-**(3) ±25% 漂移门与重基线。** 漂移门（`applyEstimate_`，`auto_tuner.hpp:312-315`，常量 `:502-505`）：
+**(3) ±25% 漂移门与重基线。** 漂移门（`auto_tuner_apply_estimate`，`auto_tuner.h:520-531`，常量宏 `AUTO_TUNER_REBASELINE_TOL`/`_K_FLOOR`/`_T_FLOOR` 定义于 `:57-60`）：
 
 $$
 \text{ESC 自治（不动基线）} \iff
@@ -863,7 +863,7 @@ $$
 
 1. **死区内的增益摄动有界**。由极点配置映射，$\hat K,\hat T$ 各漂 25% 时 $K_p$ 最坏漂移 $\lvert\Delta K_p/K_p\rvert \approx \lvert\Delta T/T\rvert + \lvert\Delta K/K\rvert \le 50\%$——在 ESC 局部搜索的修正能力半径内（ESC 以基线为中心做梯度微调，5% 幅值摄动 + 每窗 2% 步长），故把修正权交给 ESC 的连续微调，避免基线频繁跳变；
 2. **超死区 = 工况真变**。25% 已显著大于 §8.2 的稳态误差点（~1% 级）与 §8.3(b) 的正常滞后（~10% 级），超限大概率是船况/航速真实切换或估计已远离早期未收敛值——此时旧基线对应的 $K_p,K_d$ 已偏离新极点配置解，必须显式重算并重锚；
-3. **重锚的清零语义**。重基线时 ESC 积分器清零（`rebaseEsc()`，`:325-328`）：ESC 测得的梯度 $\hat g \approx \partial J/\partial\theta$ 是围绕**旧基线增益与旧模型**的局部量，基线迁移后旧梯度对新点无效，积分状态必须作废，否则相当于把过期梯度施加到新工作点。
+3. **重锚的清零语义**。重基线时 ESC 积分器清零（`auto_tuner_rebase_esc()`，`:541-546`）：ESC 测得的梯度 $\hat g \approx \partial J/\partial\theta$ 是围绕**旧基线增益与旧模型**的局部量，基线迁移后旧梯度对新点无效，积分状态必须作废，否则相当于把过期梯度施加到新工作点。
 
 下游 ESC 环节的完整推导（代价函数、载波解调、平均化稳定性）超出本文范围，见 `docs/ESC方案数学推导与算法实现详解.md` 第 3~5 章。
 
@@ -871,9 +871,9 @@ $$
 
 ## 10. 仿真验证
 
-仿真环境：`control/sim/`（Nomoto 一阶对象 + 舵机一阶惯性 $\tau=0.3$ s + 舵速/舵角限幅 + 恒风等效舵角 + 单频规则波 + LCG 确定性量测噪声，控制与仿真同速率 50 Hz 显式欧拉）。构建运行结果（2026-10-09 重跑验证，`control/build` 增量构建，cmake 4.2.3 + g++ 15.2.0）：单元/集成测试 `test_nomoto_identifier` 9/9、`test_autopilot_core` 辨识相关 2/2、`test_auto_tuner` 17/17 全部 PASS；仿真场景 `--ident`、`--trial` 均 PASS（测试清单见附录 C）。
+仿真环境：`control/sim/`（Nomoto 一阶对象 + 舵机一阶惯性 $\tau=0.3$ s + 舵速/舵角限幅 + 恒风等效舵角 + 单频规则波 + LCG 确定性量测噪声，控制与仿真同速率 50 Hz 显式欧拉）。构建运行结果（2026-10-09 重跑验证，`control/build` 增量构建，cmake 4.2.3 + g++ 15.2.0）：单元/集成测试 `test_nomoto_identifier` 9/9、`test_autopilot_core` 辨识相关 2/2、`test_auto_tuner` 17/17 全部 PASS；仿真场景 `--ident`、`--trial` 均 PASS（测试清单见附录 C）。2026-10-09 起 `control/` 已移植为 C99，移植经与 C++ 基线二进制逐字节对拍验证（含 `ar_sim --ident`/`--trial`/`--tune`/`--esc` stdout 与 CSV，见 `control/C语言移植修改记录.md` §7），本章全部实测数字对 C 版继续有效。
 
-**激励参数演进说明**：`--tune`/`--esc` 场景的 Z 形参考激励此后历经两次参数优化——ESC 实验激励优化（b38020b：评估窗口对齐 zigzag 周期、载波每窗恰好一个整周期、基线建立后摆幅降为 ±15° 的两阶段激励，见 `simulator.hpp` `runEsc`/`runTuneConvergence` 注）与翻转周期缺省自适应（a099299：缺省取 $\max(4T,\ 4/(\zeta\omega_n))$，`ar_sim --leg` 可显式覆盖）。因此 §10.2~§10.5 的曲线与统计为 2026-08-21 旧激励参数（固定 15 s 翻转、单阶段 ±40° 激励）下的实验记录，图示与读数保持原样；当前缺省参数下的 tune 路径实测数字见 §10.1 与附录 C。
+**激励参数演进说明**：`--tune`/`--esc` 场景的 Z 形参考激励此后历经两次参数优化——ESC 实验激励优化（b38020b：评估窗口对齐 zigzag 周期、载波每窗恰好一个整周期、基线建立后摆幅降为 ±15° 的两阶段激励，见 `simulator.h` `simulator_run_esc`/`simulator_run_tune_convergence` 注）与翻转周期缺省自适应（a099299：缺省取 $\max(4T,\ 4/(\zeta\omega_n))$，`ar_sim --leg` 可显式覆盖）。因此 §10.2~§10.5 的曲线与统计为 2026-08-21 旧激励参数（固定 15 s 翻转、单阶段 ±40° 激励）下的实验记录，图示与读数保持原样；当前缺省参数下的 tune 路径实测数字见 §10.1 与附录 C。
 
 ### 10.1 三条激励路径及其精度差异
 
@@ -881,15 +881,15 @@ $$
 
 | 路径 | 场景入口 | 激励形态 | 辨识器状态 | 实测精度（典型船 $K=0.2,\ T=8$ s） |
 |---|---|---|---|---|
-| **专用 Z 形试验**（trial） | `--trial` → `runIdentTrial`（`main.cpp:163-182`、`simulator.hpp:618-658`）：`startIdentifyTrial(20,20,4)`，调参器强制去激活（`highSpeedDeactivateKn=-1`，`:627-628`） | 开环 Z 形舵 ±20° / 艏向 ±20° 换舵，4 循环 | `reset()` 后干净起跑，收官一次性评估 | $\hat K$ **+3.4%**、$\hat T$ **+1.6%** |
-| **航向保持 + 大幅阶跃**（ident） | `--ident` → `runIdent`（`main.cpp:146-160`、`simulator.hpp:169-214`） | 闭环 ±100° 航向阶跃等效 Z 形，调度表装极点配置增益保持闭环 | 在线运行 | $\hat K$ **+14.7%**、$\hat T$ **+13.4%** |
+| **专用 Z 形试验**（trial） | `--trial` → `simulator_run_ident_trial`（`main.c:197-219`、`simulator.h:976-1031`）：`autopilot_core_start_identify_trial(&ap, 20, 20, 4)`，调参器强制去激活（`highSpeedDeactivateKn=-1`，`:995`） | 开环 Z 形舵 ±20° / 艏向 ±20° 换舵，4 循环 | `nomoto_identifier_reset()` 后干净起跑，收官一次性评估 | $\hat K$ **+3.4%**、$\hat T$ **+1.6%** |
+| **航向保持 + 大幅阶跃**（ident） | `--ident` → `simulator_run_ident`（`main.c:178-194`、`simulator.h:376-433`） | 闭环 ±100° 航向阶跃等效 Z 形，调度表装极点配置增益保持闭环 | 在线运行 | $\hat K$ **+14.7%**、$\hat T$ **+13.4%** |
 | **全链路在线辨识**（tune） | `--tune`（Z 形 ±40° 航向参考，翻转周期缺省按 $\max(4T,\,4/(\zeta\omega_n))$ 自适应、`--leg` 可覆盖；基线建立后摆幅降为 ±15° 两阶段激励，ESC 激活） | 闭环 Z 形参考 + ESC ±5% 载波叠加 | 在线运行 + 漂移门/稳定门消费 | $\hat K$ **+11.5%**、$\hat T$ **+11.9%**（2026-10-09 缺省参数实测，1200 s 末值；$t=300$ s 处 +0.5%/−3.0%） |
 
 差异的三个结构性来源：
 
-1. **激励干净程度**：trial 的舵角序列由 `ManeuverSequencer` 开环给出、不依赖当前增益，4 个完整换向周期密集覆盖两个回归方向；tune 的舵角由闭环产生且叠加 ESC 载波，门控只放行其中的高激励拍（选择性采样，§10.3）。
+1. **激励干净程度**：trial 的舵角序列由 `maneuver_sequencer_t` 开环给出、不依赖当前增益，4 个完整换向周期密集覆盖两个回归方向；tune 的舵角由闭环产生且叠加 ESC 载波，门控只放行其中的高激励拍（选择性采样，§10.3）。
 2. **闭环相关性**：tune/ident 路径中 $\delta$ 依赖当前增益，而当前增益又依赖历史 $\hat K/\hat T$——闭环辨识固有的输入–噪声相关性会抬高偏差；trial 路径无此耦合。
-3. **评估口径**：trial 收官走 `establishBaseline`（不做漂移检查、一次性评估），tune 路径的估计持续受 EIV 衰减偏差（§8.3a）、遗忘滞后（§8.3b）与模型失配（§8.3c）的累积影响。
+3. **评估口径**：trial 收官走 `auto_tuner_establish_baseline`（不做漂移检查、一次性评估），tune 路径的估计持续受 EIV 衰减偏差（§8.3a）、遗忘滞后（§8.3b）与模型失配（§8.3c）的累积影响。
 
 尽管两条在线路径精度不及专用试验，+12%~15% 量级仍在 ±25% 漂移门以内，且经 §9.5 的误差–增益映射后基线增益偏差有界，剩余误差由 ESC 在线吸收——这正是三层架构的分工设计。
 
@@ -901,7 +901,7 @@ $$
 
 - $t=13$ s `valid` 置位（绿点划线），同拍极点配置建立基线（`baselineEstablished`，§9.5）——从全不确定（$P_0=I$）到给出物理合理估计仅需约 13 个有效 RLS 拍，远快于 §8.1 的 50 s 时间常数，因为 Z 形激励的能量密度远高于门控下限；
 - 此后 $\hat K,\hat T$ 沿 Z 形周期阶梯式爬升（每次换向注入一批高 $dr$ 样本），约 80 s 后进入真值 ±25% 容差带（粉底区）并缓慢收敛到 +18% 附近的误差点（§8.2）；
-- $t<13$ s 段 $\hat T$ 一度为负（无效区）——`valid()` 按设计拒报，下游不使用，体现 §8.4"失败可检测"原则。
+- $t<13$ s 段 $\hat T$ 一度为负（无效区）——`nomoto_identifier_valid()` 按设计拒报，下游不使用，体现 §8.4"失败可检测"原则。
 
 ### 10.3 激励门控的选择性采样
 
@@ -917,7 +917,7 @@ $$
 
 - 试验 **175 s 收官**（4 循环，换舵阈值 ±20°）；全程 $r$ 过零 **9 次**，其中 **7 次**伴随高 $\lvert dr\rvert$ 瞬态（过零处 ±0.5 s 窗口 $\lvert dr\rvert\approx0.5^\circ/\mathrm{s}^2>0.2$ 门限，红三角标注）——这些样本群是 $\hat T$ 收敛的主要载体；
 - 收官估计 $\hat K=0.2067$（**+3.4%**）、$\hat T=8.13$（**+1.6%**），`valid=1`；
-- 收官即 `establishBaseline`：冷启动增益 $1.0/0.5$ 自动替换为极点配置增益 $K_p=1.5723,\ K_d=8.5277$（$\zeta=0.85,\ \omega_n=0.20$），`applied=1`，模式切回 `AUTO_HEADING`。
+- 收官即 `auto_tuner_establish_baseline`：冷启动增益 $1.0/0.5$ 自动替换为极点配置增益 $K_p=1.5723,\ K_d=8.5277$（$\zeta=0.85,\ \omega_n=0.20$），`applied=1`，模式切回 `AP_MODE_AUTO_HEADING`。
 
 对比 §10.2 的 tune 路径（在线路径 +12%~18% 量级，随激励参数而变），试验路径精度高出一个量级，代价是 175 s 的专用机动时间——它适合首航标定或大修后重建基线，日常运行则由在线路径维持。
 
@@ -957,11 +957,11 @@ $$
 
 ### 11.2 1 Hz 点采样，无前置抗混叠滤波
 
-RLS 拍为**点采样**（取拍时刻样本，非拍内平均，`nomoto_identifier.hpp:47`），采样率 1 Hz 把 $>0.5$ Hz 的量测噪声（风浪高频分量、传感器噪声）混叠进辨识带宽，链路中**没有前置抗混叠低通**。当前靠三样东西部分对冲：差分 SNR 改善（§7.2，$\propto\Delta t^2$）、$\lambda=0.98$ 的 50 样本等效平均（§5.1）、激励门控的信噪比选择性（§6.3）。风险场景：波频艏摇遭遇频率约 $0.3\sim1.5$ rad/s（0.05~0.24 Hz），部分落在辨识带宽内，会被当作噪声甚至信号参与拟合（§8.3c）。改进方向：拍内平均或一阶低通前置（代价是引入相位滞后，需重新校核 $dr$ 语义）。
+RLS 拍为**点采样**（取拍时刻样本，非拍内平均，`nomoto_identifier.h:98`），采样率 1 Hz 把 $>0.5$ Hz 的量测噪声（风浪高频分量、传感器噪声）混叠进辨识带宽，链路中**没有前置抗混叠低通**。当前靠三样东西部分对冲：差分 SNR 改善（§7.2，$\propto\Delta t^2$）、$\lambda=0.98$ 的 50 样本等效平均（§5.1）、激励门控的信噪比选择性（§6.3）。风险场景：波频艏摇遭遇频率约 $0.3\sim1.5$ rad/s（0.05~0.24 Hz），部分落在辨识带宽内，会被当作噪声甚至信号参与拟合（§8.3c）。改进方向：拍内平均或一阶低通前置（代价是引入相位滞后，需重新校核 $dr$ 语义）。
 
 ### 11.3 慢船 + 快换向 Z 形试验：$T$ 欠定风险
 
-可辨识性受激励时间尺度约束：**Z 形换向周期应远大于 $T$（建议 $\ge 2T$）**。若换向周期小于 $T$，船在每次换向后远未到达稳态就再次反向，响应永远停留在初始瞬态——稳态增益信息缺失，$\hat K$ 与 $\hat T$ 同时失真。仿真实证（`docs/auto_tuning/辨识流程原理推导与工作流程.md` §6.5；当前代码以 `ar_sim --tune --leg 15` 复现 +80.6%/+88.6%）：$K=0.1/T=20$ s 慢船用 15 s 快翻转时 $\hat K/\hat T$ 系统性偏大至 **+81%/+89%**；翻转周期放大到 $\ge2T$ 后显著回落（§10.5 三船型对比的慢船 60 s 设置即据此选取，当前实测 +10.5%/+9.2%）。这一教训已固化进代码：`--tune`/`--esc` 的翻转周期缺省按 $\max(4T,\,4/(\zeta\omega_n))$ 自适应（a099299；慢船为 80 s，实测末段 +10.0%/+8.8%），`ar_sim --leg` 可显式覆盖。工程含义：P14 试验的 `dz/phiz/cycles` 参数要按船型包线选择，慢船需加大 `phiz`（换向艏向阈值）以拉长换向周期；`valid()` 门限（$T\le60$ s）与稳定门是失真情形的兜底，但不能替代激励设计。
+可辨识性受激励时间尺度约束：**Z 形换向周期应远大于 $T$（建议 $\ge 2T$）**。若换向周期小于 $T$，船在每次换向后远未到达稳态就再次反向，响应永远停留在初始瞬态——稳态增益信息缺失，$\hat K$ 与 $\hat T$ 同时失真。仿真实证（`docs/auto_tuning/辨识流程原理推导与工作流程.md` §6.5；当前代码以 `ar_sim --tune --leg 15` 复现 +80.6%/+88.6%）：$K=0.1/T=20$ s 慢船用 15 s 快翻转时 $\hat K/\hat T$ 系统性偏大至 **+81%/+89%**；翻转周期放大到 $\ge2T$ 后显著回落（§10.5 三船型对比的慢船 60 s 设置即据此选取，当前实测 +10.5%/+9.2%）。这一教训已固化进代码：`--tune`/`--esc` 的翻转周期缺省按 $\max(4T,\,4/(\zeta\omega_n))$ 自适应（a099299；慢船为 80 s，实测末段 +10.0%/+8.8%），`ar_sim --leg` 可显式覆盖。工程含义：P14 试验的 `dz/phiz/cycles` 参数要按船型包线选择，慢船需加大 `phiz`（换向艏向阈值）以拉长换向周期；`nomoto_identifier_valid()` 门限（$T\le60$ s）与稳定门是失真情形的兜底，但不能替代激励设计。
 
 ### 11.4 遗忘因子的稳态误差点：系数 0.0101
 
@@ -975,75 +975,75 @@ $P$ 对角保底 1e-3 之后，$P_N$ 不再等于加权信息矩阵的严格逆 
 
 - **一阶模型失配**：被略去的横荡动态、横倾耦合、舵机饱和/死区非线性、风浪外力矩都不在模型内，"最优拟合参数"随激励频谱移动（§8.3c）；
 - **点采样语义**：拍内信息丢弃（未做拍内平均），见 §11.2；
-- **降频边界浮点问题**：`elapsed_ < beatSec` 严格小于判定（`:59`），`dtNow=0.02` 时第 50 次调用累计 1.00（浮点可能为 0.9999999…），极端情形拍间隔可能漂移一拍；测试 `SelfDecimatesAtAnyCallRate` 通过表明实际无影响；
+- **降频边界浮点问题**：`elapsed < beat_sec` 严格小于判定（`:111`），`dtNow=0.02` 时第 50 次调用累计 1.00（浮点可能为 0.9999999…），极端情形拍间隔可能漂移一拍；测试 `SelfDecimatesAtAnyCallRate` 通过表明实际无影响；
 - **$P$ 非对角元对称性未显式防护**：靠初值对称 + 更新式对称维持（§9.2），长期浮点累积下的漂移未防护，现有测试与仿真未暴露问题。
 
 ---
 
 ## 12. 附录
 
-### 附录 A：参数表（`NomotoIdentifier::Params`，`nomoto_identifier.hpp:17-27`）
+### 附录 A：参数表（`nomoto_identifier_params_t`，`nomoto_identifier.h:26-36`；默认值在 `nomoto_identifier_default_params()`，`:49-60`）
 
-| 字段 | 默认值 | 行号 | 语义 |
+| 字段 | 默认值 | 行号（字段 / 默认值） | 语义 |
 |---|---|---|---|
-| `lambda` | 0.98 | `:18` | 遗忘因子 $\lambda$（§4.1、§5） |
-| `beatSec` | 1.0 | `:19` | RLS 拍间隔（s）（P3：降频减轻 ECU 负担、保证差分信噪比，§7） |
-| `deltaMin` | 3.0 | `:20` | 激励阈值：舵角（deg）（§6.3） |
-| `rMin` | 0.5 | `:21` | 激励阈值：转向率（deg/s）（§6.3） |
-| `drMin` | 0.2 | `:22` | 激励阈值：转向加速度（deg/s²），保留过零瞬态以辨识 $T$（§6.3） |
-| `p0` | 1.0 | `:23` | 协方差初值（归一化后回归量 $O(1)$，$p_0$ 取 1 量级，§3.3） |
-| `dScale` | 50.0 | `:25` | 舵角归一化尺度（deg）（§3.3） |
-| `drScale` | 1.0 | `:26` | 转向加速度归一化尺度（deg/s²）（§3.3） |
+| `lambda` | 0.98 | `:27, :51` | 遗忘因子 $\lambda$（§4.1、§5） |
+| `beat_sec` | 1.0 | `:28, :52` | RLS 拍间隔（s）（P3：降频减轻 ECU 负担、保证差分信噪比，§7） |
+| `delta_min` | 3.0 | `:29, :53` | 激励阈值：舵角（deg）（§6.3） |
+| `r_min` | 0.5 | `:30, :54` | 激励阈值：转向率（deg/s）（§6.3） |
+| `dr_min` | 0.2 | `:31, :55` | 激励阈值：转向加速度（deg/s²），保留过零瞬态以辨识 $T$（§6.3） |
+| `p0` | 1.0 | `:32, :56` | 协方差初值（归一化后回归量 $O(1)$，$p_0$ 取 1 量级，§3.3） |
+| `d_scale` | 50.0 | `:34, :57` | 舵角归一化尺度（deg）（§3.3） |
+| `dr_scale` | 1.0 | `:35, :58` | 转向加速度归一化尺度（deg/s²）（§3.3） |
 
-内部状态（`reset()` 初值）：`theta_[2]=[0,0]`、`P_=diag(p0,p0)`、`prevR_=0`、`elapsed_=0`、`first_=true`、`excited_=false`（`:35-44, :126-133`）。
+内部状态（`nomoto_identifier_reset()` 初值）：`theta[2]={0,0}`、`P=diag(p0,p0)`、`prev_r=0`、`elapsed=0`、`first=true`、`excited=false`（字段 `nomoto_identifier.h:38-46`，复位 `:62-71`）。
 
 ### 附录 B：公式 ↔ 代码行号对照表
 
 | 公式/参数 | 本文 | 代码位置 |
 |---|---|---|
-| $T\dot r + r = K\delta$、回归化 $\varphi=[\delta/50,\ -dr]^{\mathsf T}$ | §2–§3 | `nomoto_identifier.hpp:3-4, 76` |
-| 差分 $dr=(r_k-r_{k-1})/\Delta t$，$\Delta t$ 自测 | §3.1, §7.3 | `nomoto_identifier.hpp:58-67` |
-| 归一化/反归一化 $K=\theta_0/50,\ T=\theta_1$ | §3.3 | `nomoto_identifier.hpp:24-26, 112-115` |
-| 加权目标 $J_N=\sum\lambda^{N-k}e_k^2$，$\lambda=0.98$ | §4.1 | `nomoto_identifier.hpp:18` |
-| RLS 三式 + 除零保护 | §4.7 | `nomoto_identifier.hpp:79-103` |
-| $p_0=1$ | §4.8 | `nomoto_identifier.hpp:23` |
-| $P$ 对角保底 $10^{-3}$ | §5.4 | `nomoto_identifier.hpp:98, 105-106` |
-| 激励门控 $3^\circ/0.5^\circ\!/\mathrm{s}/0.2^\circ\!/\mathrm{s}^2$ | §6.3 | `nomoto_identifier.hpp:20-22, 68-69` |
-| 入口防御与锚点管理 | §6.4 | `nomoto_identifier.hpp:53-55, 70-72` |
-| $valid()$：$K\in(0,2]$、$T\in[1,60]$ s | §8.4 | `nomoto_identifier.hpp:119-124` |
-| 极点配置 $K_p=\omega_n^2\hat T/\hat K$ 等（$\zeta=0.85,\ \omega_n=0.20$） | §9.5 | `auto_tuner.hpp:228-237, 84-85` |
-| 稳定门 $\zeta\ge0.6,\ \omega_n\le0.5,\ \mathrm{osc}\le5^\circ$ | §9.5 | `auto_tuner.hpp:241-254, 98-100` |
-| 漂移门 ±25%（下限 0.05/1.0）、重锚 | §9.5 | `auto_tuner.hpp:311-332, 502-505` |
-| 快照组装 `idSnapshot()` | §9.3 | `autopilot_core.hpp:176-178` |
-| Z 形试验发起/收官 | §9.4 | `autopilot_core.hpp:69-77, 96-110, 184-187`；`auto_tuner.hpp:185-194` |
-| Z 形腿生成 | §9.4 | `maneuver_sequencer.hpp:125-150` |
+| $T\dot r + r = K\delta$、回归化 $\varphi=[\delta/50,\ -dr]^{\mathsf T}$ | §2–§3 | `nomoto_identifier.h:3-4, 128` |
+| 差分 $dr=(r_k-r_{k-1})/\Delta t$，$\Delta t$ 自测 | §3.1, §7.3 | `nomoto_identifier.h:109-119` |
+| 归一化/反归一化 $K=\theta_0/50,\ T=\theta_1$ | §3.3 | `nomoto_identifier.h:33-35, 164-171` |
+| 加权目标 $J_N=\sum\lambda^{N-k}e_k^2$，$\lambda=0.98$ | §4.1 | `nomoto_identifier.h:27, 51` |
+| RLS 三式 + 除零保护 | §4.7 | `nomoto_identifier.h:130-155` |
+| $p_0=1$ | §4.8 | `nomoto_identifier.h:32, 56` |
+| $P$ 对角保底 $10^{-3}$ | §5.4 | `nomoto_identifier.h:150, 157-158` |
+| 激励门控 $3^\circ/0.5^\circ\!/\mathrm{s}/0.2^\circ\!/\mathrm{s}^2$ | §6.3 | `nomoto_identifier.h:29-31, 120-121` |
+| 入口防御与锚点管理 | §6.4 | `nomoto_identifier.h:105-107, 122-124` |
+| `nomoto_identifier_valid()`：$K\in(0,2]$、$T\in[1,60]$ s | §8.4 | `nomoto_identifier.h:176-183` |
+| 极点配置 $K_p=\omega_n^2\hat T/\hat K$ 等（$\zeta=0.85,\ \omega_n=0.20$） | §9.5 | `auto_tuner.h:335-345, 101-102, 238-239` |
+| 稳定门 $\zeta\ge0.6,\ \omega_n\le0.5,\ \mathrm{osc}\le5^\circ$ | §9.5 | `auto_tuner.h:350-365, 115-117, 249-251` |
+| 漂移门 ±25%（下限 0.05/1.0）、重锚 | §9.5 | `auto_tuner.h:516-548, 57-60` |
+| 快照组装 | §9.3 | `autopilot_core.h:117-126` |
+| Z 形试验发起/收官 | §9.4 | `autopilot_core.h:191-200, 221-239, 140-149`；`auto_tuner.h:619-628` |
+| Z 形腿生成 | §9.4 | `maneuver_sequencer.h:229-256` |
 
 ### 附录 C：测试清单
 
-**`control/tests/test_nomoto_identifier.cpp`（9 例，全部 PASS）**
+**`control/tests/test_nomoto_identifier.cpp`（9 例，全部 PASS；测试仍为 C++17 gtest，经 `extern "C"` 包含 C 头调用 C API）**
 
 | 用例 | 行号 | 断言要点 |
 |---|---|---|
-| `NomotoIdentifier.ConvergesOnNomotoData` | `:16-36` | 真值 K=0.2/T=8，dt=1.0（每次调用即一拍），±25° 非对称 Z 形（8/3 拍保持），放宽门限 rMin=0.1/deltaMin=2.0；400 拍后 excited、valid，$\lvert\hat K-0.2\rvert\le0.05$、$\lvert\hat T-8\rvert\le2.0$ |
-| `NomotoIdentifier.SelfDecimatesAtAnyCallRate` | `:40-59` | R1 自降频：50 Hz 调用（dt=0.02）共 20000 次，激励按拍翻转；同样收敛容差 |
-| `NomotoIdentifier.NotExcitedWhenIdle` | `:61-65` | 小幅输入（δ=1°, r=0.1）× 50 拍 → `excited()==false` |
-| `NomotoIdentifier.RejectsOutOfRangeInput` | `:67-76` | P6：δ=50°(>35)、r=50°/s(>30) 被丢弃；θ 保持初值（1e-9 容差） |
-| `NomotoIdentifier.RecoversAfterNaNInput` | `:80-107` | P11 回归：第 200 拍注入单拍 NaN，与干净参考辨识器对比——结果有限、valid，$\lvert\Delta K\rvert\le0.02$、$\lvert\Delta T\rvert\le1.0$ |
-| `NomotoIdentifier.InvalidWhenOutOfRange` | `:109-125` | 正常辨识后 `valid()==true`（K=0.2∈(0,2]、T=8∈[1,60]） |
-| `PolePlacement.ReturnsFalseOnDegenerate` | `:127-131` | K=0 或 T=0 → 返回 false |
-| `PolePlacement.ClampsNegativeKd` | `:133-140` | ωn=0.05 使 2ζωnT<1 → Kd 钳 0 且返回 true |
-| `PolePlacement.ProducesTargetZetaWn` | `:142-152` | 反算闭环 ωn=0.25±1e-6、ζ=0.85±1e-3 |
+| `NomotoIdentifier.ConvergesOnNomotoData` | `:18-39` | 真值 K=0.2/T=8，dt=1.0（每次调用即一拍），±25° 非对称 Z 形（8/3 拍保持），放宽门限 r_min=0.1/delta_min=2.0；400 拍后 excited、valid，$\lvert\hat K-0.2\rvert\le0.05$、$\lvert\hat T-8\rvert\le2.0$ |
+| `NomotoIdentifier.SelfDecimatesAtAnyCallRate` | `:43-63` | R1 自降频：50 Hz 调用（dt=0.02）共 20000 次，激励按拍翻转；同样收敛容差 |
+| `NomotoIdentifier.NotExcitedWhenIdle` | `:65-70` | 小幅输入（δ=1°, r=0.1）× 50 拍 → `nomoto_identifier_excited()==false` |
+| `NomotoIdentifier.RejectsOutOfRangeInput` | `:72-82` | P6：δ=50°(>35)、r=50°/s(>30) 被丢弃；θ 保持初值（1e-9 容差） |
+| `NomotoIdentifier.RecoversAfterNaNInput` | `:86-115` | P11 回归：第 200 拍注入单拍 NaN，与干净参考辨识器对比——结果有限、valid，$\lvert\Delta K\rvert\le0.02$、$\lvert\Delta T\rvert\le1.0$ |
+| `NomotoIdentifier.InvalidWhenOutOfRange` | `:117-136` | 正常辨识后 `nomoto_identifier_valid()==true`（K=0.2∈(0,2]、T=8∈[1,60]） |
+| `PolePlacement.ReturnsFalseOnDegenerate` | `:138-142` | K=0 或 T=0 → 返回 false |
+| `PolePlacement.ClampsNegativeKd` | `:144-151` | ωn=0.05 使 2ζωnT<1 → Kd 钳 0 且返回 true |
+| `PolePlacement.ProducesTargetZetaWn` | `:153-163` | 反算闭环 ωn=0.25±1e-6、ζ=0.85±1e-3 |
 
-测试辅助：`nomotoStep()`（`:12-14`）用后向欧拉离散 $r_k=(K\delta\,\Delta t+T r_{k-1})/(\Delta t+T)$ 生成与回归式自洽的数据。
+测试辅助：`nomotoStep()`（`:14-16`）用后向欧拉离散 $r_k=(K\delta\,\Delta t+T r_{k-1})/(\Delta t+T)$ 生成与回归式自洽的数据。
 
 **`control/tests/test_autopilot_core.cpp`（辨识相关 2 例，均 PASS）**
 
-- `IdentUpdatesDoNotOverwriteEscGains`（`:215-275`）：合成 Nomoto 数据（K=0.2, T=8）驱动 200 s，基线链收敛到 placement≈(1.588, 8.30)；t=200 s 切 T=12，t≈270 s 时 $\hat T>8.6$（漂移 +13%~19% < 25% 阈值）增益钉住旧基线；t≈284 s 漂移越阈触发显式重基线。
-- `IdentTrialIdentifiesAndAppliesGains`（`:401-428`）：P14 回归——未标定冷启动（调度表 1.0/0.5）、ESC 去激活；`startIdentifyTrial(20,20,4)` → RUNNING；K=0.2/T=8 的 Nomoto 船模闭环跑完试验 → `IdentTrialState::OK`、`valid()`、$\hat K=0.2\pm0.05$、$\hat T=8\pm2.0$；试验后增益 = 极点配置（ζ=0.85, ωn=0.2）：Kp≈1.6±0.8、Kd≈8.6±4.0；模式转 AUTO_HEADING。
+- `IdentUpdatesDoNotOverwriteEscGains`（`:229-291`）：合成 Nomoto 数据（K=0.2, T=8）驱动 200 s，基线链收敛到 placement≈(1.588, 8.30)；t=200 s 切 T=12，t≈270 s 时 $\hat T>8.6$（漂移 +13%~19% < 25% 阈值）增益钉住旧基线；t≈284 s 漂移越阈触发显式重基线。
+- `IdentTrialIdentifiesAndAppliesGains`（`:422-452`）：P14 回归——未标定冷启动（调度表 1.0/0.5）、ESC 去激活；`autopilot_core_start_identify_trial(&ap, 20, 20, 4)` → `IDENT_TRIAL_RUNNING`；K=0.2/T=8 的 Nomoto 船模闭环跑完试验 → `IDENT_TRIAL_OK`、`nomoto_identifier_valid()`、$\hat K=0.2\pm0.05$、$\hat T=8\pm2.0$；试验后增益 = 极点配置（ζ=0.85, ωn=0.2）：Kp≈1.6±0.8、Kd≈8.6±4.0；模式转 `AP_MODE_AUTO_HEADING`。
 
-**`control/tests/test_auto_tuner.cpp`（17 例全 PASS，其中辨识衔接相关）**：辅助 `makeSnap(K,T)`（`:12-14`）构造 excited=valid=true 的 `IdSnapshot`；`establishBaseline` 驱动的行为测试（`:128, :146-148, :184-185, :225-226, :253, :272-273, :289-313` 重基线清 ESC 积分状态等）；`:122` 用默认 `IdSnapshot`（excited=false）验证不触发周期评估。
+**`control/tests/test_auto_tuner.cpp`（17 例全 PASS，其中辨识衔接相关）**：辅助 `makeSnap(K,T)`（`:17-21`）构造 excited=valid=true 的 `id_snapshot_t`；`auto_tuner_establish_baseline` 驱动的行为测试（经按值适配器 `establishBaselineV`：`:162, :182, :221, :263, :288, :308`；`:323-347` 重基线清 ESC 积分状态）；中性快照 `neutralSnap`（`:23-27`，excited=false，对应原 C++ 的默认 `IdSnapshot`）验证不触发周期评估（首用于 `:158`）。
 
-**仿真场景（`control/sim/`）**：`--ident`（PASS 判据 `valid && |K̂−K|<0.05 && |T̂−T|<2.0`，`main.cpp:156`；ctest `sim_ident`）；`--trial`（PASS 判据 `applied && |errK|≤25% && |errT|≤25%`，`main.cpp:179`；ctest `sim_trial`）；另 `--esc` 长期场景注释（`simulator.hpp:216-222`）记录了激励门设计教训——旧 ±10°/30 s 阶跃多数样本过不了门导致辨识有偏、基线永不建立的假阳性，现用 Z 形 ±40° 参考（注释成文时翻转周期固定 15 s；a099299 起缺省按 $\max(4T,\,4/(\zeta\omega_n))$ 自适应，`--leg` 可覆盖）。
+**仿真场景（`control/sim/`）**：`--ident`（PASS 判据 `valid && |K̂−K|<0.05 && |T̂−T|<2.0`，`main.c:189`；ctest `sim_ident`）；`--trial`（PASS 判据 `applied && |errK|≤25% && |errT|≤25%`，`main.c:215`；ctest `sim_trial`）；另 `--esc` 长期场景注释（`simulator.h:435-443`）记录了激励门设计教训——旧 ±10°/30 s 阶跃多数样本过不了门导致辨识有偏、基线永不建立的假阳性，现用 Z 形 ±40° 参考（注释成文时翻转周期固定 15 s；a099299 起缺省按 $\max(4T,\,4/(\zeta\omega_n))$ 自适应，`--leg` 可覆盖）。
 
 **本次构建运行结果（2026-10-09 重跑验证，`control/build` 增量构建）**：`test_nomoto_identifier` 9/9、`test_autopilot_core --gtest_filter='*Ident*'` 2/2、`test_auto_tuner` 17/17 PASSED；`ar_sim --ident`：$\hat K=0.2293$（+14.7%）、$\hat T=9.0723$（+13.4%），valid=1 excited=1 → PASS；`ar_sim --trial`：$\hat K=0.2067$（+3.4%）、$\hat T=8.13$（+1.6%），175 s 收官，增益 1.00/0.50 → $K_p=1.5723,\ K_d=8.5277$，applied=1 → PASS；`ar_sim --tune`（缺省翻转周期自适应 32 s）：$t=13$ s 建基线，末值 $\hat K=0.2231$（+11.5%）、$\hat T=8.9532$（+11.9%），converged=1 → PASS。
 
@@ -1051,7 +1051,7 @@ $P$ 对角保底 1e-3 之后，$P_N$ 不再等于加权信息矩阵的严格逆 
 
 | 量 | 值 | 出处 |
 |---|---|---|
-| 遗忘因子 $\lambda$ | 0.98 | `nomoto_identifier.hpp:18` |
+| 遗忘因子 $\lambda$ | 0.98 | `nomoto_identifier.h:51` |
 | 有效记忆窗口 $1/(1-\lambda)$ | 50 样本 ≈ 50 s | §5.1 |
 | 权重半衰期 / 平均年龄 | 34.3 拍 / 49 拍 | §5.1 |
 | $P$ 无激励发散率 | ×1.0204/拍 | §5.3 |

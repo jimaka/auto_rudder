@@ -1,12 +1,12 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>自动舵项目架构与全函数调用说明</title>
 <style>*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#f0f5f8;color:#243c4c;font:16px/1.85 system-ui,"Noto Sans CJK JP",sans-serif}aside{position:fixed;inset:0 auto 0 0;width:270px;padding:26px 18px;overflow:auto;background:#13334c;color:white}aside b{display:block;font-size:23px;margin-bottom:15px}aside a{display:block;color:#c5e1ee;padding:6px 8px;font-size:13px;text-decoration:none;border-radius:4px}aside a:hover{background:#2c526b;color:white}main{margin:0 24px 0 295px;max-width:1120px;background:white;padding:40px 44px;box-shadow:0 3px 24px #16324a0d}h1{font-size:32px;color:#123852;line-height:1.45}h2{font-size:24px;color:#185477;border-bottom:2px solid #dceaf2;padding:20px 0 10px;scroll-margin-top:10px}h3{font-size:19px;color:#2d566e;margin-top:30px}a{color:#0075a3}p{margin:14px 0}img{display:block;width:100%;height:auto;border:1px solid #e3ebf1;border-radius:8px;margin:22px 0}table{border-collapse:collapse;width:100%;font-size:14px;margin:20px 0}td,th{border:1px solid #d5e1e8;padding:9px 11px;text-align:left;vertical-align:top}th{background:#eaf3f8}tr:nth-child(even) td{background:#f9fbfc}code{background:#edf3f7;padding:2px 4px;border-radius:3px;font-size:.9em;overflow-wrap:anywhere}pre{overflow:auto;background:#132f45;color:#d6ebf5;padding:20px;border-radius:7px;font:13px/1.7 monospace}pre code{background:transparent;color:inherit;padding:0}blockquote{margin:20px 0;padding:5px 20px;border-left:4px solid #d9a148;background:#fff8e8}li{margin:8px 0}.toolbar{font-size:14px;background:#eaf5fa;padding:15px;border-radius:6px}@media(max-width:950px){aside{position:static;width:auto;max-height:260px}main{margin:0;padding:22px;max-width:none}table{font-size:12px}h1{font-size:26px}}@media print{body{background:white;font-size:10pt}aside,.toolbar{display:none}main{margin:0;max-width:none;padding:0;box-shadow:none}h2{break-after:avoid}h3{break-after:avoid}img{break-inside:avoid;max-height:230mm;object-fit:contain}tr{break-inside:avoid}pre{white-space:pre-wrap}a{color:inherit;text-decoration:none}@page{size:A4;margin:16mm}}
-</style></head><body><aside><b>自动舵 · 架构说明</b><a href="#section-1">阅读入口与覆盖范围</a><a href="#section-2">1. 总体架构与工程目录</a><a href="#section-3">2. 状态归属与模块接口</a><a href="#section-4">3. 主控制入口与模式生命周期</a><a href="#section-5">4. 一个航向控制周期怎样执行</a><a href="#section-6">5. PD、增益调度与角度工具</a><a href="#section-7">6. Nomoto 在线辨识</a><a href="#section-8">7. AutoTuner：基线与 ESC 的唯一编排者</a><a href="#section-9">8. 机动序列和自动辨识试验</a><a href="#section-10">9. 参数存储架构与实际数据格式</a><a href="#section-11">10. 仿真系统的入口、对象与输出</a><a href="#section-12">11. 调参调试 API、CLI 与 Python 监视器</a><a href="#section-13">12. 浏览器界面的独立事件架构</a><a href="#section-14">13. 测试、绘图、动画与文档工具</a><a href="#section-15">14. 集成边界与读图时常见误区</a><a href="#section-16">15. 图谱复现、验证与维护</a><a href="#section-17">16. 源码与已有设计资料</a></aside><main><p class="toolbar"><a href="../项目架构与全函数调用说明.md">Markdown 原文</a> · <a href="call_atlas.html">全函数调用图谱</a> · <a href="全函数索引.md">全函数索引</a> · 浏览器打印可保存 PDF</p><h1>自动舵项目架构与全函数调用说明</h1>
+</style></head><body><aside><b>自动舵 · 架构说明</b><a href="#section-1">阅读入口与覆盖范围</a><a href="#section-2">1. 总体架构与工程目录</a><a href="#section-3">2. 状态归属与模块接口</a><a href="#section-4">3. 主控制入口与模式生命周期</a><a href="#section-5">4. 一个航向控制周期怎样执行</a><a href="#section-6">5. PD、增益调度与角度工具</a><a href="#section-7">6. Nomoto 在线辨识</a><a href="#section-8">7. `auto_tuner`：基线与 ESC 的唯一编排者</a><a href="#section-9">8. 机动序列和自动辨识试验</a><a href="#section-10">9. 参数存储架构与实际数据格式</a><a href="#section-11">10. 仿真系统的入口、对象与输出</a><a href="#section-12">11. 调参调试 API、CLI 与 Python 监视器</a><a href="#section-13">12. 浏览器界面的独立事件架构</a><a href="#section-14">13. 测试、绘图、动画与文档工具</a><a href="#section-15">14. 集成边界与读图时常见误区</a><a href="#section-16">15. 图谱复现、验证与维护</a><a href="#section-17">16. 源码与已有设计资料</a></aside><main><p class="toolbar"><a href="../项目架构与全函数调用说明.md">Markdown 原文</a> · <a href="call_atlas.html">全函数调用图谱</a> · <a href="全函数索引.md">全函数索引</a> · 浏览器打印可保存 PDF</p><h1>自动舵项目架构与全函数调用说明</h1>
 <blockquote>
-<p>版本：2026-09-15，基于当前工作区源码，而非仅基于 Git 已提交版本。<br />
-定位：说明“工程由什么组成、一次调用如何执行、状态由谁维护、所有显式函数在哪里”。本次只新增文档、图表与生成工具，不修改控制算法。</p>
+<p>版本：2026-09-15 初版，基于当前工作区源码，而非仅基于 Git 已提交版本；2026-10-10 按 <code>feat/c-port</code> 分支修订——<code>control/</code> 已由 C++17 完整移植为 C99（行为零变化），文中文件名、符号名与函数定义计数均以 C 版源码实测为准。<br />
+定位：说明“工程由什么组成、一次调用如何执行、状态由谁维护、所有显式函数在哪里”。初版只新增文档、图表与生成工具，不修改控制算法；本次修订同样只同步表述，不改代码。</p>
 </blockquote>
 <h2 id="section-1">阅读入口与覆盖范围</h2>
-<p>本项目的主体是 <strong>C++17、header-only 的自动舵控制库</strong>。它把 PD 控制、增益调度、Nomoto 在线辨识、ESC 自动优化和机动序列整合到 <code>AutopilotCore</code>；外围是主机仿真、调试 CLI、Python 工具、浏览器演示界面、单元测试及研究文档工具。</p>
+<p>本项目的主体是 <strong>C99、header-only 的自动舵控制库</strong>（算法库与仿真器各模块为 C99 <code>static inline</code> 头文件，仿真/调试 CLI 入口为 C99 源文件，头文件带 <code>extern &quot;C&quot;</code> 保护；单元测试仍为 C++17 gtest）。它把 PD 控制、增益调度、Nomoto 在线辨识、ESC 自动优化和机动序列整合到 <code>autopilot_core_t</code>；外围是主机仿真、调试 CLI、Python 工具、浏览器演示界面、单元测试及研究文档工具。</p>
 <p>文档采用“分层流程说明 + 每个函数一张关系图”的组织方式，既能看清控制顺序，也能查到小工具、测试辅助函数和匿名回调。</p>
 <table>
 <thead>
@@ -50,7 +50,7 @@
 </tbody>
 </table>
 <h3>“所有函数”的统计口径</h3>
-<p>本次扫描覆盖 56 个源码文件，共 <strong>520 个显式定义 + 34 个脚本入口节点</strong>：</p>
+<p>本次扫描覆盖 58 个源码文件，共 <strong>585 个显式定义 + 36 个脚本入口节点</strong>：</p>
 <table>
 <thead>
 <tr>
@@ -61,13 +61,18 @@
 </thead>
 <tbody>
 <tr>
+<td>C</td>
+<td style="text-align:right">187</td>
+<td>C99 算法头文件、仿真器与调试 CLI 的全部 <code>static inline</code>/静态函数</td>
+</tr>
+<tr>
 <td>C++</td>
-<td style="text-align:right">300</td>
-<td>控制头文件、仿真、CLI、110 个 <code>TEST(...)</code> 测试体、辅助函数、lambda、两个诊断探针</td>
+<td style="text-align:right">137</td>
+<td>111 个 <code>TEST(...)</code> 测试体、测试辅助函数与 lambda、两个诊断探针（仍为 C++ 时期代码）</td>
 </tr>
 <tr>
 <td>Python</td>
-<td style="text-align:right">135</td>
+<td style="text-align:right">176</td>
 <td>调试、绘图、动画、研究图表、PPT/PDF/HTML 辅助工具；含嵌套函数和 lambda</td>
 </tr>
 <tr>
@@ -82,7 +87,7 @@
 </tr>
 <tr>
 <td>脚本入口，单独计数</td>
-<td style="text-align:right">34</td>
+<td style="text-align:right">36</td>
 <td>Python 模块顶层、Shell 顶层、HTML 中的 5 个脚本块</td>
 </tr>
 </tbody>
@@ -103,26 +108,26 @@
 <pre><code class="language-text">auto_rudder/
 ├── CONTEXT.md                       领域术语、当前架构约定
 ├── control/
-│   ├── CMakeLists.txt                C++17 构建与可选目标
-│   ├── include/                     9 个算法/接口头文件
-│   │   ├── autopilot_core.hpp       模式状态机与控制链编排
-│   │   ├── pd_controller.hpp        PD、限幅、量化
-│   │   ├── gain_schedule.hpp        船速/海况增益表
-│   │   ├── nomoto_identifier.hpp    自降频 RLS 辨识
-│   │   ├── auto_tuner.hpp           基线、ESC、稳定门、回退
-│   │   ├── maneuver_sequencer.hpp   航段序列与机动工厂
-│   │   ├── param_store.hpp          小端参数编码、CRC、I/O 回调
-│   │   ├── tuner_debug_api.hpp      调参内部状态的调试包装器
-│   │   └── angle_utils.hpp          角度归一化与最短角差
-│   ├── sim/                         仿真 CLI、船体模型、扰动、场景
-│   ├── tests/                       9 组 GoogleTest 源文件
-│   ├── tools/                       调试 CLI、Python、批处理脚本
+│   ├── CMakeLists.txt                C99/C++17 构建与可选目标（project C CXX）
+│   ├── include/                     9 个算法/接口头文件（C99，static inline）
+│   │   ├── autopilot_core.h         模式状态机与控制链编排
+│   │   ├── pd_controller.h          PD、限幅、量化
+│   │   ├── gain_schedule.h          船速/海况增益表
+│   │   ├── nomoto_identifier.h      自降频 RLS 辨识
+│   │   ├── auto_tuner.h             基线、ESC、稳定门、回退
+│   │   ├── maneuver_sequencer.h     航段序列与机动工厂
+│   │   ├── param_store.h            小端参数编码、CRC、I/O 回调
+│   │   ├── tuner_debug_api.h         调参内部状态的调试包装器
+│   │   └── angle_utils.h            角度归一化与最短角差
+│   ├── sim/                         仿真 CLI（main.c）、船体模型、扰动、场景
+│   ├── tests/                       9 组 GoogleTest 源文件（仍为 C++17）
+│   ├── tools/                       调试 CLI（tuner_debug_cli.c）、Python、批处理脚本
 │   └── ui/debug_ui.html             独立的浏览器演示与调试界面
 ├── docs/                            研究、设计、优化与图表辅助脚本
 └── md2pdf.py                        Markdown 转 HTML/PDF 工具
 </code></pre>
 <h3>1.2 构建关系</h3>
-<p><a href="../../control/CMakeLists.txt">control/CMakeLists.txt</a> 声明 <code>ar_headers</code> 为 <code>INTERFACE</code> 库：它传播头文件路径和编译选项，本身不生成 <code>.a/.so</code> 算法库。</p>
+<p><a href="../../control/CMakeLists.txt">control/CMakeLists.txt</a> 声明 <code>ar_headers</code> 为 <code>INTERFACE</code> 库：它传播头文件路径和编译选项，本身不生成 <code>.a/.so</code> 算法库。顶层 <code>project(... C CXX)</code>：算法头文件按 C99 编译（<code>CMAKE_C_STANDARD 99</code>），单元测试按 C++17；C++ 目标由标准库隐式带入 libm，纯 C 可执行目标（<code>ar_sim</code>、<code>ar_tuner_debug</code>）经 <code>check_library_exists(m sqrt ...)</code> 探测后条件链接 <code>m</code>。</p>
 <table>
 <thead>
 <tr>
@@ -135,22 +140,22 @@
 <tr>
 <td><code>ar_headers</code></td>
 <td>始终存在</td>
-<td>C++17 算法头文件接口</td>
+<td>C99 算法头文件接口（头文件带 <code>extern &quot;C&quot;</code> 保护，供 C++ 测试直接包含）</td>
 </tr>
 <tr>
 <td><code>AR_BUILD_SIM</code> → <code>ar_sim</code></td>
 <td>ON</td>
-<td><code>sim/main.cpp</code>，链接 <code>ar_headers</code></td>
+<td><code>sim/main.c</code>，链接 <code>ar_headers</code>，有 libm 时链接 <code>m</code></td>
 </tr>
 <tr>
 <td><code>AR_BUILD_TOOLS</code> → <code>ar_tuner_debug</code></td>
 <td>ON</td>
-<td><code>tools/tuner_debug_cli.cpp</code>，链接 <code>ar_headers</code></td>
+<td><code>tools/tuner_debug_cli.c</code>，链接 <code>ar_headers</code> 与 libm</td>
 </tr>
 <tr>
 <td><code>AR_BUILD_TESTS</code> → 9 个测试目标</td>
 <td>ON</td>
-<td>链接 <code>ar_headers</code> 与 <code>GTest::gtest_main</code></td>
+<td>仍为 C++17；链接 <code>ar_headers</code> 与 <code>GTest::gtest_main</code></td>
 </tr>
 <tr>
 <td>仿真 CTest 项</td>
@@ -159,7 +164,7 @@
 </tr>
 </tbody>
 </table>
-<p>GoogleTest 通过 <code>FetchContent</code> 引入，仓库固定版本 <code>v1.14.0</code>。Python 脚本、网页和研究文档工具不是 C++ 链接目标。项目也没有在这些目标中提供 STM32/RH850 启动代码、定时器、CAN/UART 驱动或 Flash 后端。</p>
+<p>GoogleTest 通过 <code>FetchContent</code> 引入，仓库固定版本 <code>v1.14.0</code>。Python 脚本、网页和研究文档工具不是 C/C++ 链接目标。项目也没有在这些目标中提供 STM32/RH850 启动代码、定时器、CAN/UART 驱动或 Flash 后端。</p>
 <h2 id="section-3">2. 状态归属与模块接口</h2>
 <p>“谁保存状态”比“谁包含哪个头文件”更能解释工程行为。</p>
 <table>
@@ -173,50 +178,50 @@
 </thead>
 <tbody>
 <tr>
-<td><code>AutopilotCore</code></td>
+<td><code>autopilot_core_t</code></td>
 <td>当前模式、航向参考、上一舵令、保持舵角、试验状态；各控制组件实例</td>
-<td><code>SensorInput</code>、真实 <code>dt</code>、模式/机动命令</td>
+<td><code>sensor_input_t</code>、真实 <code>dt</code>、模式/机动命令</td>
 <td>目标舵角</td>
 </tr>
 <tr>
-<td><code>PdController</code></td>
+<td><code>pd_controller_t</code></td>
 <td>参数、上一误差、滤波微分、上一输出、首拍标记</td>
 <td>航向参考/测量，或原始舵令</td>
 <td>限幅、限速、量化后的舵令</td>
 </tr>
 <tr>
-<td><code>GainSchedule</code></td>
-<td><code>vector&lt;GainPoint&gt;</code> 调度表</td>
+<td><code>gain_schedule_t</code></td>
+<td><code>gain_point_t</code> 定长调度表（容量 32 + <code>count</code>）</td>
 <td>船速、海况</td>
 <td>名义 <code>Kp/Kd</code></td>
 </tr>
 <tr>
-<td><code>NomotoIdentifier</code></td>
+<td><code>nomoto_identifier_t</code></td>
 <td>归一化参数 θ、协方差 P、上一角速度、自降频计时、激励标记</td>
 <td>实际舵角、角速度、真实间隔</td>
-<td><code>K/T</code>、<code>excited/valid</code></td>
+<td><code>K/T</code> 估计、<code>excited/valid</code></td>
 </tr>
 <tr>
-<td><code>AutoTuner</code></td>
+<td><code>auto_tuner_t</code></td>
 <td>基线、ESC 中心值、窗口、载波相位、滤波/解调状态、振荡检测器</td>
-<td><code>TunerInput</code>：参考、测量、船速、调度值、辨识快照等</td>
-<td><code>GainCommand</code>，含本拍实际增益</td>
+<td><code>tuner_input_t</code>：参考、测量、船速、调度值、辨识快照等</td>
+<td><code>gain_command_t</code>，含本拍实际增益</td>
 </tr>
 <tr>
-<td><code>ManeuverSequencer</code></td>
-<td>航段表、当前索引、累计转角/时间、完成标记</td>
+<td><code>maneuver_sequencer_t</code></td>
+<td>航段表（定长 32 + <code>leg_count</code>）、当前索引、累计转角/时间、完成标记</td>
 <td>航向、角速度、间隔</td>
 <td>当前航段的控制类型与目标</td>
 </tr>
 <tr>
-<td><code>ControlParams</code> / <code>ParamStore</code></td>
-<td>待保存参数；外部读写/时钟函数对象</td>
+<td><code>control_params_t</code> / <code>param_store_t</code></td>
+<td>待保存参数；外部读写/时钟函数指针 + 共用 <code>void* user</code></td>
 <td>参数对象或原始字节</td>
 <td>二进制数据、CRC、读写结果</td>
 </tr>
 <tr>
-<td><code>Simulator</code></td>
-<td>船体、扰动、<code>AutopilotCore</code>、场景参数和样本</td>
+<td><code>simulator_t</code></td>
+<td>船体、扰动、<code>autopilot_core_t</code>、场景参数和样本（含堆缓冲）</td>
 <td>命令行场景参数</td>
 <td>指标、轨迹、辨识/收敛结果</td>
 </tr>
@@ -228,11 +233,11 @@
 </tr>
 </tbody>
 </table>
-<p>控制库本身没有线程、主循环或全局硬件调度器。正常使用中，由调用方管理一个持续存活的 <code>AutopilotCore</code> 实例并周期性调用 <code>step</code>。<code>param_store.hpp</code> 虽被 Core 包含，但 Core 内并没有 <code>ParamStore</code> 成员或自动 <code>load/save</code> 流程；“包含关系”不能当成“调用关系”。</p>
+<p>控制库本身没有线程、主循环或全局硬件调度器。正常使用中，由调用方管理一个持续存活的 <code>autopilot_core_t</code> 实例并周期性调用 <code>autopilot_core_step</code>。<code>param_store.h</code> 虽被 <code>autopilot_core.h</code> 包含，但 Core 内并没有 <code>param_store_t</code> 成员或自动 <code>load/save</code> 流程；“包含关系”不能当成“调用关系”。</p>
 <h2 id="section-4">3. 主控制入口与模式生命周期</h2>
-<p>源码：<a href="../../control/include/autopilot_core.hpp">autopilot_core.hpp</a>。</p>
+<p>源码：<a href="../../control/include/autopilot_core.h">autopilot_core.h</a>。</p>
 <p><img src="../architecture/figures/02_core_modes.png" alt="Core 模式分派" /></p>
-<h3>3.1 <code>step(s, dt)</code> 的四种分支</h3>
+<h3>3.1 <code>autopilot_core_step(&amp;c, &amp;s, dt)</code> 的四种分支</h3>
 <table>
 <thead>
 <tr>
@@ -243,32 +248,32 @@
 </thead>
 <tbody>
 <tr>
-<td><code>MANUAL</code></td>
-<td>直接返回 <code>s.rudderDeg</code></td>
+<td><code>AP_MODE_MANUAL</code></td>
+<td>直接返回 <code>s-&gt;rudderDeg</code></td>
 <td>这是当前舵角透传，不是零舵，也不是额外手动命令输入</td>
 </tr>
 <tr>
-<td><code>AUTO_HEADING</code></td>
-<td>调用 <code>headingControlStep</code></td>
+<td><code>AP_MODE_AUTO_HEADING</code></td>
+<td>调用 <code>autopilot_core_heading_control_step_</code></td>
 <td>包含 RLS 与调参主入口</td>
 </tr>
 <tr>
-<td><code>AUTO_MANEUVER</code></td>
-<td>更新航段；未完成时按航段运行 PD 或 <code>saturate</code></td>
-<td>仅辨识试验运行期间在该分支更新 RLS；未完成时不调用 <code>tuner.tick</code></td>
+<td><code>AP_MODE_AUTO_MANEUVER</code></td>
+<td>更新航段；未完成时按航段运行 PD 或 <code>pd_controller_saturate</code></td>
+<td>仅辨识试验运行期间在该分支更新 RLS；未完成时不调用 <code>auto_tuner_tick</code></td>
 </tr>
 <tr>
-<td><code>HOLD</code></td>
-<td>返回切入时保存的 <code>holdRudder_</code></td>
+<td><code>AP_MODE_HOLD</code></td>
+<td>返回切入时保存的 <code>hold_rudder_</code></td>
 <td>不更新 PD/RLS/ESC</td>
 </tr>
 </tbody>
 </table>
-<p>每个分支结束后，都把本次舵令写入 <code>lastRudderCmd_</code>，再返回给调用方。<code>AUTO_MANEUVER</code> 检测到序列完成时，若辨识试验正在运行，先收尾；随后直接设置航向模式和当前航向参考，并在<strong>同一周期</strong>调用航向控制链。</p>
+<p>每个分支结束后，都把本次舵令写入 <code>last_rudder_cmd_</code>，再返回给调用方。<code>AP_MODE_AUTO_MANEUVER</code> 检测到序列完成时，若辨识试验正在运行，先收尾；随后直接设置航向模式和当前航向参考，并在<strong>同一周期</strong>调用航向控制链。</p>
 <h3>3.2 不同“切模式”入口并不等价</h3>
-<p><code>setMode(m)</code> 在目标模式与当前模式相同时直接返回；实际切换时执行 <code>pd.reset()</code>、取消试验。切入 <code>MANUAL/HOLD</code> 时调用 <code>tuner.suspend()</code>，切入 <code>AUTO_HEADING</code> 时设置 <code>pendingBaseline_</code>，让首个航向控制周期用真实舵角初始化限速基准。</p>
-<p><code>startManeuver()</code>、<code>startIdentifyTrial()</code> 和机动自然结束则直接赋值 <code>mode_</code>，<strong>没有转调 <code>setMode()</code></strong>。架构图中不能给这些路径自动补上 <code>reset/suspend/initBaseline</code> 的副作用。</p>
-<h3>3.3 Core 全部 17 个显式成员定义</h3>
+<p><code>autopilot_core_set_mode(&amp;c, m)</code> 在目标模式与当前模式相同时直接返回；实际切换时执行 <code>pd_controller_reset</code>、取消试验（<code>ident_trial_</code> 置 <code>IDENT_TRIAL_NONE</code>）。切入 <code>AP_MODE_MANUAL/AP_MODE_HOLD</code> 时调用 <code>auto_tuner_suspend</code>，切入 <code>AP_MODE_AUTO_HEADING</code> 时设置 <code>pending_baseline_</code>，让首个航向控制周期用真实舵角初始化限速基准。</p>
+<p><code>autopilot_core_start_maneuver()</code>、<code>autopilot_core_start_identify_trial()</code> 和机动自然结束则直接赋值 <code>mode_</code>，<strong>没有转调 <code>autopilot_core_set_mode()</code></strong>。架构图中不能给这些路径自动补上 <code>reset/suspend/init_baseline</code> 的副作用。</p>
+<h3>3.3 Core 全部 16 个显式函数定义</h3>
 <table>
 <thead>
 <tr>
@@ -278,47 +283,47 @@
 </thead>
 <tbody>
 <tr>
-<td><code>AutopilotCore()</code></td>
-<td>显式 <code>= default</code>；组件初始化由各成员类型完成，图谱不展开编译器隐式调用</td>
+<td><code>autopilot_core_init</code></td>
+<td>逐子模块显式初始化并置 <code>AP_MODE_MANUAL</code>（对应原显式 <code>= default</code> 构造；图谱不展开编译器隐式调用）</td>
 </tr>
 <tr>
-<td><code>setMode</code>、<code>setHeadingRef</code></td>
+<td><code>autopilot_core_set_mode</code>、<code>autopilot_core_set_heading_ref</code></td>
 <td>模式生命周期和参考更新</td>
 </tr>
 <tr>
-<td><code>startManeuver</code></td>
-<td><code>sequencer.setLegs</code>，进入机动模式</td>
+<td><code>autopilot_core_start_maneuver</code></td>
+<td><code>maneuver_sequencer_set_legs</code>，进入机动模式</td>
 </tr>
 <tr>
-<td><code>startIdentifyTrial</code></td>
-<td><code>identifier.reset</code> → <code>zigzag(..., false)</code> → <code>setLegs</code>，试验置为 <code>RUNNING</code></td>
+<td><code>autopilot_core_start_identify_trial</code></td>
+<td><code>maneuver_sequencer_zigzag(..., false)</code> 生成航段 → <code>nomoto_identifier_reset</code> → <code>maneuver_sequencer_set_legs</code>，试验置为 <code>IDENT_TRIAL_RUNNING</code>；C 无默认实参，<code>(dz, phiz, cycles)</code> 须显式给出（原默认 20/20/4）</td>
 </tr>
 <tr>
-<td><code>step</code>、<code>headingControlStep</code></td>
-<td>模式分派与完整航向控制链</td>
+<td><code>autopilot_core_step</code>、<code>autopilot_core_heading_control_step_</code></td>
+<td>模式分派与完整航向控制链（后者为原 private 方法，内部函数）</td>
 </tr>
 <tr>
-<td><code>idSnapshot</code></td>
-<td>读取 <code>excited/valid/K/T</code>，形成快照</td>
+<td>快照组装（原 <code>idSnapshot</code>）</td>
+<td>C 版不再单独成函数：在 <code>autopilot_core_heading_control_step_</code> 与 <code>autopilot_core_finalize_ident_trial_</code> 内联读取 <code>excited/valid/get_k/get_t</code>，组装 <code>id_snapshot_t</code></td>
 </tr>
 <tr>
-<td><code>finalizeIdentTrial</code></td>
-<td><code>idSnapshot</code> → <code>tuner.establishBaseline</code>，映射为 <code>OK/FAILED</code></td>
+<td><code>autopilot_core_finalize_ident_trial_</code></td>
+<td>组装快照 → <code>auto_tuner_establish_baseline</code>，映射为 <code>IDENT_TRIAL_OK/IDENT_TRIAL_FAILED</code>（内部函数）</td>
 </tr>
 <tr>
-<td><code>setTunerParams</code></td>
-<td><code>AutoTuner::setParams</code>，会触发调参器重置</td>
+<td><code>autopilot_core_set_tuner_params</code></td>
+<td>转发 <code>auto_tuner_set_params</code>，会触发调参器重置</td>
 </tr>
 <tr>
-<td><code>mode</code>、<code>identTrialState</code></td>
+<td><code>autopilot_core_mode</code>、<code>autopilot_core_ident_trial_state</code></td>
 <td>状态查询</td>
 </tr>
 <tr>
-<td><code>pd</code>、<code>identifier</code>、<code>tuner</code>、<code>sequencer</code></td>
-<td>组件只读访问器</td>
+<td><code>autopilot_core_pd</code>、<code>autopilot_core_identifier</code>、<code>autopilot_core_tuner</code>、<code>autopilot_core_sequencer</code></td>
+<td>组件只读访问器（返回 const 指针）</td>
 </tr>
 <tr>
-<td><code>scheduleMut</code></td>
+<td><code>autopilot_core_schedule_mut</code></td>
 <td>调度表可变访问器，供场景/标定替换整表</td>
 </tr>
 </tbody>
@@ -326,14 +331,14 @@
 <h2 id="section-5">4. 一个航向控制周期怎样执行</h2>
 <p><img src="../architecture/figures/03_heading_sequence.png" alt="航向控制调用顺序" /></p>
 <p>实际顺序如下，不能交换成“先 PD，后辨识调参”：</p>
-<pre><code class="language-text">AutopilotCore::headingControlStep(s, dt)
-  ① 若 pendingBaseline_：pd.initBaseline(s.rudderDeg)
-  ② schedule.query(s.speedKn, s.seaState, kp, kd)
-  ③ identifier.update(s.rudderDeg, s.rateDegS, dt)
-  ④ idSnapshot() → 构造 TunerInput
-  ⑤ tuner.tick(input) → GainCommand
-  ⑥ pd.setDt(dt) → pd.setGains(command.Kp, command.Kd)
-  ⑦ pd.update(headingRef_, s.headingDeg) → 舵角指令
+<pre><code class="language-text">autopilot_core_heading_control_step_(&amp;c, &amp;s, dt)
+  ① 若 pending_baseline_：pd_controller_init_baseline(&amp;c-&gt;pd_, s-&gt;rudderDeg)
+  ② gain_schedule_query(&amp;c-&gt;schedule_, s-&gt;speedKn, s-&gt;seaState, &amp;Kp, &amp;Kd)
+  ③ nomoto_identifier_update(&amp;c-&gt;identifier_, s-&gt;rudderDeg, s-&gt;rateDegS, dt)
+  ④ 组装 id_snapshot_t → 填入 tuner_input_t
+  ⑤ auto_tuner_tick(&amp;c-&gt;tuner_, &amp;in) → gain_command_t
+  ⑥ pd_controller_set_dt(&amp;c-&gt;pd_, dt) → pd_controller_set_gains(&amp;c-&gt;pd_, g.Kp, g.Kd)
+  ⑦ pd_controller_update(&amp;c-&gt;pd_, c-&gt;heading_ref_, s-&gt;headingDeg) → 舵角指令
 </code></pre>
 <p>注意：传给辨识和性能累计的是<strong>实际舵角反馈</strong>，不是刚计算出来的本拍新舵令；新舵令作用到对象后，其响应在后续采样周期才进入算法。</p>
 <h3>多个时间尺度</h3>
@@ -348,37 +353,37 @@
 <tbody>
 <tr>
 <td>控制周期</td>
-<td><code>step(s, dt)</code>；仿真通常 <code>dt=0.02 s</code></td>
+<td><code>autopilot_core_step(&amp;c, &amp;s, dt)</code>；仿真通常 <code>dt=0.02 s</code></td>
 <td>名义 50 Hz，但函数本身不保证调度频率</td>
 </tr>
 <tr>
 <td>RLS 节拍</td>
-<td><code>NomotoIdentifier</code> 累加调用间隔，默认约 1 s 处理一次</td>
+<td><code>nomoto_identifier_t</code> 累加调用间隔，默认约 1 s 处理一次</td>
 <td>不是每次调用都进行参数递推</td>
 </tr>
 <tr>
 <td>ESC 逐样本通道</td>
-<td><code>accumulate</code>、<code>escDither</code></td>
+<td><code>auto_tuner_accumulate</code>、<code>auto_tuner_esc_dither</code></td>
 <td>成本高通、解调累积和载波</td>
 </tr>
 <tr>
 <td>ESC 窗口通道</td>
-<td><code>windowSec / Params::dt</code> 换算拍数</td>
+<td><code>windowSec / dt</code>（<code>auto_tuner_params_t</code> 字段）换算拍数</td>
 <td>窗口更新、稳定门和回退</td>
 </tr>
 <tr>
 <td>参考稳定资格</td>
-<td><code>refAgeSec_</code>，阈值 30 s</td>
+<td><code>ref_age_sec_</code>，阈值宏 <code>AUTO_TUNER_OSC_REF_SETTLE_SEC</code>（30 s）</td>
 <td>控制是否向振荡检测器喂样本，不是整个 ESC 的总开关</td>
 </tr>
 </tbody>
 </table>
-<p><code>AutoTuner</code> 的参考稳定时间使用输入 <code>in.dt</code>，但 ESC 相位、积分、窗口拍数仍使用 <code>Params::dt</code>。Core 没有在每拍把传入 <code>dt</code> 自动同步到调参参数中，集成方需要维护一致的时间契约。</p>
+<p><code>auto_tuner_t</code> 的参考稳定时间使用输入 <code>in-&gt;dt</code>，但 ESC 相位、积分、窗口拍数仍使用 <code>auto_tuner_params_t</code> 的 <code>dt</code> 字段。Core 没有在每拍把传入 <code>dt</code> 自动同步到调参参数中，集成方需要维护一致的时间契约。</p>
 <h2 id="section-6">5. PD、增益调度与角度工具</h2>
-<p>源码：<a href="../../control/include/pd_controller.hpp">pd_controller.hpp</a>、<a href="../../control/include/gain_schedule.hpp">gain_schedule.hpp</a>、<a href="../../control/include/angle_utils.hpp">angle_utils.hpp</a>。</p>
+<p>源码：<a href="../../control/include/pd_controller.h">pd_controller.h</a>、<a href="../../control/include/gain_schedule.h">gain_schedule.h</a>、<a href="../../control/include/angle_utils.h">angle_utils.h</a>。</p>
 <p><img src="../architecture/figures/04_pd_schedule.png" alt="PD 与辅助模块" /></p>
-<h3>5.1 <code>PdController</code>：11 个定义</h3>
-<p><code>update(ref, heading)</code> 先通过最短角差计算误差。死区内更新必要误差状态并走 <code>saturate(0)</code>；否则先处理首拍/误差差分和微分低通，再计算 PD 输出。输出依次经过舵角幅值限制、舵速限制和量化，最后保存历史值。</p>
+<h3>5.1 <code>pd_controller.h</code>：12 个定义</h3>
+<p><code>pd_controller_update(&amp;c, ref, heading)</code> 先通过最短角差（<code>ar_angle_diff_deg</code>）计算误差。死区内更新必要误差状态并走 <code>pd_controller_saturate(&amp;c, 0.0)</code>；否则先处理首拍/误差差分和微分低通，再计算 PD 输出。输出依次经过舵角幅值限制、舵速限制和量化，最后保存历史值。</p>
 <table>
 <thead>
 <tr>
@@ -388,69 +393,69 @@
 </thead>
 <tbody>
 <tr>
-<td>默认构造、带参数构造</td>
-<td>后者调用 <code>setParams</code></td>
+<td><code>pd_controller_default_params</code>、<code>pd_controller_init</code>、<code>pd_controller_init_params</code></td>
+<td>默认参数按值返回；两种初始化均经 <code>set_params</code> 落定（对应原默认/带参数构造）</td>
 </tr>
 <tr>
-<td><code>setParams</code></td>
-<td>保存参数、修正非正 <code>dt/quant</code> 后 <code>reset</code></td>
+<td><code>pd_controller_set_params</code></td>
+<td>保存参数、按宏 <code>PD_CONTROLLER_MIN_DT/MIN_QUANT</code> 修正非正 <code>dt/quant</code> 后 <code>reset</code></td>
 </tr>
 <tr>
-<td><code>params</code>、<code>setGains</code>、<code>setDt</code></td>
-<td>读取参数、单独更新增益/周期；<code>setDt</code> 只接受正值</td>
+<td><code>pd_controller_params</code>、<code>pd_controller_set_gains</code>、<code>pd_controller_set_dt</code></td>
+<td>读取参数（const 指针）、单独更新增益/周期；<code>set_dt</code> 只接受正值</td>
 </tr>
 <tr>
-<td><code>initBaseline</code></td>
+<td><code>pd_controller_init_baseline</code></td>
 <td>设置上一输出，避免自动接管时错误地从零舵爬升</td>
 </tr>
 <tr>
-<td><code>saturate</code></td>
+<td><code>pd_controller_saturate</code></td>
 <td>原始舵令的限幅/限速/量化入口</td>
 </tr>
 <tr>
-<td><code>reset</code></td>
+<td><code>pd_controller_reset</code></td>
 <td>清历史误差、微分和输出，恢复首拍状态</td>
 </tr>
 <tr>
-<td><code>update</code></td>
+<td><code>pd_controller_update</code></td>
 <td>航向误差到舵令的控制流程</td>
 </tr>
 <tr>
-<td><code>quantize</code></td>
-<td>使用 <code>std::round</code> 按分辨率量化</td>
+<td><code>pd_controller_quantize_</code></td>
+<td>使用 <code>round</code> 按分辨率量化（内部函数，尾随下划线）</td>
 </tr>
 </tbody>
 </table>
-<p>这里的微分项来自航向误差差分，而不是简单直接拿 <code>SensorInput::rateDegS</code> 乘 <code>Kd</code>。单独的 <code>saturate</code> 路径供舵角机动和死区复用，不包含 PD 计算。</p>
-<h3>5.2 <code>GainSchedule</code>：4 个定义</h3>
-<p>构造函数安装默认表；<code>query</code> 将海况钳到 0～3，在对应海况的条目中按速度区间中点做线性插值。低速/高速超出中点范围时取端点，找不到该海况条目时使用 <code>Kp=1.0、Kd=0.5</code>。</p>
-<p><code>table()</code> 返回表的只读引用；<code>setTable()</code> 用外部表替换当前表。当前工作区的 <code>query</code> 为单次遍历，不在查询期间构造临时 <code>vector</code>。插值仍依赖传入条目的顺序；<code>setTable</code> 本身不承担排序与完整校验。</p>
-<h3>5.3 <code>angle_utils</code>：4 个定义</h3>
-<p><code>angleDiffDeg → normalizeAngleDeg</code>，<code>angleDiffRad → normalizeAngleRad</code>。这些工具处理跨角度边界的差值，被 PD、Core/调参、机动序列等复用。它们是纯计算辅助函数，不保存跨周期状态。</p>
+<p>这里的微分项来自航向误差差分，而不是简单直接拿 <code>sensor_input_t</code> 的 <code>rateDegS</code> 乘 <code>Kd</code>。单独的 <code>saturate</code> 路径供舵角机动和死区复用，不包含 PD 计算。</p>
+<h3>5.2 <code>gain_schedule.h</code>：5 个定义</h3>
+<p><code>gain_schedule_init</code> 安装默认表（14 项）；<code>gain_schedule_query</code> 将海况钳到 0～3，在对应海况的条目中按速度区间中点做线性插值。低速/高速超出中点范围时取端点，找不到该海况条目时使用 <code>Kp=1.0、Kd=0.5</code>。</p>
+<p><code>gain_schedule_table</code>/<code>gain_schedule_table_count</code> 返回表的只读指针与条目数；<code>gain_schedule_set_table</code> 用外部表替换当前表（容量上限宏 <code>GAIN_SCHEDULE_MAX_POINTS</code>=32，超出截断）。<code>query</code> 为单次遍历；定长数组实现本无堆分配，原 <code>vector</code> 时代“避免控制周期内额外分配”的考量已随之消解（见源码注释）。插值仍依赖传入条目的顺序；<code>set_table</code> 本身不承担排序与完整校验。</p>
+<h3>5.3 <code>angle_utils.h</code>：4 个函数 + 3 个常量宏</h3>
+<p><code>ar_angle_diff_deg → ar_normalize_angle_deg</code>，<code>ar_angle_diff_rad → ar_normalize_angle_rad</code>（自由函数统一 <code>ar_</code> 前缀；原 <code>M_PI</code> 已由 <code>AR_PI</code> 宏取代，配套 <code>AR_DEG2RAD/AR_RAD2DEG</code>）。这些工具处理跨角度边界的差值，被 PD、Core/调参、机动序列等复用。它们是纯计算辅助函数，不保存跨周期状态。</p>
 <h2 id="section-7">6. Nomoto 在线辨识</h2>
-<p>源码：<a href="../../control/include/nomoto_identifier.hpp">nomoto_identifier.hpp</a>。</p>
+<p>源码：<a href="../../control/include/nomoto_identifier.h">nomoto_identifier.h</a>。</p>
 <p><img src="../architecture/figures/05_rls.png" alt="RLS 更新流程" /></p>
 <h3>6.1 输入到估计的路径</h3>
 <p>辨识模型写成：</p>
 <pre><code class="language-text">r = K·δ − T·dr/dt
-φ = [δ/dScale, −dr/drScale]
-Khat = θ[0]/dScale；That = θ[1]/drScale
+φ = [δ/d_scale, −dr/dr_scale]
+Khat = θ[0]/d_scale；That = θ[1]/dr_scale
 </code></pre>
-<p><code>update(delta, r, dtNow)</code> 检查输入和节拍；达到辨识拍后，从历史角速度计算差分，要求舵角和角速度/角加速度满足激励门。通过后才构造归一化回归量、计算 RLS 增益、更新 θ/P，并为协方差对角线设置下界。</p>
-<p>未到节拍、激励不足或分母退化均可返回 <code>false</code>。<code>excited()</code> 表示保存的最近一次辨识拍激励状态，并不保证本次控制周期刚执行了递推。<code>valid()</code> 检查 <code>K/T</code> 有限及物理范围，不等于“已统计收敛”或“已通过全部控制稳定性检查”。</p>
-<h3>6.2 全部 10 个定义</h3>
-<p>两个构造函数均调用 <code>reset</code>；<code>setParams</code> 更新参数后重置；<code>params</code> 只读。<code>reset</code> 初始化 θ/P、角速度、计时和标记；<code>update</code> 是唯一在线递推主入口；<code>K</code>、<code>T</code> 反归一化；<code>excited</code> 读标记；<code>valid</code> 调用 <code>K/T</code> 后做物理范围检查。</p>
-<h2 id="section-8">7. AutoTuner：基线与 ESC 的唯一编排者</h2>
-<p>源码：<a href="../../control/include/auto_tuner.hpp">auto_tuner.hpp</a>。该头文件含 33 个显式定义：6 个 <code>RingBuffer</code> 成员、3 个振荡检测成员及 24 个 <code>AutoTuner</code> 成员/构造定义。</p>
+<p><code>nomoto_identifier_update(&amp;id, delta, r, dtNow)</code> 检查输入和节拍；达到辨识拍后，从历史角速度计算差分，要求舵角和角速度/角加速度满足激励门。通过后才构造归一化回归量、计算 RLS 增益、更新 θ/P，并为协方差对角线设置下界。</p>
+<p>未到节拍、激励不足或分母退化均可返回 <code>false</code>。<code>nomoto_identifier_excited()</code> 表示保存的最近一次辨识拍激励状态，并不保证本次控制周期刚执行了递推。<code>nomoto_identifier_valid()</code> 检查 <code>K/T</code> 有限及物理范围，不等于“已统计收敛”或“已通过全部控制稳定性检查”。</p>
+<h3>6.2 全部 11 个定义</h3>
+<p><code>nomoto_identifier_init</code>/<code>nomoto_identifier_init_params</code> 均调用 <code>nomoto_identifier_reset</code>；<code>nomoto_identifier_set_params</code> 更新参数后重置；<code>nomoto_identifier_params</code> 只读（const 指针）；<code>nomoto_identifier_default_params</code> 按值返回默认参数。<code>reset</code> 初始化 θ/P、角速度、计时和标记；<code>update</code> 是唯一在线递推主入口；<code>get_k</code>、<code>get_t</code> 反归一化（原 <code>K()</code>/<code>T()</code>，为避免与 <code>_t</code> typedef 后缀冲突而改名）；<code>excited</code> 读标记；<code>valid</code> 调 <code>get_k/get_t</code> 后做物理范围检查。</p>
+<h2 id="section-8">7. <code>auto_tuner</code>：基线与 ESC 的唯一编排者</h2>
+<p>源码：<a href="../../control/include/auto_tuner.h">auto_tuner.h</a>。该头文件含 32 个显式定义：4 个环形缓冲函数（<code>auto_tuner_ring_buffer_clear/push/size/at</code>）、4 个振荡检测函数（<code>oscillation_detector_init/reset/update/amplitude</code>）及 24 个 <code>auto_tuner_*</code> 函数。原 private 机制全部导出，函数名无后缀、以注释标注“内部”。</p>
 <p><img src="../architecture/figures/06_tuner_tick.png" alt="AutoTuner tick" /></p>
 <h3>7.1 <code>tick</code> 与四种增益角色</h3>
 <ol>
 <li>船速决定本拍 <code>enabled_</code>。</li>
 <li>尚无基线时，当前增益跟随调度名义值。</li>
-<li>启用且辨识快照有效、受激时，调用 <code>applyEstimate_</code>。</li>
-<li>检测参考变化，算最短角误差，调用 <code>accumulate</code>。</li>
-<li>到达窗口拍数时，调用 <code>settleWindow_</code>。</li>
-<li>复制当前中心增益；已建立基线时调用 <code>escDither</code>，返回 <code>GainCommand</code>。</li>
+<li>启用且辨识快照有效、受激时，调用 <code>auto_tuner_apply_estimate</code>。</li>
+<li>检测参考变化，算最短角误差，调用 <code>auto_tuner_accumulate</code>。</li>
+<li>到达窗口拍数时，调用 <code>auto_tuner_settle_window</code>。</li>
+<li>复制当前中心增益；已建立基线时调用 <code>auto_tuner_esc_dither</code>，返回 <code>gain_command_t</code>。</li>
 </ol>
 <table>
 <thead>
@@ -463,22 +468,22 @@ Khat = θ[0]/dScale；That = θ[1]/drScale
 <tbody>
 <tr>
 <td>调度名义值</td>
-<td><code>GainSchedule</code> / <code>TunerInput</code></td>
+<td><code>gain_schedule_t</code> / <code>tuner_input_t</code></td>
 <td>船速、海况、表标定</td>
 </tr>
 <tr>
 <td>基线值</td>
-<td><code>baselineKp_ / baselineKd_</code></td>
+<td><code>baseline_kp_ / baseline_kd_</code></td>
 <td>极点配置成功，供回退使用</td>
 </tr>
 <tr>
 <td>ESC 中心值</td>
-<td><code>curKp_ / curKd_</code></td>
+<td><code>cur_kp_ / cur_kd_</code></td>
 <td>首次接管、重基线、窗口接受或回退</td>
 </tr>
 <tr>
 <td>本拍实际值</td>
-<td>返回的 <code>GainCommand</code> / PD 参数</td>
+<td>返回的 <code>gain_command_t</code> / PD 参数</td>
 <td>中心值叠加乘性 sin/cos 扰动</td>
 </tr>
 </tbody>
@@ -486,26 +491,26 @@ Khat = θ[0]/dScale；That = θ[1]/drScale
 <p>因此，“PD 中观测到增益变化”不必然等于 ESC 中心在收敛；也可能只是载波、调度变化或辨识重新建立基线。</p>
 <h3>7.2 建立基线与重基线</h3>
 <p><img src="../architecture/figures/07_baseline.png" alt="基线评估和接管" /></p>
-<p><code>tick → applyEstimate_(driftGate=true, forceRebase=false)</code> 是周期评估路径；<code>establishBaseline → applyEstimate_(false, true)</code> 是显式辨识试验/人工估计接管路径。后者先要求快照受激且有效，并以振荡幅度 0 进行代数稳定性检查。</p>
-<p><code>applyEstimate_</code> 先判断是否需要重估：已有基线且 <code>K/T</code> 漂移都在阈值内时，交给 ESC 自治，不重设增益。否则进行极点配置：</p>
+<p><code>auto_tuner_tick → auto_tuner_apply_estimate(..., drift_gate=true, force_rebase=false)</code> 是周期评估路径；<code>auto_tuner_establish_baseline → auto_tuner_apply_estimate(..., false, true)</code> 是显式辨识试验/人工估计接管路径。后者先要求快照受激且有效，并以振荡幅度 0 进行代数稳定性检查。</p>
+<p><code>auto_tuner_apply_estimate</code> 先判断是否需要重估：已有基线且 <code>K/T</code> 漂移都在阈值（宏 <code>AUTO_TUNER_REBASELINE_*</code>）内时，交给 ESC 自治，不重设增益。否则进行极点配置：</p>
 <pre><code class="language-text">Kp = ωn²·T/K
 Kd = max(0, (2·ζ·ωn·T − 1)/K)
 </code></pre>
-<p>随后 <code>stabilityCheck</code> 检查模型、候选增益、等效阻尼/自然频率和振荡幅度约束。成功才保存新基线、中心值、基线对应的 <code>K/T</code>；如果是重基线或强制接管，则 <code>rebaseEsc</code> 并重新对齐窗口计数。</p>
+<p>随后 <code>auto_tuner_stability_check</code> 检查模型、候选增益、等效阻尼/自然频率和振荡幅度约束。成功才保存新基线、中心值、基线对应的 <code>K/T</code>；如果是重基线或强制接管，则 <code>auto_tuner_rebase_esc</code> 并重新对齐窗口计数。</p>
 <h3>7.3 ESC 逐拍和逐窗流程</h3>
 <p><img src="../architecture/figures/08_esc.png" alt="ESC 信号与窗口通道" /></p>
-<p><code>accumulate</code> 每拍把 <code>|e|、|δ|、|Δδ|</code> 写入三个 <code>RingBuffer</code>，按参考稳定资格更新振荡检测器。启用状态下，计算带时间权重的成本增量，通过高通去除慢变分量，再乘 sin/cos 载波进行解调累积。</p>
-<p><code>escDither</code> 为 <code>Kp/Kd</code> 分别乘上 <code>1+a·sin(phase)</code> 与 <code>1+a·cos(phase)</code> 并推进相位，不覆盖保存的中心值。</p>
-<p><code>settleWindow_</code> 内部要求已启用且已建立基线；它让 <code>escStep</code> 生成候选值，使用当前有效 <code>K/T</code> 和振荡测量检查候选，接受后写回中心，否则 <code>revert</code> 到基线。</p>
-<p><code>escStep</code> 的实际顺序是：</p>
-<pre><code class="language-text">computeJ
+<p><code>auto_tuner_accumulate</code> 每拍把 <code>|e|、|δ|、|Δδ|</code> 写入三个 <code>auto_tuner_ring_buffer_t</code>（容量宏 <code>AUTO_TUNER_WIN_N</code>=3000），按参考稳定资格更新振荡检测器。启用状态下，计算带时间权重的成本增量，通过高通去除慢变分量，再乘 sin/cos 载波进行解调累积。</p>
+<p><code>auto_tuner_esc_dither</code> 为 <code>Kp/Kd</code> 分别乘上 <code>1+a·sin(phase)</code> 与 <code>1+a·cos(phase)</code> 并推进相位，不覆盖保存的中心值。</p>
+<p><code>auto_tuner_settle_window</code> 内部要求已启用且已建立基线；它让 <code>auto_tuner_esc_step</code> 生成候选值，使用当前有效 <code>K/T</code> 和振荡测量检查候选，接受后写回中心，否则 <code>auto_tuner_revert</code> 到基线。</p>
+<p><code>auto_tuner_esc_step</code> 的实际顺序是：</p>
+<pre><code class="language-text">auto_tuner_compute_j
  → 解调累积归一化
  → 按窗口周期设计的梯度低通
  → 梯度下降
- → clampUpdate + 非负约束
+ → auto_tuner_clamp_update + 非负约束
  → 清本窗口的样本、HPF 和解调累积
 </code></pre>
-<p><code>computeJ</code> 遍历当前保留的样本，并非 O(1) 查询；三个固定缓冲各有 3000 个 <code>double</code>，仅样本数据即为 72,000 字节。窗口容量和参数中的窗口时长不是两个自动联动的配置：超过容量后缓冲覆盖旧样本，阅读/移植时不能把无限长窗口当成无限历史存储。</p>
+<p><code>auto_tuner_compute_j</code> 遍历当前保留的样本，并非 O(1) 查询；三个固定缓冲各有 3000 个 <code>double</code>，仅样本数据即为 72,000 字节。窗口容量和参数中的窗口时长不是两个自动联动的配置：超过容量后缓冲覆盖旧样本，阅读/移植时不能把无限长窗口当成无限历史存储。</p>
 <h3>7.4 重置操作不能混用</h3>
 <table>
 <thead>
@@ -517,28 +522,28 @@ Kd = max(0, (2·ζ·ωn·T − 1)/K)
 </thead>
 <tbody>
 <tr>
-<td><code>reset</code></td>
+<td><code>auto_tuner_reset</code></td>
 <td>初始化基线、中心、相位、窗口、检测器等调参内部状态</td>
 <td>仅清除一个窗口</td>
 </tr>
 <tr>
-<td><code>setParams</code></td>
+<td><code>auto_tuner_set_params</code></td>
 <td>保存新参数后调用 <code>reset</code></td>
 <td>无扰动的在线参数热更新</td>
 </tr>
 <tr>
-<td><code>rebaseEsc</code></td>
+<td><code>auto_tuner_rebase_esc</code></td>
 <td>清梯度、HPF、解调累积、三个样本缓冲和上一舵角</td>
 <td>清相位、振荡检测器或参考稳定时间</td>
 </tr>
 <tr>
-<td><code>suspend</code></td>
-<td>禁用，调用 <code>rebaseEsc</code>，清窗口计数，保留基线/中心</td>
+<td><code>auto_tuner_suspend</code></td>
+<td>禁用，调用 <code>rebase_esc</code>，清窗口计数，保留基线/中心</td>
 <td>永久禁止后续 <code>tick</code> 依据速度再次启用</td>
 </tr>
 <tr>
-<td><code>revert(Kp,Kd)</code></td>
-<td>把传入引用赋为保存的基线</td>
+<td><code>auto_tuner_revert(&amp;t, &amp;kp, &amp;kd)</code></td>
+<td>把保存的基线写入指针出参</td>
 <td>自动重建整个调参器或自动清窗</td>
 </tr>
 </tbody>
@@ -554,40 +559,40 @@ Kd = max(0, (2·ζ·ωn·T − 1)/K)
 <tbody>
 <tr>
 <td>生命周期/配置</td>
-<td>两个 <code>AutoTuner</code> 构造、<code>setParams</code>、<code>params</code>、<code>reset</code>、<code>suspend</code></td>
+<td><code>auto_tuner_default_params</code>、<code>auto_tuner_init</code>、<code>auto_tuner_init_params</code>、<code>auto_tuner_set_params</code>、<code>auto_tuner_params</code>、<code>auto_tuner_reset</code>、<code>auto_tuner_suspend</code></td>
 </tr>
 <tr>
 <td>状态查询</td>
-<td><code>enabled</code>、<code>baselineEstablished</code>、<code>currentGains</code>、<code>oscDetector</code></td>
+<td><code>auto_tuner_enabled</code>、<code>auto_tuner_baseline_established</code>、<code>auto_tuner_current_gains</code>（原 <code>oscDetector()</code> 访问器取消，<code>osc_detector_</code> 字段随结构体公开直读）</td>
 </tr>
 <tr>
 <td>调参编排</td>
-<td><code>tick</code>、<code>establishBaseline</code>、<code>applyEstimate_</code>、<code>settleWindow_</code></td>
+<td><code>auto_tuner_tick</code>、<code>auto_tuner_establish_baseline</code>、<code>auto_tuner_apply_estimate</code>、<code>auto_tuner_settle_window</code></td>
 </tr>
 <tr>
 <td>数值与基线</td>
-<td><code>polePlacement</code>、<code>stabilityCheck</code>、<code>setBaseline</code>、<code>revert</code></td>
+<td><code>auto_tuner_pole_placement</code>、<code>auto_tuner_stability_check</code>、<code>auto_tuner_set_baseline</code>、<code>auto_tuner_revert</code></td>
 </tr>
 <tr>
 <td>ESC 实现</td>
-<td><code>computeJ</code>、<code>accumulate</code>、<code>escDither</code>、<code>escStep</code>、<code>rebaseEsc</code>、<code>clampUpdate</code></td>
+<td><code>auto_tuner_compute_j</code>、<code>auto_tuner_accumulate</code>、<code>auto_tuner_esc_dither</code>、<code>auto_tuner_esc_step</code>、<code>auto_tuner_rebase_esc</code>、<code>auto_tuner_clamp_update</code></td>
 </tr>
 <tr>
 <td>振荡检测</td>
-<td><code>OscillationDetector::reset/update/amplitude</code></td>
+<td><code>oscillation_detector_init/reset/update/amplitude</code></td>
 </tr>
 <tr>
 <td>缓冲容器</td>
-<td><code>RingBuffer::push/size/empty/full/clear/operator[]</code></td>
+<td><code>auto_tuner_ring_buffer_clear/push/size/at</code></td>
 </tr>
 </tbody>
 </table>
 <h2 id="section-9">8. 机动序列和自动辨识试验</h2>
-<p>源码：<a href="../../control/include/maneuver_sequencer.hpp">maneuver_sequencer.hpp</a>。</p>
+<p>源码：<a href="../../control/include/maneuver_sequencer.h">maneuver_sequencer.h</a>。</p>
 <p><img src="../architecture/figures/09_maneuver.png" alt="机动和试验调用链" /></p>
 <h3>8.1 航段更新</h3>
-<p><code>setLegs</code> 保存航段并重置进度；<code>update</code> 基于最短角差累计转角、累加时间，按当前 <code>Leg</code> 判断航向、时间或角速度触发条件。函数先构造<strong>当前段命令</strong>，再按条件推进索引，因此内部索引推进和返回新段命令不是同一件事。</p>
-<p>序列器只输出 <code>Cmd</code>，不直接操作执行器。Core 对航向段查询调度表并调用 PD，对舵角段调用 PD 的 <code>saturate</code>。<code>done/currentIndex/legs</code> 是三种只读观察入口。</p>
+<p><code>maneuver_sequencer_set_legs</code> 拷贝航段（容量上限 32 段，超出截断）并重置进度；<code>maneuver_sequencer_update</code> 基于最短角差累计转角、累加时间，按当前 <code>maneuver_leg_t</code> 判断航向、时间或角速度触发条件。函数先构造<strong>当前段命令</strong>，再按条件推进索引，因此内部索引推进和返回新段命令不是同一件事。</p>
+<p>序列器只输出 <code>maneuver_sequencer_cmd_t</code>（按值返回），不直接操作执行器。Core 对航向段查询调度表并调用 PD，对舵角段调用 PD 的 <code>pd_controller_saturate</code>。<code>maneuver_sequencer_done/current_index/legs</code>（配套 <code>maneuver_sequencer_leg_count</code>）是只读观察入口。</p>
 <h3>8.2 六个机动工厂</h3>
 <table>
 <thead>
@@ -598,40 +603,40 @@ Kd = max(0, (2·ζ·ωn·T − 1)/K)
 </thead>
 <tbody>
 <tr>
-<td><code>williamson</code></td>
+<td><code>maneuver_sequencer_williamson</code></td>
 <td>Williamson 回转航段，末段保持反向航向</td>
 </tr>
 <tr>
-<td><code>uTurn</code></td>
+<td><code>maneuver_sequencer_u_turn</code></td>
 <td>U 形回转航段与后续航向保持</td>
 </tr>
 <tr>
-<td><code>zigzag</code></td>
+<td><code>maneuver_sequencer_zigzag</code></td>
 <td>多周期交替舵角/航向触发，可选择是否附加最终保持段</td>
 </tr>
 <tr>
-<td><code>circles</code></td>
+<td><code>maneuver_sequencer_circles</code></td>
 <td>按累计转角执行连续回转</td>
 </tr>
 <tr>
-<td><code>cloverleaf</code></td>
+<td><code>maneuver_sequencer_cloverleaf</code></td>
 <td>三叶草航段组合</td>
 </tr>
 <tr>
-<td><code>search</code></td>
+<td><code>maneuver_sequencer_search</code></td>
 <td>分段延长的搜索航段组合</td>
 </tr>
 </tbody>
 </table>
-<p>工厂需要时调用角度归一化工具，返回 <code>vector&lt;Leg&gt;</code>。末段为 <code>Leg::Trigger::NONE</code> 时表示无限保持，不会自然 <code>done</code>；仿真 <code>runManeuver</code> 把进入最后保持段也纳入完成判据，不能把该指标解释成“全部航向误差已收敛”。</p>
+<p>工厂需要时调用角度归一化工具（<code>ar_normalize_angle_deg</code>），统一向调用方提供的输出数组写入并返回实际段数（容量不足截断；上限宏 <code>MANEUVER_SEQUENCER_MAX_LEGS</code>=32）。末段为 <code>MANEUVER_LEG_TRIGGER_NONE</code> 时表示无限保持，不会自然 <code>done</code>；仿真 <code>simulator_run_maneuver</code> 把进入最后保持段也纳入完成判据，不能把该指标解释成“全部航向误差已收敛”。</p>
 <h3>8.3 自动辨识试验的收尾</h3>
-<p><code>startIdentifyTrial</code> 重置 RLS，用 <code>zigzag(..., holdFinal=false)</code> 创建有限序列，试验置为 <code>RUNNING</code>。机动期间 Core 更新辨识器；序列结束调用 <code>finalizeIdentTrial → idSnapshot → establishBaseline</code>，根据接管结果变为 <code>OK/FAILED</code>，并继续航向控制。</p>
+<p><code>autopilot_core_start_identify_trial</code> 用 <code>maneuver_sequencer_zigzag(..., return_to_start=false)</code> 创建有限序列，重置辨识器（<code>nomoto_identifier_reset</code>），试验置为 <code>IDENT_TRIAL_RUNNING</code>。机动期间 Core 更新辨识器；序列结束调用 <code>autopilot_core_finalize_ident_trial_</code>（内联组装 <code>id_snapshot_t</code>）→ <code>auto_tuner_establish_baseline</code>，根据接管结果变为 <code>IDENT_TRIAL_OK/IDENT_TRIAL_FAILED</code>，并继续航向控制。</p>
 <p>这里的成功表示当前估计通过快照条件和基线接管检查，不是长期 ESC 性能已经最优。</p>
 <h2 id="section-10">9. 参数存储架构与实际数据格式</h2>
-<p>源码：<a href="../../control/include/param_store.hpp">param_store.hpp</a>。</p>
+<p>源码：<a href="../../control/include/param_store.h">param_store.h</a>。</p>
 <p><img src="../architecture/figures/10_storage.png" alt="保存和读取流程" /></p>
 <h3>9.1 序列化布局</h3>
-<p><code>ControlParams::serialize</code> 使用显式小端字段编码，不直接保存 C++ 结构体内存，也不是 YAML：</p>
+<p><code>control_params_serialize</code> 使用显式小端字段编码，不直接保存结构体内存，也不是 YAML：</p>
 <table>
 <thead>
 <tr>
@@ -653,7 +658,7 @@ Kd = max(0, (2·ζ·ωn·T − 1)/K)
 <td style="text-align:right">36 × N</td>
 </tr>
 <tr>
-<td><code>save</code> 追加的 CRC32</td>
+<td><code>param_store_save</code> 追加的 CRC32</td>
 <td style="text-align:right">4</td>
 </tr>
 <tr>
@@ -662,8 +667,8 @@ Kd = max(0, (2·ζ·ωn·T − 1)/K)
 </tr>
 </tbody>
 </table>
-<p><code>version</code> 在 <code>save</code> 中自增；当前代码没有单独的格式版本迁移分派。保存的字段也不是所有 <code>AutoTuner::Params</code> 或完整运行状态快照。</p>
-<h3>9.2 全部 14 个函数定义与实际调用</h3>
+<p><code>version</code> 在 <code>param_store_save</code> 中自增；当前代码没有单独的格式版本迁移分派。调度表行数 N 上限为宏 <code>PARAM_STORE_MAX_SCHED_POINTS</code>（32），序列化缓冲上限宏 <code>PARAM_STORE_MAX_PAYLOAD_SIZE</code>。保存的字段也不是所有 <code>auto_tuner_params_t</code> 或完整运行状态快照。</p>
+<h3>9.2 全部 16 个函数定义与实际调用</h3>
 <table>
 <thead>
 <tr>
@@ -674,45 +679,49 @@ Kd = max(0, (2·ζ·ωn·T − 1)/K)
 <tbody>
 <tr>
 <td>字节工具</td>
-<td><code>writeLEu32/writeLEf64/readLEu32/readLEf64</code>；浮点通过 <code>memcpy</code> 转换位模式</td>
+<td><code>param_store_write_le_u32/write_le_f64/read_le_u32/read_le_f64</code>；浮点通过 <code>memcpy</code> 转换位模式</td>
 </tr>
 <tr>
 <td>CRC</td>
-<td><code>crc32</code>，IEEE 反射多项式 <code>0xEDB88320</code></td>
+<td><code>param_store_crc32</code>，IEEE 反射多项式 <code>0xEDB88320</code></td>
+</tr>
+<tr>
+<td>默认值</td>
+<td><code>control_params_default_params</code> / <code>control_params_init</code></td>
 </tr>
 <tr>
 <td>序列化</td>
-<td><code>serialize</code> 调用写入工具</td>
+<td><code>control_params_serialize</code> 调用写入工具；<code>buf</code> 容量不足返回 0</td>
 </tr>
 <tr>
 <td>校验</td>
-<td><code>updateCrc/verifyCrc</code> 均调用 <code>serialize → crc32</code></td>
+<td><code>control_params_update_crc/verify_crc</code> 均调用 <code>serialize → crc32</code></td>
 </tr>
 <tr>
 <td>反序列化</td>
-<td><code>deserialize → deserializeFrom → readLE*</code></td>
+<td><code>control_params_deserialize → control_params_deserialize_from → param_store_read_le_*</code></td>
 </tr>
 <tr>
 <td>范围校验</td>
-<td><code>validateRange</code>，独立接口</td>
+<td><code>control_params_validate_range</code>，独立接口</td>
 </tr>
 <tr>
 <td>存储抽象</td>
-<td><code>ParamStore</code> 构造保存 <code>ReadFn/WriteFn/ClockFn</code>；<code>save/load</code> 调用外部回调</td>
+<td><code>param_store_init</code> 保存 <code>param_store_read_fn/write_fn/clock_fn</code> 三个函数指针与共用 <code>void* user</code>；<code>param_store_save/load</code> 调用外部回调</td>
 </tr>
 </tbody>
 </table>
-<p><code>save</code> 先可选地更新时间戳、增加版本号，再计算 CRC、序列化并调用写入回调。<code>load</code> 通过回调读取固定 4096 字节缓冲，解析字段、读取尾部 CRC，返回 <code>verifyCrc</code> 结果；各失败分支提前返回。</p>
+<p><code>param_store_save</code> 先可选地更新时间戳（时钟回调可为 <code>NULL</code>）、增加版本号，再计算 CRC、序列化并调用写入回调。<code>param_store_load</code> 通过回调读取固定 <code>PARAM_STORE_LOAD_BUF_SIZE</code>（4096）字节缓冲，解析字段、读取尾部 CRC，返回 <code>control_params_verify_crc</code> 结果；各失败分支提前返回。</p>
 <h3>9.3 已实现与尚未接通</h3>
 <p>已实现的是字节格式、CRC 和可注入存储 I/O。尚未接通的是具体 Flash/EEPROM 地址、硬件驱动、启动加载后向各算法应用参数、掉电双槽、写入失败回滚。</p>
-<p>尤其要以函数体为准：虽然文件头注释提到加载后范围检查，<strong>当前 <code>load</code> 实际没有调用 <code>validateRange</code></strong>。反序列化还会直接修改目标对象，因此不能把失败描述为“完全不影响原参数”。图中将独立校验与集成工作画成未接通的边界，而不是已经存在的调用链。</p>
+<p>尤其要以函数体为准：虽然文件头注释提到加载后范围检查，<strong>当前 <code>param_store_load</code> 实际没有调用 <code>control_params_validate_range</code></strong>。反序列化还会直接修改目标对象，因此不能把失败描述为“完全不影响原参数”。图中将独立校验与集成工作画成未接通的边界，而不是已经存在的调用链。</p>
 <h2 id="section-11">10. 仿真系统的入口、对象与输出</h2>
-<p>源码：<a href="../../control/sim/main.cpp">main.cpp</a>、<a href="../../control/sim/simulator.hpp">simulator.hpp</a>、<a href="../../control/sim/nomoto_plant.hpp">nomoto_plant.hpp</a>、<a href="../../control/sim/disturbances.hpp">disturbances.hpp</a>、<a href="../../control/sim/scenarios.hpp">scenarios.hpp</a>。</p>
+<p>源码：<a href="../../control/sim/main.c">main.c</a>、<a href="../../control/sim/simulator.h">simulator.h</a>、<a href="../../control/sim/nomoto_plant.h">nomoto_plant.h</a>、<a href="../../control/sim/disturbances.h">disturbances.h</a>、<a href="../../control/sim/scenarios.h">scenarios.h</a>。</p>
 <p><img src="../architecture/figures/11_sim.png" alt="仿真调用链" /></p>
 <h3>10.1 命令行入口</h3>
-<p><code>main</code> 通过 <code>parseDouble/parseInt</code> 和局部 <code>takeVal</code> lambda 处理选项。<code>printHelp</code> 显示用法；<code>defaultManeuverSec</code> 提供默认机动时长；另一个局部 lambda 计算显示用的 J 散布。</p>
+<p><code>main</code> 经静态函数 <code>parse_double/parse_int</code>（<code>strtod/strtol</code> + <code>ERANGE</code> 检查，替代原 <code>std::stod/stoi</code>）与 <code>take_val</code>（原 <code>takeVal</code> lambda 提为文件内静态函数，显式传索引指针模拟引用捕获）处理选项。<code>print_help</code> 显示用法；<code>default_maneuver_sec</code> 提供默认机动时长；<code>suffix_path</code> 生成多场景 CSV 派生文件名（原 <code>std::string</code> 拼接，现返回堆分配字符串）；原计算显示用 J 散布的局部 lambda 在 C 版展开为 <code>winCount&gt;=4</code> 保护的顺次代码。</p>
 <p>现有分派是按代码顺序判定，不是并行执行全部实验。<code>--list</code> 后，主要场景的优先顺序是 <code>ident → trial → tune → esc → validate → maneuver → step/--all</code>。多个实验标志同时存在时，不应自行假定它们互斥或都会运行。</p>
-<h3>10.2 <code>Simulator</code> 的全部 13 个定义</h3>
+<h3>10.2 <code>simulator.h</code> 的全部 22 个定义</h3>
 <table>
 <thead>
 <tr>
@@ -722,61 +731,73 @@ Kd = max(0, (2·ζ·ωn·T − 1)/K)
 </thead>
 <tbody>
 <tr>
-<td><code>autoLegSec</code></td>
+<td><code>simulator_init</code> / <code>simulator_free</code></td>
+<td>生命周期：子模块初始化与默认值；释放自有堆缓冲 <code>lastSamples</code>（含堆缓冲，初始化后不得按值复制）</td>
+</tr>
+<tr>
+<td><code>simulator_auto_leg_sec</code></td>
 <td>根据模型与目标动态特性计算激励航段时长</td>
 </tr>
 <tr>
-<td><code>runStep</code></td>
-<td>配置模式/调度 → 航向阶跃闭环 → <code>computeMetrics</code></td>
+<td><code>simulator_run_step</code></td>
+<td>配置模式/调度 → 航向阶跃闭环 → <code>simulator_compute_metrics</code></td>
 </tr>
 <tr>
-<td><code>runIdent</code></td>
-<td>使用 <code>AUTO_HEADING</code> 大幅参考阶跃形成激励 → 返回 <code>Khat/That/valid/excited</code></td>
+<td><code>simulator_run_ident</code></td>
+<td>使用 <code>AP_MODE_AUTO_HEADING</code> 大幅参考阶跃形成激励 → 返回 <code>Khat/That/valid/excited</code></td>
 </tr>
 <tr>
-<td><code>runEsc</code></td>
+<td><code>simulator_run_esc</code></td>
 <td>长期交替参考激励 → RLS/基线/ESC → 有界性与增益变化等结果</td>
 </tr>
 <tr>
-<td><code>runTuneConvergence</code></td>
+<td><code>simulator_run_tune_convergence</code></td>
 <td>记录中心增益、实际增益、估计、窗口指标 → 收敛判据</td>
 </tr>
 <tr>
-<td><code>runManeuver</code></td>
+<td><code>simulator_run_maneuver</code></td>
 <td>安装机动航段 → Core/Plant 循环 → 机动完成和边界检查</td>
 </tr>
 <tr>
-<td><code>runIdentTrial</code></td>
-<td><code>startIdentifyTrial</code> → 循环至试验结束/超时 → 接管结果</td>
+<td><code>simulator_run_ident_trial</code></td>
+<td><code>autopilot_core_start_identify_trial</code> → 循环至试验结束/超时 → 接管结果</td>
 </tr>
 <tr>
-<td><code>runValidation</code></td>
+<td><code>simulator_run_validation</code></td>
 <td>可选扰动的闭环验收，主机计时 → 控制指标</td>
 </tr>
 <tr>
-<td><code>computeMetrics</code></td>
+<td><code>simulator_compute_metrics</code></td>
 <td>超调、调节时间、稳态偏差/标准差、舵令反转频率等</td>
 </tr>
 <tr>
-<td><code>exportCsv</code> 两个重载、<code>exportLastCsv</code></td>
-<td>输出一般轨迹 CSV</td>
+<td><code>simulator_export_csv</code>、<code>simulator_export_last_csv</code></td>
+<td>输出一般轨迹 CSV（原 <code>exportCsv</code> 两个重载已合并；数组版为内部函数 <code>simulator_export_samples_csv_</code>）</td>
 </tr>
 <tr>
-<td><code>exportTuneCsv</code></td>
+<td><code>simulator_export_tune_csv</code></td>
 <td>输出调参收敛轨迹与窗口信息</td>
+</tr>
+<tr>
+<td><code>sim_result_init/free</code>、<code>tune_result_init/free</code></td>
+<td>堆数组结果（<code>samples/settles</code>）的初始化与释放，调用方负责</td>
+</tr>
+<tr>
+<td><code>simulator_sample_push_</code>、<code>simulator_double_push_</code>、<code>simulator_tune_sample_push_</code></td>
+<td>内部动态数组 push（容量倍增，替代 <code>vector::push_back</code>）</td>
 </tr>
 </tbody>
 </table>
-<p><code>runIdent</code> 的旧注释提到手动注舵，但实际代码在循环中设置 <code>AUTO_HEADING</code> 和大航向阶跃，再调用 <code>ap.step</code>。因此它不是直接绕过 Core 的开环 RLS 实验。</p>
-<p><code>runTuneConvergence</code> 不只看最终增益是否变化，还要求基线建立、辨识有效、至少 4 个窗口、末 3 窗 J 散布不超过 10%、末窗不劣于首窗超过 2%、模型估计相对误差不超过 25% 以及全程有界。窗口事件当前通过 <code>Jpre&gt;0 &amp;&amp; Jpost==0</code> 推断，不能当成调参器提供的独立事件接口。</p>
+<p><code>simulator_run_ident</code> 的注释提到手动注舵，但实际代码在循环中设置 <code>AP_MODE_AUTO_HEADING</code> 和大航向阶跃，再调用 <code>autopilot_core_step</code>。因此它不是直接绕过 Core 的开环 RLS 实验。</p>
+<p><code>simulator_run_tune_convergence</code> 不只看最终增益是否变化，还要求基线建立、辨识有效、至少 4 个窗口、末 3 窗 J 散布不超过 10%、末窗不劣于首窗超过 2%、模型估计相对误差不超过 25% 以及全程有界。窗口事件当前通过 <code>Jpre&gt;0 &amp;&amp; Jpost==0</code> 推断，不能当成调参器提供的独立事件接口。</p>
 <h3>10.3 模型与扰动的其余函数</h3>
-<p><code>NomotoPlant::reset</code> 初始化船态；<code>step</code> 对执行器施加滞后、舵速和舵角约束，再积分一阶 Nomoto 角速度与航向。它是软件被控对象，不是生产控制器。</p>
-<p>扰动模块含 <code>lcg</code>、<code>seaFactor</code>、<code>setSeaState</code>、<code>disturbAngle</code>、<code>noisyHeading</code>、<code>noisyRate</code>：海况决定扰动尺度，周期分量构造外扰，传感器噪声由伪随机数构造。当前噪声不是高斯采样，不能仅凭参数名中的 <code>Sigma</code> 就画成高斯噪声源。</p>
-<p><code>defaultMatrix</code> 提供默认船型/场景集合。<code>runValidation</code> 中的执行耗时来自主机 <code>steady_clock</code>，并不证明 STM32/RH850 上满足同样的实时预算。</p>
+<p><code>nomoto_plant_reset</code> 初始化船态；<code>nomoto_plant_step_disturb</code>（无扰动形式 <code>nomoto_plant_step</code>）对执行器施加滞后、舵速和舵角约束，再积分一阶 Nomoto 角速度与航向。它是软件被控对象，不是生产控制器。</p>
+<p>扰动模块含 <code>disturbances_lcg</code>、<code>disturbances_sea_factor</code>、<code>disturbances_set_sea_state</code>、<code>disturbances_disturb_angle</code>、<code>disturbances_noisy_heading</code>、<code>disturbances_noisy_rate</code>：海况决定扰动尺度，周期分量构造外扰，传感器噪声由伪随机数构造。当前噪声不是高斯采样，不能仅凭参数名中的 <code>Sigma</code> 就画成高斯噪声源。</p>
+<p><code>scenarios_default_matrix</code> 提供默认船型/场景集合（输出数组 + 容量写法，默认 3 项）。<code>simulator_run_validation</code> 中的单拍耗时来自主机 <code>clock()</code>（原 <code>std::chrono::steady_clock</code>，仅用于耗时显示），并不证明 STM32/RH850 上满足同样的实时预算。</p>
 <h2 id="section-12">11. 调参调试 API、CLI 与 Python 监视器</h2>
-<p>源码：<a href="../../control/include/tuner_debug_api.hpp">tuner_debug_api.hpp</a>、<a href="../../control/tools/tuner_debug_cli.cpp">tuner_debug_cli.cpp</a>、<a href="../../control/tools/tuner_debug_monitor.py">tuner_debug_monitor.py</a>、<a href="../../control/tools/tuner_debug_accept.py">tuner_debug_accept.py</a>。</p>
+<p>源码：<a href="../../control/include/tuner_debug_api.h">tuner_debug_api.h</a>、<a href="../../control/tools/tuner_debug_cli.c">tuner_debug_cli.c</a>、<a href="../../control/tools/tuner_debug_monitor.py">tuner_debug_monitor.py</a>、<a href="../../control/tools/tuner_debug_accept.py">tuner_debug_accept.py</a>。</p>
 <p><img src="../architecture/figures/12_debug.png" alt="调试调用链" /></p>
-<h3>11.1 <code>TunerDebugApi</code> 的全部 27 个定义</h3>
+<h3>11.1 <code>tuner_debug_api.h</code> 的全部 28 个定义</h3>
 <table>
 <thead>
 <tr>
@@ -788,75 +809,75 @@ Kd = max(0, (2·ζ·ωn·T − 1)/K)
 <tbody>
 <tr>
 <td>构造</td>
-<td><code>TunerDebugApi</code></td>
-<td>持有外部 <code>AutoTuner&amp;</code>，不创建另一个调参算法</td>
+<td><code>tuner_debug_api_init</code></td>
+<td>持有外部 <code>auto_tuner_t</code> 指针（原成员引用 <code>AutoTuner&amp;</code>），不创建另一个调参算法</td>
 </tr>
 <tr>
 <td>只读</td>
-<td><code>snapshot/currentJ/oscAmplitude/params</code></td>
-<td>观察内部状态、J、振荡与参数</td>
+<td><code>tuner_debug_api_snapshot/snapshot_of/current_j/osc_amplitude/params</code></td>
+<td>观察内部状态、J、振荡与参数；<code>snapshot_of</code> 直读 <code>auto_tuner_t</code> 字段，接受 const 调参器，供仿真遥测使用</td>
 </tr>
 <tr>
 <td>数值检查</td>
-<td><code>polePlacement/stabilityCheck/clampUpdate</code></td>
+<td><code>tuner_debug_api_pole_placement/stability_check/clamp_update</code></td>
 <td>包装对应算法函数</td>
 </tr>
 <tr>
 <td>基线</td>
-<td><code>establishBaseline/evaluateEstimate</code></td>
+<td><code>tuner_debug_api_establish_baseline/evaluate_estimate</code></td>
 <td>显式接管或调用内部估计评估路径</td>
 </tr>
 <tr>
 <td>单步执行</td>
-<td><code>ditherOnce/accumulateOnce/escStepOnce/settleWindowOnce</code></td>
+<td><code>tuner_debug_api_dither_once/accumulate_once/esc_step_once/settle_window_once</code></td>
 <td>拆开正常 <code>tick</code> 做实验</td>
 </tr>
 <tr>
 <td>振荡检测</td>
-<td><code>oscFeed/oscReset</code></td>
-<td>调用嵌套检测器的更新/重置</td>
+<td><code>tuner_debug_api_osc_feed/osc_reset</code></td>
+<td>调用检测器的更新/重置</td>
 </tr>
 <tr>
 <td>生命周期</td>
-<td><code>tick/suspend/reset/setParams</code></td>
+<td><code>tuner_debug_api_tick/suspend/reset/set_params</code></td>
 <td>转发到调参器</td>
 </tr>
 <tr>
 <td>恢复</td>
-<td><code>revertToBaseline/rebaseEsc</code></td>
+<td><code>tuner_debug_api_revert_to_baseline/rebase_esc</code></td>
 <td>读取回退增益或清理 ESC 测量状态</td>
 </tr>
 <tr>
 <td>强制状态</td>
-<td><code>forceGains/forceBaseline/forceEscPhase/forceGradient/forceEnabled</code></td>
+<td><code>tuner_debug_api_force_gains/force_baseline/force_esc_phase/force_gradient/force_enabled</code></td>
 <td>直接设置内部字段，绕过正常准入条件</td>
 </tr>
 </tbody>
 </table>
-<p><code>revertToBaseline</code> 把基线填到传入引用，不自动改当前中心；<code>forceBaseline</code> 也不能视为完整的 <code>establishBaseline</code>，因为它没有走估计、稳定门和全部基线元信息维护路径。</p>
-<h3>11.2 CLI 的 5 个定义</h3>
-<p><code>main</code> 构造 <code>AutoTuner</code> 和调试包装器，逐行读取命令并进入相应分支；<code>readN</code> 读取数值参数；<code>printHelp/printSnapshot/printParams</code> 负责输出。</p>
-<p>典型映射：<code>status → snapshot</code>，<code>j → currentJ</code>，<code>pole/check → polePlacement/stabilityCheck</code>，<code>baseline/eval → establishBaseline/evaluateEstimate</code>，<code>accum/dither/step/settle → 单步接口</code>，<code>tick → tick</code>。<code>setparam</code> 经 <code>params → 修改副本 → setParams</code>，因此会重置调参状态。</p>
+<p><code>tuner_debug_api_revert_to_baseline</code> 把基线写入指针出参，不自动改当前中心；<code>tuner_debug_api_force_baseline</code> 也不能视为完整的 <code>tuner_debug_api_establish_baseline</code>，因为它没有走估计、稳定门和全部基线元信息维护路径（且不记录 <code>base_k_/base_t_</code>）。</p>
+<h3>11.2 CLI 的 7 个定义</h3>
+<p><code>main</code> 构造 <code>auto_tuner_t</code> 和调试包装器（<code>auto_tuner_init</code> + <code>tuner_debug_api_init</code>），用 <code>fgets</code> 逐行读取命令并 <code>strcmp</code> 分派（行缓冲 1024 字节；读入前 <code>fflush(stdout)</code>，复现 C++ 时期 <code>cin/cout</code> 的 tie 语义，避免管道模式死锁）；<code>next_token/next_double/read_n</code> 做空白分词与数值读取（替代原 <code>istringstream &gt;&gt;</code> 与 <code>readN</code>）；<code>print_help/print_snapshot/print_params</code> 负责输出。文件级常量 <code>K_SHIP_DEFAULT/T_SHIP_DEFAULT</code> 供 <code>settle</code> 命令缺省船参。</p>
+<p>典型映射：<code>status → tuner_debug_api_snapshot</code>，<code>j → current_j</code>，<code>pole/check → pole_placement/stability_check</code>，<code>baseline/eval → establish_baseline/evaluate_estimate</code>，<code>accum/dither/step/settle → 单步接口</code>，<code>tick → tuner_debug_api_tick</code>。<code>setparam</code> 经 <code>tuner_debug_api_params → 修改副本 → tuner_debug_api_set_params</code>，因此会重置调参状态。</p>
 <p>CLI 是本机标准输入/输出协议，没有在仓库中实现网络服务器或 ECU 串口驱动。</p>
 <h3>11.3 Python 跨进程关系</h3>
-<p><code>tuner_debug_accept.py</code> 的 <code>main</code> 经 <code>Cli.__init__</code> 启动 CLI；<code>cmd</code> 写命令/读回复，<code>fields</code> 解析键值，<code>check</code> 记录断言，<code>close</code> 收尾。其函数图中“子进程启动”与“C++ 普通函数调用”是不同边界。</p>
+<p><code>tuner_debug_accept.py</code> 的 <code>main</code> 经 <code>Cli.__init__</code> 启动 CLI；<code>cmd</code> 写命令/读回复，<code>fields</code> 解析键值，<code>check</code> 记录断言，<code>close</code> 收尾。其函数图中“子进程启动”与“C 普通函数调用”是不同边界。</p>
 <p>监视器使用 <code>DebugLink.__init__/cmd/status/close</code> 封装带锁通信。<code>Monitor.run</code> 创建轮询、控制台及可选演示线程：</p>
 <ul>
 <li><code>poll_loop → link.status</code>，记录历史及可选 CSV。</li>
 <li><code>console_loop → link.cmd</code>，转发用户命令。</li>
-<li><code>demo_loop</code> 注入人工误差/舵角序列并调用单步调参命令，不连接 <code>NomotoPlant</code>，不是完整闭环验收。</li>
+<li><code>demo_loop</code> 注入人工误差/舵角序列并调用单步调参命令，不连接 <code>nomoto_plant_t</code>，不是完整闭环验收。</li>
 <li><code>build_fig → draw → snapshot</code> 构造图形；动画 <code>update</code> 回调或无界面输出触发绘图，局部 <code>g</code> 辅助函数抽取历史字段。</li>
 <li>顶层 <code>main</code> 解析参数并执行 <code>Monitor(args).run()</code>。</li>
 </ul>
 <h2 id="section-13">12. 浏览器界面的独立事件架构</h2>
 <p>源码：<a href="../../control/ui/debug_ui.html">debug_ui.html</a>。</p>
 <p><img src="../architecture/figures/13_ui.png" alt="网页事件流程" /></p>
-<h3>12.1 不是 C++ 控制库的前端绑定</h3>
-<p>网页定义了独立的 <code>pdUpdate/schedQuery/idUpdate/polePlacement/stabilityCheck/escStep</code> 等 JavaScript 算法。名称相似不代表直接调用 C++；仓库未提供 WASM 绑定，也未提供 WebSocket ECU 服务端。</p>
-<p>网页调度是区间选择，与 C++ 中点插值不同；网页辨识没有照搬 C++ 的归一化与自降频；网页 ESC 仍使用窗口差值相关的简化算法。架构说明必须把它们画成两个实现域，不应混合解释为同一套实时控制路径。</p>
+<h3>12.1 不是 C 控制库的前端绑定</h3>
+<p>网页定义了独立的 <code>pdUpdate/schedQuery/idUpdate/polePlacement/stabilityCheck/escStep</code> 等 JavaScript 算法。名称相似不代表直接调用 C 库；仓库未提供 WASM 绑定，也未提供 WebSocket ECU 服务端。</p>
+<p>网页调度是区间选择，与 C 版的中点插值不同；网页辨识没有照搬 C 版的归一化与自降频；网页 ESC 仍使用窗口差值相关的简化算法。架构说明必须把它们画成两个实现域，不应混合解释为同一套实时控制路径。</p>
 <h3>12.2 控制、显示和消息分离</h3>
 <p>开始仿真按钮注册 <code>setInterval(controlStep, ...)</code>。<code>controlStep</code> 在仿真启用时先调用 <code>simStep</code>，再按当前模式执行网页算法，更新命令/历史，然后 <code>updateStatusUI → drawPlots</code>。有 WebSocket 连接时还可能发送 <code>cmd</code> JSON。</p>
-<p>WebSocket 的 <code>onmessage</code> 对 <code>sensor</code> 消息合并 <code>State.sensor</code>，对确认/状态消息记录日志，<strong>没有调用 <code>controlStep</code></strong>。所以不能画成“收到一个硬件样本就运行一次 C++ 控制”。浏览器计时器也不提供 MCU 实时保证。</p>
+<p>WebSocket 的 <code>onmessage</code> 对 <code>sensor</code> 消息合并 <code>State.sensor</code>，对确认/状态消息记录日志，<strong>没有调用 <code>controlStep</code></strong>。所以不能画成“收到一个硬件样本就运行一次控制算法”。浏览器计时器也不提供 MCU 实时保证。</p>
 <h3>12.3 网页全部函数的分组导航</h3>
 <table>
 <thead>
@@ -896,11 +917,11 @@ Kd = max(0, (2·ζ·ωn·T − 1)/K)
 </tr>
 </tbody>
 </table>
-<p>网页的 <code>psSave/psLoad</code> 按钮读写的是内存 <code>State</code>，不是文件系统/Flash 的持久化实现。网页所显示/计算的 CRC 也不能当成 C++ <code>crc32</code> 的一致性验证。</p>
+<p>网页的 <code>psSave/psLoad</code> 按钮读写的是内存 <code>State</code>，不是文件系统/Flash 的持久化实现。网页所显示/计算的 CRC 也不能当成 C 版 <code>param_store_crc32</code> 的一致性验证。</p>
 <h2 id="section-14">13. 测试、绘图、动画与文档工具</h2>
 <p><img src="../architecture/figures/14_tools_tests.png" alt="测试与辅助工具" /></p>
 <h3>13.1 测试是另一组调用入口</h3>
-<p>当前源码包含 <strong>110 个 <code>TEST(...)</code> 测试体</strong>，分布在 9 个文件。图谱把每个宏测试体显示为 <code>TEST(套件,用例)</code>，而不是把所有测试挤成同名 <code>TEST</code> 节点；测试辅助函数、存储 lambda 也单列。</p>
+<p>当前源码包含 <strong>111 个 <code>TEST(...)</code> 测试体</strong>，分布在 9 个文件（测试仍为 C++17 gtest，经 <code>extern &quot;C&quot;</code> 包含 C 头文件，调用面适配后语义不变）。图谱把每个宏测试体显示为 <code>TEST(套件,用例)</code>，而不是把所有测试挤成同名 <code>TEST</code> 节点；测试辅助函数、存储 lambda 也单列。</p>
 <table>
 <thead>
 <tr>
@@ -979,7 +1000,7 @@ Kd = max(0, (2·ζ·ωn·T − 1)/K)
 </tr>
 </tbody>
 </table>
-<p>Shell 图中的 <code>$SIM/$ANIM</code> 是外部进程，不是与 C++ 算法同栈的函数调用。视频生成脚本有写入/覆盖输出的副作用，阅读架构无需运行它们。</p>
+<p>Shell 图中的 <code>$SIM/$ANIM</code> 是外部进程，不是与 C 算法同栈的函数调用。视频生成脚本有写入/覆盖输出的副作用，阅读架构无需运行它们。</p>
 <h3>13.3 研究与文档脚本也纳入全函数清单</h3>
 <table>
 <thead>
@@ -1019,7 +1040,7 @@ Kd = max(0, (2·ζ·ωn·T − 1)/K)
 </tr>
 <tr>
 <td><code>docs/optimization_assets/*probe.cpp</code></td>
-<td>两个独立诊断入口及辅助函数；不是 <code>control/CMakeLists</code> 默认构建目标</td>
+<td>两个独立诊断入口及辅助函数（C++，不在本次移植范围）；不是 <code>control/CMakeLists</code> 默认构建目标</td>
 </tr>
 </tbody>
 </table>
@@ -1034,11 +1055,11 @@ Kd = max(0, (2·ζ·ωn·T − 1)/K)
 </thead>
 <tbody>
 <tr>
-<td><code>include param_store.hpp</code> → 自动从 Flash 恢复全部参数</td>
+<td><code>#include &quot;param_store.h&quot;</code> → 自动从 Flash 恢复全部参数</td>
 <td>只有编译依赖，没有 Core 的加载/应用调用</td>
 </tr>
 <tr>
-<td>网页按钮 → 同名 C++ 函数</td>
+<td>网页按钮 → 同名 C 函数</td>
 <td>是独立 JS 实现；没有直接绑定</td>
 </tr>
 <tr>
@@ -1046,15 +1067,15 @@ Kd = max(0, (2·ζ·ωn·T − 1)/K)
 <td>仅更新 <code>State.sensor</code>，没有触发 <code>controlStep</code></td>
 </tr>
 <tr>
-<td>任何模式切换 → <code>setMode</code> 的清理逻辑</td>
-<td>启动机动、启动试验和机动结束有直接赋值路径</td>
+<td>任何模式切换 → <code>autopilot_core_set_mode</code> 的清理逻辑</td>
+<td>启动机动、启动试验和机动结束有直接赋值 <code>mode_</code> 的路径</td>
 </tr>
 <tr>
 <td>任意自动模式 → RLS 与 ESC 每拍执行</td>
 <td>完整链主要在航向模式；机动试验有单独的辨识支路</td>
 </tr>
 <tr>
-<td><code>valid()==true</code> → 辨识充分收敛</td>
+<td><code>nomoto_identifier_valid()</code> 为真 → 辨识充分收敛</td>
 <td>只说明当前模型估计通过物理范围检查</td>
 </tr>
 <tr>
@@ -1062,7 +1083,7 @@ Kd = max(0, (2·ζ·ωn·T − 1)/K)
 <td>还可能来自载波、调度或极点配置接管</td>
 </tr>
 <tr>
-<td><code>load()==true</code> → 已通过完整参数范围检查</td>
+<td><code>param_store_load()</code> 为真 → 已通过完整参数范围检查</td>
 <td>当前 load 只完成解析与 CRC 路径，范围校验独立</td>
 </tr>
 <tr>
@@ -1071,7 +1092,7 @@ Kd = max(0, (2·ζ·ωn·T − 1)/K)
 </tr>
 </tbody>
 </table>
-<p>正常硬件集成的边界可以概括为：<strong>调用方采集并校验传感器 → 保证时间契约 → 调用持久存在的 Core → 校验/下发舵令</strong>；配置加载、通信和非易失写入位于外围。这里说明职责边界，不宣称仓库已有这些 BSP 实现。</p>
+<p>正常硬件集成的边界可以概括为：<strong>调用方采集并校验传感器 → 保证时间契约 → 调用持久存在的 Core（<code>autopilot_core_t</code>） → 校验/下发舵令</strong>；配置加载、通信和非易失写入位于外围。这里说明职责边界，不宣称仓库已有这些 BSP 实现。</p>
 <h2 id="section-16">15. 图谱复现、验证与维护</h2>
 <h3>15.1 重新生成</h3>
 <p>在仓库根目录运行：</p>

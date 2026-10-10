@@ -134,7 +134,7 @@ ctest --test-dir control/build --output-on-failure
 ```
 
 Python 测试覆盖解析、零值/缺失值、历史事件、半行追加、截短/轮换、图片输出和参数校验；
-构建 C++ 工具后还会验证真实仿真 CSV 与调试 CLI 遥测，没有对应二进制时这两项集成测试会跳过。
+构建仿真器与调试 CLI（均为 C99）后还会验证真实仿真 CSV 与调试 CLI 遥测，没有对应二进制时这两项集成测试会跳过。
 
 ## 一键流程：跑场景 → 导出 CSV → 生成图
 
@@ -295,10 +295,11 @@ bash tools/gen_maneuver_matrix.sh
 
 每个视频含多子图（航向/舵角/转首率/误差/增益）+ 极坐标机动轨迹，标题标注船型与干扰状态。
 
-# 实船调试接口（tuner_debug_api.hpp + ar_tuner_debug）
+# 实船调试接口（tuner_debug_api.h + ar_tuner_debug）
 
-面向实船调试/标定：`include/tuner_debug_api.hpp` 把 `AutoTuner` 的每个功能摊平为
-**可单独调用**的调试方法（经 `friend` 暴露，不改动任何在线行为），`tuner_debug_cli.cpp`
+面向实船调试/标定：`include/tuner_debug_api.h` 把 `auto_tuner_t` 的每个功能摊平为
+**可单独调用**的调试函数（直读调参器结构体公开字段，等价于 C++ 时期的 `friend` 暴露，
+不改动任何在线行为），`tuner_debug_cli.c`
 把它们包装为逐行命令工具 `ar_tuner_debug`——每行一条命令，每条命令恰好调用一个功能，
 输出 `key=value` 便于上位机/脚本解析，可经 ssh/串口终端在船上直接使用。
 

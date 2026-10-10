@@ -3,7 +3,7 @@
 > 版本：V1.0 · 2026-09-17  
 > 状态：**待评审设计，不代表回退机制已实现或获得实船放行。**  
 > 适用范围：ESC 极值搜索减参方案的窗口拒绝、暂停、增益回退、受控恢复、配置撤销和算法/固件回滚。  
-> 依据：现有[减参方案](ESC减参方案设计文档.md)、[实施阶段计划](ESC减参方案实施阶段计划.md)及 `833d3c5` 加当前未提交工作区源码；不是冻结发布基线。本文所有新增状态、类型和原因码均为拟议设计。
+> 依据：现有[减参方案](ESC减参方案设计文档.md)、[实施阶段计划](ESC减参方案实施阶段计划.md)及 feat/c-port 当前工作区源码（算法库已移植为 C99，本文符号与行号按新代码核对，映射依据见 [C 语言移植修改记录](../control/C语言移植修改记录.md)）；不是冻结发布基线。本文所有新增状态、类型和原因码均为拟议设计。
 
 <style>
 @media print {
@@ -18,7 +18,7 @@
 
 推荐采用“**先禁止探索与提交，再选择当前仍适用的回退目标；无合格目标则交由整机故障策略处置；恢复必须重新准入**”的流程。
 
-必须区分以下动作，不能用一个 `revert()` 或 `enabled=false` 代替：
+必须区分以下动作，不能用一个 `auto_tuner_revert()` 或 `enabled=false` 代替：
 
 | 动作 | 适用情形 | 主要结果 |
 |---|---|---|
@@ -38,32 +38,32 @@
 
 | 当前入口 | 当前行为 | 本设计要求补齐的内容 |
 |---|---|---|
-| `AutoTuner::tick()`，约第 150 行 | 窗末调用 `settleWindow_`，之后仍可能调用 `escDither` | 回退当拍禁止再次叠加载波；输出前执行最终检查 |
-| `settleWindow_()`，约第 336 行 | 先 `escStep`，再用当前辨识快照检查候选；失败恢复基线 | 候选与已接受状态隔离，回退目标另做适用性检查 |
-| `revert()`，约第 432 行 | 仅把传入 Kp/Kd 改为 `baselineKp_/baselineKd_` | 不等于事务回退、状态清理、故障锁存或恢复流程 |
-| `escStep()`，约第 398 行 | 会更新平滑梯度，并清本窗样本、HPF 和解调累计 | 拒绝候选后不能让拒绝路径遗留的梯度继续驱动更新 |
-| `suspend()` / `rebaseEsc()` | 清部分测量状态、保留基线；未完整清理参考/振荡历史；`rebaseEsc` 不复位载波相位 | 按事件定义清理范围；停用/故障不可被下拍速度门控重新开启 |
-| `stabilityCheck()`，约第 241 行 | 检查模型与名义阻尼/频率/振荡条件 | 不等于完整实船安全证明；补模型年龄、质量、最终增益与过程故障判定 |
-| `IdSnapshot` / `GainCommand` | 分别只有 `{excited, valid, K, T}` 与 `{Kp, Kd}` | 增加可审计的质量/新鲜度及无有效增益时的显式返回契约 |
-| `AutopilotCore::setMode()` 等 | 部分模式转换清 PD/挂起 tuner，机动路径还有直接模式赋值 | 覆盖所有模式入口；明确模式层与执行器层的接管责任 |
-| `ParamStore::load()` | 直接修改目标对象，返回解析/CRC 结果；未调用 `validateRange()` | 临时解析、范围/版本校验、原子接管和可恢复存储 |
+| `auto_tuner_tick()`（auto_tuner.h:574） | 窗末调用 `auto_tuner_settle_window()`，之后仍可能调用 `auto_tuner_esc_dither()` | 回退当拍禁止再次叠加载波；输出前执行最终检查 |
+| `auto_tuner_settle_window()`（auto_tuner.h:552） | 先 `auto_tuner_esc_step()`，再用当前辨识快照检查候选；失败恢复基线 | 候选与已接受状态隔离，回退目标另做适用性检查 |
+| `auto_tuner_revert()`（auto_tuner.h:405） | 仅把传入 Kp/Kd 改为 `baseline_kp_/baseline_kd_` | 不等于事务回退、状态清理、故障锁存或恢复流程 |
+| `auto_tuner_esc_step()`（auto_tuner.h:479） | 会更新平滑梯度，并清本窗样本、HPF 和解调累计 | 拒绝候选后不能让拒绝路径遗留的梯度继续驱动更新 |
+| `auto_tuner_suspend()` / `auto_tuner_rebase_esc()` | 清部分测量状态、保留基线；未完整清理参考/振荡历史；`auto_tuner_rebase_esc()` 不复位载波相位 | 按事件定义清理范围；停用/故障不可被下拍速度门控重新开启 |
+| `auto_tuner_stability_check()`（auto_tuner.h:350） | 检查模型与名义阻尼/频率/振荡条件 | 不等于完整实船安全证明；补模型年龄、质量、最终增益与过程故障判定 |
+| `id_snapshot_t` / `gain_command_t` | 分别只有 `{excited, valid, K, T}` 与 `{Kp, Kd}` | 增加可审计的质量/新鲜度及无有效增益时的显式返回契约 |
+| `autopilot_core_set_mode()`（autopilot_core.h:152）等 | 部分模式转换清 PD/挂起 tuner，机动路径还有直接模式赋值 | 覆盖所有模式入口；明确模式层与执行器层的接管责任 |
+| `param_store_load()`（param_store.h:247） | 直接修改目标对象，返回解析/CRC 结果；未调用 `control_params_validate_range()` | 临时解析、范围/版本校验、原子接管和可恢复存储 |
 
-源码入口：[auto_tuner.hpp](../control/include/auto_tuner.hpp)、[autopilot_core.hpp](../control/include/autopilot_core.hpp)、[pd_controller.hpp](../control/include/pd_controller.hpp)、[param_store.hpp](../control/include/param_store.hpp)。行号仅辅助定位，以函数名和当前源码为准。
+源码入口：[auto_tuner.h](../control/include/auto_tuner.h)、[autopilot_core.h](../control/include/autopilot_core.h)、[pd_controller.h](../control/include/pd_controller.h)、[param_store.h](../control/include/param_store.h)。行号仅辅助定位，以函数名和当前源码为准。
 
 ### 2.2 当前回退不是“恢复基线后停学”
 
 ```mermaid
 flowchart LR
-    A["窗口到期"] --> B["escStep：算候选并更新梯度"]
+    A["窗口到期"] --> B["auto_tuner_esc_step：算候选并更新梯度"]
     B --> C{"候选通过稳定门？"}
     C -- 是 --> D["接受候选中心"]
-    C -- 否 --> E["revert：中心恢复基线"]
-    D --> F["若已建基线且 enabled<br/>继续 escDither"]
+    C -- 否 --> E["auto_tuner_revert：中心恢复基线"]
+    D --> F["若已建基线且 enabled<br/>继续 auto_tuner_esc_dither"]
     E --> F
     F --> G["返回含载波 Kp/Kd"]
 ```
 
-图 1：现有调用顺序的简化图，不是新方案。`tick()` 每拍按速度重算 `enabled_`，因此仅调用一次 `suspend()` 不能构成持久故障锁存。
+图 1：现有调用顺序的简化图，不是新方案。`auto_tuner_tick()` 每拍按速度重算 `enabled_`，因此仅调用一次 `auto_tuner_suspend()` 不能构成持久故障锁存。
 
 现有 `SettleRevertsToBaselineWhenEstimateInvalid`、`RebaselineClearsIntegratorState` 等测试可作为历史行为入口，但不能证明本文的目标选择、同拍禁载波或安全恢复契约已经成立。参见[调参器测试](../control/tests/test_auto_tuner.cpp)和[调试接口测试](../control/tests/test_tuner_debug_api.cpp)。
 
@@ -91,7 +91,7 @@ flowchart LR
 - 故障前后的快照放在有界 RAM 记录中；不每次接受中心就擦写 Flash。
 - 保存检查点与提交候选是同一逻辑事务：不得先覆盖唯一旧检查点，再检查新候选。
 
-`AutoTuner` 继续拥有中心、基线、窗口、相位、梯度和回退状态；Core 不复制一套 ESC 状态机。Core/整机监督层负责模式与故障输出，PD/执行器路径负责最终舵角约束。配置和 NVM 任务不直接改控制任务正在使用的状态。
+`auto_tuner_t` 继续拥有中心、基线、窗口、相位、梯度和回退状态；Core（`autopilot_core_t`）不复制一套 ESC 状态机。Core/整机监督层负责模式与故障输出，PD/执行器路径负责最终舵角约束。配置和 NVM 任务不直接改控制任务正在使用的状态。
 
 ## 4. 故障分级与触发矩阵
 
@@ -138,7 +138,7 @@ flowchart TD
 
 ## 6. 状态机与故障锁存
 
-状态描述的是调参器，不是替代 `Mode` 的另一套航行模式。
+状态描述的是调参器，不是替代 `ap_mode_t`（`AP_MODE_*`）的另一套航行模式。
 
 ```mermaid
 stateDiagram-v2
@@ -167,7 +167,7 @@ stateDiagram-v2
 - `Latched` 可以携带一个仍被允许使用的冻结目标；这不表示自动模式始终可用，模式层仍可选择退出。
 - `NoGain` 不返回伪造的零增益/NaN 作为信号，也不允许 Core 继续正常 PD 调用。必须走显式故障返回分支。
 - 学习许可分解为操作授权、模式准入、工况准入、计划有效、故障锁存和恢复条件；不能由一个速度比较覆盖全部结果。
-- 停用请求和安全故障最迟在**下一次输出提交前**阻断载波和学习提交。控制循环未运行/超时的情况，由独立调度监测或硬件保护覆盖；不能声称仅靠 `tick()` 处理所有超时。
+- 停用请求和安全故障最迟在**下一次输出提交前**阻断载波和学习提交。控制循环未运行/超时的情况，由独立调度监测或硬件保护覆盖；不能声称仅靠 `auto_tuner_tick()` 处理所有超时。
 
 ## 7. 一次回退事务的执行顺序
 
@@ -176,7 +176,7 @@ stateDiagram-v2
 ```mermaid
 sequenceDiagram
     participant S as Core/安全监督层
-    participant T as AutoTuner 控制任务
+    participant T as auto_tuner 控制任务
     participant C as 候选配置任务
     participant P as PD/执行器路径
     participant L as 非阻塞日志
@@ -202,7 +202,7 @@ sequenceDiagram
 
 ### 7.2 拟议决策接口
 
-建议扩展 `tick()` 的返回契约，或新增与返回值同版本的决策包，至少携带：
+建议扩展 `auto_tuner_tick()` 的返回契约，或新增与返回值同版本的决策包，至少携带：
 
 ```text
 TunerDecision（拟议接口，并非可直接调用的现有 API）
@@ -213,7 +213,7 @@ TunerDecision（拟议接口，并非可直接调用的现有 API）
   runtimeEpoch, safetyEpoch, planId, checkpointId, eventId
 ```
 
-Core 必须先检查决策有效性/版本，再 `setGains()` 和执行闭环。没有有效增益时，正常路径不能“暂用上次返回值”掩盖故障；确需短时保持某输出时，必须由已批准的监督策略显式授权、限制时长并监测执行结果。
+Core 必须先检查决策有效性/版本，再经 `pd_controller_set_gains()` 下发增益并执行闭环。没有有效增益时，正常路径不能“暂用上次返回值”掩盖故障；确需短时保持某输出时，必须由已批准的监督策略显式授权、限制时长并监测执行结果。
 
 ### 7.3 拟议执行骨架
 
@@ -240,7 +240,7 @@ process_control_cycle(input, events):
     commit candidate only if epoch, final envelope and safety checks still match
 ```
 
-这里的执行顺序是契约，不是当前代码的实现。回退路径不得在返回前再次落入正常 `escDither`，也不得在异常分支中执行 Flash 擦写、网络等待或无界分配。
+这里的执行顺序是契约，不是当前代码的实现。回退路径不得在返回前再次落入正常 `auto_tuner_esc_dither()`，也不得在异常分支中执行 Flash 擦写、网络等待或无界分配。
 
 ## 8. 状态清理与证据保留矩阵
 
@@ -264,7 +264,7 @@ process_control_cycle(input, events):
 
 ### 9.1 恢复增益不能顺手重置整个 PD
 
-`PdController::reset()` 会把 `prevOut_` 等清零。若只是更换 ESC 中心、传感器连续有效，应保留合法的 PD 连续状态，再通过已验证的最终输出约束；若观测不连续，则使微分记忆失效，用首个有效观测重新初始化，避免跨掉拍求导。
+`pd_controller_reset()`（pd_controller.h:62）会把 `prev_out_` 等清零。若只是更换 ESC 中心、传感器连续有效，应保留合法的 PD 连续状态，再通过已验证的最终输出约束；若观测不连续，则使微分记忆失效，用首个有效观测重新初始化，避免跨掉拍求导。
 
 新模式进入时，应根据真实有效的舵角反馈和执行器状态初始化输出基准，不能无条件从 0° 开始，也不能把陈旧反馈当作实际舵角。正常增益切换与模式重置必须分别测试。
 
@@ -396,7 +396,7 @@ flowchart LR
 
 UI 应分别显示“航向闭环仍运行但 ESC 已停学”“已恢复基线、等待确认”和“自动控制不可继续、需接管”等状态；没有设备新鲜遥测时显示断开/陈旧，不使用本地 JS 演示状态冒充设备结果。
 
-日志使用有界队列；队列满时保护动作继续，记录丢弃计数和最近关键事件摘要。控制路径不等待完整故障文件保存。调试 `force*`/私有状态注入仍只用于试验，不作为正式恢复入口。
+日志使用有界队列；队列满时保护动作继续，记录丢弃计数和最近关键事件摘要。控制路径不等待完整故障文件保存。调试 `tuner_debug_api_force_*` 系列/状态注入仍只用于试验，不作为正式恢复入口。
 
 ## 15. 验收用例与必须成立的不变量
 

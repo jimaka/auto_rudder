@@ -85,12 +85,12 @@ codegraph init
 | `codegraph status [path]` | 查看索引状态与统计（`-j` 输出 JSON） |
 | `codegraph daemons` | 管理后台守护进程（自动同步服务） |
 
-本仓库（auto_rudder）现状：
+本仓库（auto_rudder）现状（2026-10-10 用 `codegraph sync` 刷新；control/ 已移植为 C99，索引语言随之变化）：
 
 ```text
-Files: 27 | Nodes: 518 | Edges: 1,640 | DB: 1.87 MB
-Node 构成：function 166、import 117、method 114、variable 35、struct 28 …
-语言：cpp 21、python 6
+Files: 72 | Nodes: 1,850 | Edges: 5,262 | DB: 6.09 MB
+Node 构成：variable 643、function 579、import 410、file 72、method 70、struct 41 …
+语言：c 15、cpp 11、python 46
 ```
 
 ## 4. 常用命令
@@ -98,15 +98,15 @@ Node 构成：function 166、import 117、method 114、variable 35、struct 28 �
 ### 4.1 符号搜索
 
 ```bash
-codegraph query AutoTuner          # 搜符号，默认 10 条
-codegraph query --kind class Auto  # 按类型过滤（function/class/method/…）
-codegraph query --json tick        # JSON 输出，便于脚本处理
+codegraph query auto_tuner                # 搜符号，默认 10 条
+codegraph query --kind struct auto_tuner  # 按类型过滤（function/struct/method/…）
+codegraph query --json tick               # JSON 输出，便于脚本处理
 ```
 
 ### 4.2 区域探索（最常用）
 
 ```bash
-codegraph explore "AutoTuner tick 调用链"
+codegraph explore "auto_tuner_tick 调用链"
 codegraph explore "辨识器如何喂给调参器"
 ```
 
@@ -115,16 +115,16 @@ codegraph explore "辨识器如何喂给调参器"
 ### 4.3 单符号 / 单文件视图
 
 ```bash
-codegraph node AutoTuner::tick      # 符号源码 + 调用者/被调用者
-codegraph node -f control/include/auto_tuner.hpp   # 文件行号视图 + 依赖方
-codegraph node -f control/include/auto_tuner.hpp --offset 150 --limit 40
+codegraph node auto_tuner_tick      # 符号源码 + 调用者/被调用者
+codegraph node -f control/include/auto_tuner.h   # 文件行号视图 + 依赖方
+codegraph node -f control/include/auto_tuner.h --offset 150 --limit 40
 ```
 
 ### 4.4 项目文件结构
 
 ```bash
 codegraph files                              # 树形文件结构
-codegraph files --pattern '*.hpp' --flat     # 按 glob 过滤
+codegraph files --pattern '*.h' --format flat   # 按 glob 过滤
 codegraph files --filter control --max-depth 3
 ```
 

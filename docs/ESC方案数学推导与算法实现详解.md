@@ -7,7 +7,7 @@ pre.mermaid-block svg { max-height: 940px; }
 
 > 本文档是船舶自动舵 ESC（Extremum Seeking Control，极值搜索控制）在线调参方案的专项技术文档，包含两部分：**数学推导**（第 2~4 章，不跳步的完整推导）与**算法实现**（第 5 章，代码级流程），并给出仿真验证（第 6 章）与已知限制的诚实讨论（第 7 章）。
 >
-> 事实来源约定：一切公式与流程均与源码严格对齐——`control/include/auto_tuner.hpp`（ESC / 极点配置 / 稳定门）、`control/include/pd_controller.hpp`（PD 律）、`control/include/nomoto_identifier.hpp`（Nomoto 辨识）、`control/include/autopilot_core.hpp`（模式与主循环）。引用格式：`文件路径:行号`。高层背景参见 `docs/工程总体分析与ESC方案原理.md` 第 3 节，本文在其基础上展开全部中间步骤。
+> 事实来源约定：一切公式与流程均与源码严格对齐——`control/include/auto_tuner.h`（ESC / 极点配置 / 稳定门）、`control/include/pd_controller.h`（PD 律）、`control/include/nomoto_identifier.h`（Nomoto 辨识）、`control/include/autopilot_core.h`（模式与主循环），均为 C99 header-only（`static inline`）实现；单元测试仍为 C++17 gtest。引用格式：`文件路径:行号`。高层背景参见 `docs/工程总体分析与ESC方案原理.md` 第 3 节，本文在其基础上展开全部中间步骤。
 >
 > 记号约定：$\theta$ 泛指被整定参数（$K_p$ 或 $K_d$），$\bar\theta$ 为其去载波中心值，上标 $*$ 表示最优点，$\hat K,\hat T$ 为 RLS 辨识估计值。
 
@@ -42,19 +42,19 @@ pre.mermaid-block svg { max-height: 940px; }
 
 工程采用由粗到细的三层结构（设计文档 §3.10）：
 
-1. **层 1 增益调度表**（`gain_schedule.hpp`）：按船速 × 海况查表给名义增益，管"快变量"（航速），是任何情况下的兜底；
-2. **层 2 RLS 辨识 + 极点配置**（`nomoto_identifier.hpp` + `AutoTuner::polePlacement`）：在线辨识 $\hat K,\hat T$，解析反解 PD 增益，建立**基线（baseline）**——一个"已验证安全"的锚点；
-3. **层 3 ESC 极值搜索**（`AutoTuner` 的 ESC 环节）：在基线附近注入 $\pm5\%$ 正交载波，实测性能梯度做连续微调。
+1. **层 1 增益调度表**（`gain_schedule.h`）：按船速 × 海况查表给名义增益，管"快变量"（航速），是任何情况下的兜底；
+2. **层 2 RLS 辨识 + 极点配置**（`nomoto_identifier.h` + `auto_tuner_pole_placement`）：在线辨识 $\hat K,\hat T$，解析反解 PD 增益，建立**基线（baseline）**——一个"已验证安全"的锚点；
+3. **层 3 ESC 极值搜索**（`auto_tuner_t` 的 ESC 环节）：在基线附近注入 $\pm5\%$ 正交载波，实测性能梯度做连续微调。
 
-三层的分工由理论保证界定：ESC 的平均化稳定性结论是**局部**的（§4.10），只覆盖基线邻域；全局的粗调由层 1/层 2 负责。基线建立后增益所有权移交 `AutoTuner`，不再跟随调度表每拍刷新（`auto_tuner.hpp:155`）；当辨识显示 $K,T$ 相对漂移超 25% 阈值时重新极点配置并重锚 ESC（P12 漂移重基线，§5.6）。
+三层的分工由理论保证界定：ESC 的平均化稳定性结论是**局部**的（§4.10），只覆盖基线邻域；全局的粗调由层 1/层 2 负责。基线建立后增益所有权移交 `auto_tuner_t`，不再跟随调度表每拍刷新（`auto_tuner.h:583`）；当辨识显示 $K,T$ 相对漂移超 25% 阈值时重新极点配置并重锚 ESC（P12 漂移重基线，§5.6）。
 
 ### 1.3 记号与默认参数
 
-下表是全文使用的符号与代码默认值（`AutoTuner::Params`，`auto_tuner.hpp:82-106`）：
+下表是全文使用的符号与代码默认值（`auto_tuner_params_t`，`auto_tuner.h:99-123`，默认值由 `auto_tuner_default_params()` 按值返回）：
 
 | 符号 | 含义 | 默认值 |
 |---|---|---|
-| $\hat K,\hat T$ | Nomoto 一阶模型参数估计（`IdSnapshot`，`auto_tuner.hpp:31-36`） | 典型船 $K{=}0.2,\,T{=}8$ |
+| $\hat K,\hat T$ | Nomoto 一阶模型参数估计（`id_snapshot_t`，`auto_tuner.h:67-72`） | 典型船 $K{=}0.2,\,T{=}8$ |
 | $\zeta,\omega_n$ | 极点配置目标阻尼比 / 自然频率（`zeta/wn`） | $0.85$ / $0.20\ \mathrm{rad/s}$ |
 | $a$ | ESC 相对摄动幅值（`escAmp`） | $0.05$（5%） |
 | $\omega$ | ESC 载波角频率（`escFreq`） | $0.05\ \mathrm{rad/s}$（周期 $\approx 125.7\ \mathrm{s}$） |
@@ -86,17 +86,17 @@ $$
 G(s)\;=\;\frac{\psi(s)}{\delta(s)}\;=\;\frac{K}{s\,(Ts+1)}
 $$
 
-其中 $K$（旋回性指数，量纲 $\mathrm{s^{-1}}$）表示单位舵角产生的稳态转首率，$T$（追随性指数，量纲 $\mathrm{s}$）表示转向惯性时间常数。$K,T$ 随船速/载况/海况缓变，由 `NomotoIdentifier` 在线 RLS 辨识（`nomoto_identifier.hpp`），经只读快照 `IdSnapshot`（`auto_tuner.hpp:31-36`）送入 `AutoTuner`。
+其中 $K$（旋回性指数，量纲 $\mathrm{s^{-1}}$）表示单位舵角产生的稳态转首率，$T$（追随性指数，量纲 $\mathrm{s}$）表示转向惯性时间常数。$K,T$ 随船速/载况/海况缓变，由 `nomoto_identifier_t` 在线 RLS 辨识（`nomoto_identifier.h`），经只读快照 `id_snapshot_t`（`auto_tuner.h:67-72`）送入 `auto_tuner_t`。
 
 ### 2.2 PD 控制律与理想化假设
 
-理想 PD 律（对应设计文档 §3.2，代码 `pd_controller.hpp:90`）：
+理想 PD 律（对应设计文档 §3.2，代码 `pd_controller.h:160`）：
 
 $$
 \delta = K_p\,e + K_d\,\dot e,\qquad e = \psi_r - \psi
 $$
 
-频域写法 $\delta(s) = (K_p + K_d s)\,E(s)$。工程实现中还有四个非线性/滤波环节（`pd_controller.hpp:66-109`）：$0.3^\circ$ 死区（:71）、微分一阶低通 $\tau{=}0.2\ \mathrm{s}$（:86-87）、舵角 $\pm35^\circ$ 与舵速 $10^\circ/\mathrm{s}$ 限幅（:93-100）、$0.1^\circ$ 量化（:103）。**本章解析推导采用理想线性化假设**，其合理性：
+频域写法 $\delta(s) = (K_p + K_d s)\,E(s)$。工程实现中还有四个非线性/滤波环节（`pd_controller.h:130-179`）：$0.3^\circ$ 死区（:136）、微分一阶低通 $\tau{=}0.2\ \mathrm{s}$（:156-157）、舵角 $\pm35^\circ$ 与舵速 $10^\circ/\mathrm{s}$ 限幅（:162-170）、$0.1^\circ$ 量化（:173）。**本章解析推导采用理想线性化假设**，其合理性：
 
 - 微分滤波时间常数 $\tau=0.2\ \mathrm{s} \ll 1/\omega_n = 5\ \mathrm{s}$，在闭环带宽内滤波器近似为直通；
 - 死区/量化仅引入 $O(0.1^\circ\sim0.3^\circ)$ 的残差，ESC 层会把这些残差当作代价的一部分在线吸收；
@@ -126,7 +126,7 @@ $$
 \boxed{\;T s^2+(1+K\,K_d)\,s+K\,K_p = 0\;}
 $$
 
-二阶系统 Routh 稳定条件即各项系数同号：$T>0$、$KK_p>0$、$1+KK_d>0$。代码中 `polePlacement` 把 $K_d$ 钳到非负（`auto_tuner.hpp:235`），保证 $1+KK_d\ge 1>0$，$K_p>0$ 由稳定门强制（:246）。
+二阶系统 Routh 稳定条件即各项系数同号：$T>0$、$KK_p>0$、$1+KK_d>0$。代码中 `auto_tuner_pole_placement` 把 $K_d$ 钳到非负（`auto_tuner.h:343`），保证 $1+KK_d\ge 1>0$，$K_p>0$ 由稳定门强制（:357）。
 
 ### 2.4 极点配置：对照标准二阶反解 $K_p,K_d$
 
@@ -144,16 +144,16 @@ $$
 2\zeta\omega_n=\frac{1+K K_d}{T}
 $$
 
-由第一式直接解出 $K_p$；第二式两边乘 $T$ 得 $KK_d = 2\zeta\omega_n T - 1$，再解出 $K_d$。以辨识估计 $\hat K,\hat T$ 代替真值，即得**极点配置公式**（全仓库唯一实现处 `polePlacement`，`auto_tuner.hpp:228-237`，代码 :233-234）：
+由第一式直接解出 $K_p$；第二式两边乘 $T$ 得 $KK_d = 2\zeta\omega_n T - 1$，再解出 $K_d$。以辨识估计 $\hat K,\hat T$ 代替真值，即得**极点配置公式**（全仓库唯一实现处 `auto_tuner_pole_placement`，`auto_tuner.h:335-345`，代码 :341-342）：
 
 $$
 \boxed{\;K_p=\frac{\omega_n^2\,\hat T}{\hat K},\qquad
 K_d=\frac{2\zeta\omega_n\hat T-1}{\hat K}\;}
 $$
 
-代码中 `kdRaw < 0` 时钳为 0（:235）：当 $2\zeta\omega_n\hat T<1$，即 $\hat T<\dfrac{1}{2\zeta\omega_n}=\dfrac{1}{2\times0.85\times0.20}\approx 2.94\ \mathrm{s}$ 时解析解要求负 $K_d$——负微分增益会反向放大振荡（$1+KK_d<1$，等效阻尼被削甚至变负），故钳 0，阻尼由对象的 $1$ 项天然提供。
+代码中 `kdRaw < 0` 时钳为 0（:343）：当 $2\zeta\omega_n\hat T<1$，即 $\hat T<\dfrac{1}{2\zeta\omega_n}=\dfrac{1}{2\times0.85\times0.20}\approx 2.94\ \mathrm{s}$ 时解析解要求负 $K_d$——负微分增益会反向放大振荡（$1+KK_d<1$，等效阻尼被削甚至变负），故钳 0，阻尼由对象的 $1$ 项天然提供。
 
-**一致性校验（正/反解互逆）**：稳定门 `stabilityCheck`（`auto_tuner.hpp:241-254`）用同一组公式从 $(K_p,K_d,\hat K,\hat T)$ 反解闭环模态（:247-248）：
+**一致性校验（正/反解互逆）**：稳定门 `auto_tuner_stability_check`（`auto_tuner.h:350-365`）用同一组公式从 $(K_p,K_d,\hat K,\hat T)$ 反解闭环模态（:358-359）：
 
 $$
 \tilde\omega_n=\sqrt{\frac{K_p\hat K}{\hat T}},
@@ -169,7 +169,7 @@ $$
 - **调节时间**：5% 准则 $t_s\approx 3/(\zeta\omega_n)=3/0.17\approx 17.6\ \mathrm{s}$，满足 $\le 30\ \mathrm{s}$ 指标且留有余量。
 - **振荡模态**：阻尼振荡频率 $\omega_d=\omega_n\sqrt{1-\zeta^2}\approx 0.105\ \mathrm{rad/s}$，视在周期约 $60\ \mathrm{s}$——闭环"秒级到十秒级"的时间尺度，是 ESC 时间尺度分离假设（§4.10）的基准。
 - **与波浪谱的关系**：波浪遭遇频率约 $0.05\sim0.2\ \mathrm{Hz}$（$0.31\sim1.26\ \mathrm{rad/s}$），闭环带宽 $\omega_n=0.20\ \mathrm{rad/s}$ 明显低于波频，控制器不试图对抗波频摇艏——这是节能口径的正确选择（打舵压不住波频运动，只会白耗舵机能耗）。
-- **稳定门余量**：`wnMax=0.5`、`zetaMin=0.6`（`auto_tuner.hpp:98-99`），即 ESC 微调被允许在 $\omega_n\in(0,0.5]$、$\zeta\in[0.6,\infty)$ 的模态包络内移动，目标点 $(0.20,0.85)$ 位于包络内部。
+- **稳定门余量**：`wnMax=0.5`、`zetaMin=0.6`（`auto_tuner.h:115-116`），即 ESC 微调被允许在 $\omega_n\in(0,0.5]$、$\zeta\in[0.6,\infty)$ 的模态包络内移动，目标点 $(0.20,0.85)$ 位于包络内部。
 
 ---
 
@@ -181,14 +181,14 @@ $$
 J=\int_0^{T_w}\Bigl(t\,|e(t)|+w_U\,|\delta(t)|+w_{Du}\,|\dot\delta(t)|\Bigr)\,dt
 $$
 
-离散实现（`computeJ`，`auto_tuner.hpp:214-223`；每拍增量 `accumulate`，:369-370）：
+离散实现（`auto_tuner_compute_j`，`auto_tuner.h:371-383`；每拍增量 `auto_tuner_accumulate`，:449-451）：
 
 $$
 J \approx \sum_{k=0}^{N-1}\Bigl(t_k|e_k|+w_U|\delta_k|+w_{Du}|\Delta\delta_k|\Bigr)\,dt,
 \qquad t_k=k\,dt,\quad N=T_w/dt=3000
 $$
 
-窗口**非重叠**，结算后清零（`escStep` 内 :421-428）；样本存 `RingBuffer<double,3000>`（:483-485），主循环零堆分配。ITAE 时钟 $t_k$ 每窗从 0 重启（`accumulate` :359 用 `windowErr_.size()*dt`），保证各窗 $J$ 口径一致。注意 `computeJ` 在模块内只用于可观测输出 `lastJ_`（:401，另经调试接口/仿真外读），ESC 梯度并不直接由它差分得到（见第 4 章）。
+窗口**非重叠**，结算后清零（`auto_tuner_esc_step` 内 :502-510）；样本存 `auto_tuner_ring_buffer_t`（容量 3000，宏 `AUTO_TUNER_WIN_N`，:51；成员 :157-159），主循环零堆分配。ITAE 时钟 $t_k$ 每窗从 0 重启（`auto_tuner_accumulate` :439 用 `auto_tuner_ring_buffer_size()*dt`），保证各窗 $J$ 口径一致。注意 `auto_tuner_compute_j` 在模块内只用于可观测输出 `last_j_`（:484，另经调试接口/仿真外读），ESC 梯度并不直接由它差分得到（见第 4 章）。
 
 三项的量纲与权重：$e,\delta$ 取度，$t\,|e|$ 主导全项（$T_w$ 尺度下数值最大），$w_U=0.01$、$w_{Du}=0.005$ 是小权重修正项。
 
@@ -231,7 +231,7 @@ $$
 
 ### 4.2 注入相对摄动后 $J(t)$ 的谐波展开（系数写全）
 
-代码注入的是**相对（乘性）摄动**（`escDither`，`auto_tuner.hpp:385-391`）：
+代码注入的是**相对（乘性）摄动**（`auto_tuner_esc_dither`，`auto_tuner.h:466-472`）：
 
 $$
 \theta(t)=\bar\theta\,\bigl(1+a\sin\omega t\bigr)
@@ -295,8 +295,8 @@ $$
 | 配置 | $\omega\tau_H$ | $\lvert H(j\omega)\rvert$ | $\varphi_H$ | $\operatorname{Re}H(j\omega)=\dfrac{(\omega\tau_H)^2}{1+(\omega\tau_H)^2}$ |
 |---|---|---|---|---|
 | 默认 $\omega{=}0.05,\ \tau_H{=}5$ | $0.25$ | $0.2425$ | $75.96^\circ$ | $\mathbf{0.0588}$ |
-| 收敛测试 $\omega{=}2\pi/60,\ \tau_H{=}30$（`test_auto_tuner.cpp:179-181`） | $3.14$ | $0.953$ | $17.7^\circ$ | $0.908$ |
-| 单元测试 $\omega{=}2\pi,\ \tau_H{=}5$（`test_autopilot_core.cpp:146`） | $31.4$ | $0.9995$ | $1.8^\circ$ | $0.999$ |
+| 收敛测试 $\omega{=}2\pi/60,\ \tau_H{=}30$（`test_auto_tuner.cpp:214-216`） | $3.14$ | $0.953$ | $17.7^\circ$ | $0.908$ |
+| 单元测试 $\omega{=}2\pi,\ \tau_H{=}5$（`test_autopilot_core.cpp:158`） | $31.4$ | $0.9995$ | $1.8^\circ$ | $0.999$ |
 
 下一节将证明：解调平均后只有**同相分量**留存，故梯度估计被乘上偏置因子 $\operatorname{Re}H(j\omega)$。默认参数下该因子仅 $0.059$——**梯度被衰减约 17 倍**；收敛测试配置下为 $0.91$，接近理想。这与高层文档"默认 $\omega=0.05$ 更像占位符、收敛测试实际改用 `escFreq=2π/60` 等配套参数"的备注互为印证（详见 §7.1 的完整讨论）。
 
@@ -309,7 +309,7 @@ y(t)=A\sin(\omega t+\varphi_H)+B\cos(2\omega t+\varphi_2),
 \qquad A=J''\bar\theta a\Delta\bar\theta\,|H(j\omega)|
 $$
 
-乘以与本拍注入**同相**的载波 $\sin\omega t$（代码 `accumulate` :376：`demodKpSum_ += hpfY_ * std::sin(escPhase_)`，同一 `escPhase_` 驱动 `escDither` 的注入，保证因果同相）。逐项展开：
+乘以与本拍注入**同相**的载波 $\sin\omega t$（代码 `auto_tuner_accumulate` :457：`demod_kp_sum_ += hpf_y_ * sin(esc_phase_)`，同一 `esc_phase_` 驱动 `auto_tuner_esc_dither` 的注入，保证因果同相）。逐项展开：
 
 **基波项**（积化和差 $\sin x\sin y=\frac12[\cos(x-y)-\cos(x+y)]$）：
 
@@ -331,7 +331,7 @@ $$
 2. **$2\omega$ 与 $\omega$、$3\omega$ 交流项**——整数周期窗口内均值为零；
 3. HPF 瞬态与残余慢漂——随 $\tau_H$ 指数衰减。
 
-注意 $\cos\varphi_H$ 因子：**载波相位必须对准**，任何相位失配（如 HPF 相移、额外滤波延迟）都按 $\cos(\text{失配})$ 衰减梯度。代码用同一 `escPhase_` 同时驱动注入与解调且解调在每拍即时进行（"因果解调"，:376-378），把这个失配压缩到只剩 HPF 相移 $\varphi_H$（另有一个"解调相位领先一拍"的存疑项，见 §7.4）。
+注意 $\cos\varphi_H$ 因子：**载波相位必须对准**，任何相位失配（如 HPF 相移、额外滤波延迟）都按 $\cos(\text{失配})$ 衰减梯度。代码用同一 `esc_phase_` 同时驱动注入与解调且解调在每拍即时进行（"因果解调"，:456-459），把这个失配压缩到只剩 HPF 相移 $\varphi_H$（另有一个"解调相位领先一拍"的存疑项，见 §7.4）。
 
 下图用合成信号（$J(\theta)=(\theta-\theta^*)^2$、$\bar\theta-\theta^*=0.8$、默认参数 $a=0.05$、$\omega=0.05\ \mathrm{rad/s}$）对这条链路做了数值验证：原始 $J(t)$ 的直流 + 基波 + 二倍频结构、HPF 后的幅值衰减（$\omega\tau_H=0.25$）、乘以同相载波后均值恒正（$\bar\theta$ 在最优点右侧、梯度为正），以及归一化滑动平均收敛到梯度估计值（幅值含 HPF 衰减因子，方向正确）。
 
@@ -339,7 +339,7 @@ $$
 
 ### 4.5 窗口平均与 $\hat g=\dfrac{2\sum(y_k\sin\varphi_k)}{aN}$ 的完整证明
 
-窗口内有 $N$ 拍样本，代码在窗末归一化（`escStep` :402-408，系数 :405）：
+窗口内有 $N$ 拍样本，代码在窗末归一化（`auto_tuner_esc_step` :486-490，系数 :487）：
 
 $$
 \hat g=\frac{2}{aN}\sum_{k=0}^{N-1}y_k\sin\varphi_k
@@ -387,7 +387,7 @@ $$
 - **$2$**：恰好抵消 $\sin^2$ 的窗口均值 $1/2$；
 - **$a$**：除掉注入摄动的幅值，把"每单位摄动引起的 $J$ 变化"还原出来。
 
-由于摄动是相对形式 $\theta=\bar\theta(1+u)$，$u=a\sin\omega t$ 无量纲，链式法则给出 $\dfrac{\partial J}{\partial u}=\bar\theta\,\dfrac{\partial J}{\partial\theta}$——所以 $\hat g$ 的准确含义是"**$J$ 对无量纲相对摄动的梯度**"（代码注释 :402 的"∂J/∂(增益相对摄动)"），数值上等于 $\bar\theta J'(\bar\theta)$，量纲与 $J$ 相同。这既是它的优点（多参数时天然按各自量级加权）也是 §4.11 量纲近似的来源。
+由于摄动是相对形式 $\theta=\bar\theta(1+u)$，$u=a\sin\omega t$ 无量纲，链式法则给出 $\dfrac{\partial J}{\partial u}=\bar\theta\,\dfrac{\partial J}{\partial\theta}$——所以 $\hat g$ 的准确含义是"**$J$ 对无量纲相对摄动的梯度**"（代码注释 :485 的"∂J/∂(增益相对摄动)"），数值上等于 $\bar\theta J'(\bar\theta)$，量纲与 $J$ 相同。这既是它的优点（多参数时天然按各自量级加权）也是 §4.11 量纲近似的来源。
 
 ---
 
@@ -403,7 +403,7 @@ H\,(\boldsymbol\theta-\boldsymbol\theta^*),\qquad
 H=\begin{pmatrix}H_{11}&H_{12}\\H_{12}&H_{22}\end{pmatrix}\succ 0
 $$
 
-注入正交载波（`escDither`，`auto_tuner.hpp:387-388`）：
+注入正交载波（`auto_tuner_esc_dither`，`auto_tuner.h:468-469`）：
 
 $$
 K_p(t)=\bar K_p\bigl(1+a\sin\omega t\bigr),\qquad
@@ -432,7 +432,7 @@ $$
 
 #### 4.6.2 正交性：$\langle\sin\cdot\cos\rangle=0$ 的证明与解调分离
 
-$K_d$ 通道的解调用 $\cos\omega t$（`accumulate` :377）。$K_p$ 路解调时，$K_d$ 载波分量的贡献为：
+$K_d$ 通道的解调用 $\cos\omega t$（`auto_tuner_accumulate` :458）。$K_p$ 路解调时，$K_d$ 载波分量的贡献为：
 
 $$
 \Big\langle a\bar\theta_2\frac{\partial J}{\partial\theta_2}\cos\omega t\cdot\sin\omega t\Big\rangle
@@ -447,9 +447,9 @@ $$
 \hat g_{K_d}=\frac{2}{aN}\sum_k y_k\cos\varphi_k=\bar K_d\,\frac{\partial J}{\partial K_d}\operatorname{Re}H(j\omega)
 $$
 
-（`escStep` :402-408，同一归一化系数作用于两路累积量 `demodKpSum_/demodKdSum_`。）
+（`auto_tuner_esc_step` :486-490，同一归一化系数作用于两路累积量 `demod_kp_sum_/demod_kd_sum_`。）
 
-下图在合成二维二次 Bowl $J(K_p,K_d)$ 上复现了双参数搜索（算法参数与 `auto_tuner.hpp` 一致：$a=0.05$、$\omega=0.05\ \mathrm{rad/s}$、$\eta=0.02$、$\pm10\%$ 限幅）：正交 sin/cos 摄动下，增益轨迹从偏离初值 $(0.42,0.08)$ 螺旋收敛到最优点 $(K_p^*,K_d^*)$ 附近。
+下图在合成二维二次 Bowl $J(K_p,K_d)$ 上复现了双参数搜索（算法参数与 `auto_tuner.h` 默认参数一致：$a=0.05$、$\omega=0.05\ \mathrm{rad/s}$、$\eta=0.02$、$\pm10\%$ 限幅）：正交 sin/cos 摄动下，增益轨迹从偏离初值 $(0.42,0.08)$ 螺旋收敛到最优点 $(K_p^*,K_d^*)$ 附近。
 
 ![双参数 ESC 收敛轨迹（合成二次 Bowl）](../assets/esc_math_2param.png)
 
@@ -488,8 +488,8 @@ $$
 默认参数下的量级结论（$\varphi_0=0$ 参考相位）：
 
 - 串扰项本身很小（$\sim0.6\%$），**真正严重的是二倍频泄漏**：其贡献约 $\dfrac{2}{a}\cdot\dfrac{J''\bar\theta^2a^2}{4}\cdot0.225\cdot|H(j2\omega)|\approx0.05\,a\,J''\bar\theta^2$（$|H(j2\omega)|=0.447$），与梯度信号 $J''\bar\theta\Delta\bar\theta\cdot\operatorname{Re}H\approx0.059\,J''\bar\theta\Delta\bar\theta$ 之比为 $\approx 0.86\,a\,\bar\theta/\Delta\bar\theta$——**当 $|\Delta\bar\theta|\lesssim 4\%\cdot\bar\theta$ 时，谐波泄漏超过真实梯度信号**，估计在最优点附近几个百分点的邻域内失去方向性，表现为围绕 $\theta^*$ 的极限环；
-- 代码的载波相位**跨窗连续**（`escPhase_` 在 `reset/rebaseEsc` 中刻意保留，:439-440、:467），非整数周期意味着每窗起点相位 $\varphi_0$ 逐窗轮转，上述残余不再是固定偏置而在窗间近似零均值涨落——**偏置转化为方差**（§4.11），由 LPF 与多窗平均部分吸收；
-- 结论与工程备注一致：**默认 $\omega=0.05\ \mathrm{rad/s}$（周期 $125.7\ \mathrm{s}$）与 $T_w=60\ \mathrm{s}$ 存在结构性张力**——窗内装不满半个载波周期，§4.5 的三个均值事实全部失效；收敛测试改用 $\omega=2\pi/60$（每窗恰好 1 个整周期，`test_auto_tuner.cpp:179-181`）后所有正交/归一化关系严格成立，代价是 HPF 偏置因子仍有 $0.908$（$\tau_H=30$）。参数整定的正确顺序是：先定 $T_w$，再取 $\omega=2\pi n/T_w$，最后配 $\tau_H$ 使 $(\omega\tau_H)^2/(1+(\omega\tau_H)^2)\gtrsim0.9$。该问题的完整讨论见 §7.1。
+- 代码的载波相位**跨窗连续**（`esc_phase_` 在窗口结算与 `auto_tuner_rebase_esc` 中刻意保留，注释 :412-413、声明 :145），非整数周期意味着每窗起点相位 $\varphi_0$ 逐窗轮转，上述残余不再是固定偏置而在窗间近似零均值涨落——**偏置转化为方差**（§4.11），由 LPF 与多窗平均部分吸收；
+- 结论与工程备注一致：**默认 $\omega=0.05\ \mathrm{rad/s}$（周期 $125.7\ \mathrm{s}$）与 $T_w=60\ \mathrm{s}$ 存在结构性张力**——窗内装不满半个载波周期，§4.5 的三个均值事实全部失效；收敛测试改用 $\omega=2\pi/60$（每窗恰好 1 个整周期，`test_auto_tuner.cpp:214-216`）后所有正交/归一化关系严格成立，代价是 HPF 偏置因子仍有 $0.908$（$\tau_H=30$）。参数整定的正确顺序是：先定 $T_w$，再取 $\omega=2\pi n/T_w$，最后配 $\tau_H$ 使 $(\omega\tau_H)^2/(1+(\omega\tau_H)^2)\gtrsim0.9$。该问题的完整讨论见 §7.1。
 
 ### 4.8 离散化实现：每拍 HPF 与窗末 LPF
 
@@ -518,11 +518,11 @@ y_k(\tau_H+dt)=\tau_H\bigl(y_{k-1}+c_k-c_{k-1}\bigr)
 \alpha_H=\frac{\tau_H}{\tau_H+dt}\;}
 $$
 
-与代码逐字对应（`accumulate`，`auto_tuner.hpp:372-373`）：`alphaH = escHPFtau/(escHPFtau+dt)`，`hpfY_ = alphaH*(hpfY_ + c - hpfCPrev_)`。数值：$\alpha_H=5/5.02=0.99602$。注意 $c_k$ 是**每拍**成本增量 $c_k=(t_k|e_k|+w_U|\delta_k|+w_{Du}|\Delta\delta_k|)\,dt$（:369-370），与 `computeJ` 的被积函数严格一致——HPF 的输入与被积序列同口径，差分 $c_k-c_{k-1}$ 与乘法 $\alpha_H$ 共同实现"去直流、留交流"。
+与代码逐字对应（`auto_tuner_accumulate`，`auto_tuner.h:452-455`）：`alphaH = escHPFtau/(escHPFtau+dt)`，`hpf_y_ = alphaH*(hpf_y_ + c - hpf_c_prev_)`。数值：$\alpha_H=5/5.02=0.99602$。注意 $c_k$ 是**每拍**成本增量 $c_k=(t_k|e_k|+w_U|\delta_k|+w_{Du}|\Delta\delta_k|)\,dt$（:449-451），与 `auto_tuner_compute_j` 的被积函数严格一致——HPF 的输入与被积序列同口径，差分 $c_k-c_{k-1}$ 与乘法 $\alpha_H$ 共同实现"去直流、留交流"。
 
 #### 4.8.2 窗末 LPF：为什么系数必须用 $T_w$ 而非 $dt$（P11 整改教训）
 
-梯度低通的连续模型 $G(s)=\dfrac{1}{\tau_L s+1}$，即 $\tau_L\dot g+g=\hat g$。它的输入 $\hat g$ **每 $T_w$ 秒才到达一个新样本**（`escStep` 由 `settleWindow_` 每 `winBeats` 拍调用一次，:171-177 → :336-348 → :339）。因此离散化时真实的采样间隔是 $T_w$，后向欧拉给出：
+梯度低通的连续模型 $G(s)=\dfrac{1}{\tau_L s+1}$，即 $\tau_L\dot g+g=\hat g$。它的输入 $\hat g$ **每 $T_w$ 秒才到达一个新样本**（`auto_tuner_esc_step` 由 `auto_tuner_settle_window` 每 `winBeats` 拍调用一次，:600-610 → :552-566 → :556）。因此离散化时真实的采样间隔是 $T_w$，后向欧拉给出：
 
 $$
 \tau_L\frac{g_w-g_{w-1}}{T_w}+g_w=\hat g_w
@@ -535,9 +535,9 @@ $$
 \alpha_L=\frac{T_w}{\tau_L+T_w}=\frac{60}{10+60}=0.857\;}
 $$
 
-与代码逐字对应（`escStep` :410-412）：`alphaL = windowSec/(escLPFtau+windowSec)`。
+与代码逐字对应（`auto_tuner_esc_step` :492-494）：`alphaL = windowSec/(escLPFtau+windowSec)`。
 
-**P11 教训的定量表述**：旧实现把按 $dt=0.02\ \mathrm{s}$ 设计的系数用在每 $T_w=60\ \mathrm{s}$ 才来一个的样本上。若错误地用 $dt$ 计算，$\alpha_L^{错}=\dfrac{0.02}{10.02}=0.002$，与正确值 $0.857$ 相差约 **430 倍**——新梯度几乎进不了估计器；HPF 侧同理（按 $dt$ 设计的差分滤波器用在窗级样本上，等效时间常数被放大 $T_w/dt=3000$ 倍）。两重错误叠加使梯度被衰减 2~3 个数量级，调参结果与初值逐位相同。**原则：ESC 各环节运行在不同时间尺度——扰动/解调在每拍（$dt$）、LPF/积分在窗末（$T_w$）——每个滤波器系数必须用该环节真实的采样周期计算。**（整改记录见 `auto_tuner.hpp:8-12` 头注释。）
+**P11 教训的定量表述**：旧实现把按 $dt=0.02\ \mathrm{s}$ 设计的系数用在每 $T_w=60\ \mathrm{s}$ 才来一个的样本上。若错误地用 $dt$ 计算，$\alpha_L^{错}=\dfrac{0.02}{10.02}=0.002$，与正确值 $0.857$ 相差约 **430 倍**——新梯度几乎进不了估计器；HPF 侧同理（按 $dt$ 设计的差分滤波器用在窗级样本上，等效时间常数被放大 $T_w/dt=3000$ 倍）。两重错误叠加使梯度被衰减 2~3 个数量级，调参结果与初值逐位相同。**原则：ESC 各环节运行在不同时间尺度——扰动/解调在每拍（$dt$）、LPF/积分在窗末（$T_w$）——每个滤波器系数必须用该环节真实的采样周期计算。**（整改记录见 `auto_tuner.h:8-12` 头注释。）
 
 顺带指出：$\alpha_L=0.857$ 意味着新样本权重 85.7%，LPF 平滑很弱（等效滞后约 $(1-\alpha_L)/\alpha_L\approx0.17$ 个窗口）——梯度估计的方差主要靠窗口平均本身压低，而不是靠这个 LPF（《工程总体分析与ESC方案原理》§3.9 已列为已知限制）。
 
@@ -545,7 +545,7 @@ $$
 
 #### 4.9.1 平均化更新方程与收敛条件
 
-窗末更新（`escStep` :414-415）：$\bar\theta_{w+1}=\bar\theta_w-\eta\,g_w$。把 LPF 近似为直通（$\alpha_L=0.857$，滞后仅 0.17 窗，定性结论不变），代入 §4.5 的梯度估计 $\hat g=\bar\theta J''(\bar\theta-\theta^*)\operatorname{Re}H$：
+窗末更新（`auto_tuner_esc_step` :496-497）：$\bar\theta_{w+1}=\bar\theta_w-\eta\,g_w$。把 LPF 近似为直通（$\alpha_L=0.857$，滞后仅 0.17 窗，定性结论不变），代入 §4.5 的梯度估计 $\hat g=\bar\theta J''(\bar\theta-\theta^*)\operatorname{Re}H$：
 
 $$
 \Delta\bar\theta_{w+1}
@@ -563,18 +563,18 @@ $$
 
 收缩因子 $\rho=1-\eta\bar\theta J''\operatorname{Re}H$，等效连续时间常数 $\tau_{adapt}\approx\dfrac{T_w}{\eta\bar\theta J''\operatorname{Re}H}$。**困难在于 $J''$ 事先未知**（这正是用 ESC 而不是解析解的原因），所以无法先验设定最优 $\eta$；$\eta=0.02$ 是保守小步长，配合两道工程兜底：
 
-1. **更新限幅** `clampUpdate`（:455-464）：$|\Delta\bar\theta|\le\max(|\bar\theta_{old}|\cdot10\%,\,10^{-3})$。量级估计：仿真中窗口 $J\sim O(10^4)$（tune 试验 $J: 20834.9\to21173.2$），梯度 $\hat g=\bar\theta J'(\bar\theta)$ 同量级，$\eta\hat g$ 远超 $\pm10\%$ 限幅——**远离最优点时更新实际骑在限幅上**（每窗最多动 10%，相当于归一化的固定速率爬坡），只有接近最优点、梯度足够小时才进入上述线性收缩区。限幅因此同时扮演了"自适应步长归一化"与"野梯度防火墙"（单窗噪声/机动畸变造成的错误估计最多造成 10% 偏移，且随即被稳定门审查）双重角色；
-2. **稳定门 + 回退**（§5.5 工程层，§2.4 数学口径）：每窗结算后过 `stabilityCheck`，不过则 `revert` 回基线（`settleWindow_` :342-347），发散路径被硬切断。
+1. **更新限幅** `auto_tuner_clamp_update`（:394-402）：$|\Delta\bar\theta|\le\max(|\bar\theta_{old}|\cdot10\%,\,10^{-3})$。量级估计：仿真中窗口 $J\sim O(10^4)$（tune 试验 $J: 20834.9\to21173.2$），梯度 $\hat g=\bar\theta J'(\bar\theta)$ 同量级，$\eta\hat g$ 远超 $\pm10\%$ 限幅——**远离最优点时更新实际骑在限幅上**（每窗最多动 10%，相当于归一化的固定速率爬坡），只有接近最优点、梯度足够小时才进入上述线性收缩区。限幅因此同时扮演了"自适应步长归一化"与"野梯度防火墙"（单窗噪声/机动畸变造成的错误估计最多造成 10% 偏移，且随即被稳定门审查）双重角色；
+2. **稳定门 + 回退**（§5.5 工程层，§2.4 数学口径）：每窗结算后过 `auto_tuner_stability_check`，不过则 `auto_tuner_revert` 回基线（`auto_tuner_settle_window` :559-565），发散路径被硬切断。
 
 $\eta=0.02$ 的另一个作用是维护时间尺度分离：适应速率 $\eta\bar\theta J''/T_w$ 必须远慢于载波（§4.10），小 $\eta$ 直接拉大这个比例。
 
 #### 4.9.2 $\pm10\%$ 比例限幅与 $10^{-3}$ 绝对下限
 
-`clampUpdate`（:455-464）取 `maxDelta = max(|old|·maxUpdateFrac, absMinUpdate)`：
+`auto_tuner_clamp_update`（:394-402）取 `maxDelta = max(|old|·maxUpdateFrac, absMinUpdate)`：
 
 - **比例限幅（10%）**：单窗增益变动不超过当前值的十分之一，与 ESC"微调"定位一致——粗调是极点配置的事；
-- **绝对下限（$10^{-3}$，P11 引入）**：防止 $|old|=0$ 时比例上限退化为 0 造成永久锁死。边界情形：极点配置在 $\hat T<2.94\ \mathrm{s}$ 时把 $K_d$ 钳到 0（§2.4），此后 $K_d$ 通道的相对摄动 $\bar K_d(1+a\cos\omega t)\equiv0$，**该通道不再有自有激励，梯度信息只可能来自 Hessian 交叉项与噪声相关**；此时 `absMinUpdate` 保证"一旦出现非零梯度符号，更新步长不被比例上限锁死"，$K_d$ 能以每窗至多 $10^{-3}$ 的速率爬离 0（回归测试 `EscUpdateUnsticksFromZeroKd`，`test_auto_tuner.cpp:219-245`，断言 $0<K_d\le3\times10^{-3}$ 恰是这一机制的锁定）。这是一个**工程补丁而非数学上完备的激励**——数学上 $K_d=0$ 处无法测得该方向梯度，见 §7.5；
-- 更新后还有非负钳位（:418-419），与稳定门 $K_p>0$（:246）一起保证增益符号物理合法。
+- **绝对下限（$10^{-3}$，P11 引入）**：防止 $|old|=0$ 时比例上限退化为 0 造成永久锁死。边界情形：极点配置在 $\hat T<2.94\ \mathrm{s}$ 时把 $K_d$ 钳到 0（§2.4），此后 $K_d$ 通道的相对摄动 $\bar K_d(1+a\cos\omega t)\equiv0$，**该通道不再有自有激励，梯度信息只可能来自 Hessian 交叉项与噪声相关**；此时 `absMinUpdate` 保证"一旦出现非零梯度符号，更新步长不被比例上限锁死"，$K_d$ 能以每窗至多 $10^{-3}$ 的速率爬离 0（回归测试 `EscUpdateUnsticksFromZeroKd`，`test_auto_tuner.cpp:255-279`，断言 $0<K_d\le3\times10^{-3}$ 恰是这一机制的锁定）。这是一个**工程补丁而非数学上完备的激励**——数学上 $K_d=0$ 处无法测得该方向梯度，见 §7.5；
+- 更新后还有非负钳位（:500-501），与稳定门 $K_p>0$（:357）一起保证增益符号物理合法。
 
 ### 4.10 稳定性概述：时间尺度三分离与平均化/奇异摄动理论
 
@@ -605,9 +605,9 @@ $$
 | 定理条件（假设侧） | 本方案对应环节 |
 |---|---|
 | 代价 $J(\theta)$ 光滑，存在孤立局部极小且 $J''(\theta^*)>0$ | §3 代价函数对增益的静态映射（仿真/实测以 $J$ 平台确认极小存在） |
-| 闭环（被摄动的内环）对被调参数**指数稳定**且远快于适应环 | PD + Nomoto 闭环，$\zeta\ge0.6,\ \omega_n\le0.5$ 由稳定门保证（`stabilityCheck` :241-254）；时间尺度分离 §4.10.1 |
-| 摄动周期信号、幅值 $a$ 充分小 | $a=5\%$ 相对摄动（`escDither` :385-391） |
-| 适应增益 $\eta$ 充分小（奇异摄动参数） | $\eta=0.02$，另有 $\pm10\%$ 限幅压顶（`clampUpdate`） |
+| 闭环（被摄动的内环）对被调参数**指数稳定**且远快于适应环 | PD + Nomoto 闭环，$\zeta\ge0.6,\ \omega_n\le0.5$ 由稳定门保证（`auto_tuner_stability_check` :350-365）；时间尺度分离 §4.10.1 |
+| 摄动周期信号、幅值 $a$ 充分小 | $a=5\%$ 相对摄动（`auto_tuner_esc_dither` :466-472） |
+| 适应增益 $\eta$ 充分小（奇异摄动参数） | $\eta=0.02$，另有 $\pm10\%$ 限幅压顶（`auto_tuner_clamp_update`） |
 | HPF/LPF 截止频率配置使解调信号保相位 | $\tau_H,\tau_L$；§4.3/§4.8 给出量化判据 |
 
 **结论侧**：在上述条件下，存在 $a^*,\eta^*>0$，使得 $\forall a\le a^*,\eta\le\eta^*$，闭环轨迹**实用稳定（practical stability）**——$\theta(t)$ 以由平均化系统给出的速率局部指数收敛到 $\theta^*$ 的 $O(a)$ 邻域（邻域半径随 $a\to0$、$1/\omega\to0$ 而趋于 0）。对应到本方案：
@@ -625,7 +625,7 @@ $$
 | HPF 增益/相位（§4.3/§4.5） | 乘性因子 $\operatorname{Re}H(j\omega)=\dfrac{(\omega\tau_H)^2}{1+(\omega\tau_H)^2}$ | 默认 $0.059$（衰减 17 倍）；测试配置 $0.908$ |
 | 非整数窗口 $\sin^2$ 均值偏移（§4.7） | 乘性因子 $2m_{ss}$ | 默认 $1.047$（$\varphi_0=0$，逐窗轮转） |
 | 二倍频/基波泄漏（§4.7） | 加性项 $\propto \frac{a}{2}J''\bar\theta^2\cdot(\text{泄漏均值})$ | 默认参数下 $\vert \Delta\bar\theta\vert \lesssim4\%\,\bar\theta$ 时淹没信号 |
-| 窗口内参考机动/海况突变 | 加性畸变（$J$ 的非平稳成分穿不过 HPF 但被部分泄漏） | 振荡检测有 30 s 参考稳定门控（:165-166, :508），**$J$ 累积本身无门控**——机动窗的梯度被污染 |
+| 窗口内参考机动/海况突变 | 加性畸变（$J$ 的非平稳成分穿不过 HPF 但被部分泄漏） | 振荡检测有 30 s 参考稳定门控（:594-595，宏 `AUTO_TUNER_OSC_REF_SETTLE_SEC` :63），**$J$ 累积本身无门控**——机动窗的梯度被污染 |
 | $J$ 慢漂（$K,T$ 变化、风压差） | HPF 阻不绝 $\nu\lesssim1/\tau_H$ 的漂移，残余以近直流形式泄漏进相关器 | $\tau_H=5\ \mathrm{s}$ 以下频段，靠窗间涨落抵消 |
 
 所有乘性偏置的共同点：**只改变步长不改变符号**（只要 $\operatorname{Re}H>0$），因此减慢收敛而不破坏方向；加性偏置才制造极限环。这一区分决定了整改优先级。
@@ -680,7 +680,7 @@ $$
 
 ## 5. 算法实现流程（代码级）
 
-本章把第 4 章的每个数学环节落到 `control/include/auto_tuner.hpp`（513 行，namespace `ar`）的具体实现。核心事实：`AutoTuner` 对外仅 3 个动作——`tick()`（每拍主入口）、`establishBaseline()`（一次性建基线）、`suspend()`（挂起）；所有 ESC 更新都必须经过稳定门才能生效。
+本章把第 4 章的每个数学环节落到 `control/include/auto_tuner.h`（643 行，C99 header-only，全部 `static inline`）的具体实现。核心事实：`auto_tuner_t` 对外仅 3 个动作——`auto_tuner_tick()`（每拍主入口）、`auto_tuner_establish_baseline()`（一次性建基线）、`auto_tuner_suspend()`（挂起）；所有 ESC 更新都必须经过稳定门才能生效。
 
 ### 5.1 信号链总览
 
@@ -690,99 +690,99 @@ $$
 
 ### 5.2 模块接口与数据结构
 
-**输入 `TunerInput`**（`auto_tuner.hpp:39-48`）：`headingRefDeg`（目标航向）、`headingDeg`（实际航向）、`rudderDeg`（舵角反馈）、`speedKn`（船速，高速门控内部判定）、`dt`（真实调用间隔）、`schedKp/schedKd`（调度名义值，基线未建立时直通）、`id`（`IdSnapshot` 辨识快照：`excited/valid/K/T`，:31-36）。
+**输入 `tuner_input_t`**（`auto_tuner.h:75-84`）：`headingRefDeg`（目标航向）、`headingDeg`（实际航向）、`rudderDeg`（舵角反馈）、`speedKn`（船速，高速门控内部判定）、`dt`（真实调用间隔）、`schedKp/schedKd`（调度名义值，基线未建立时直通）、`id`（`id_snapshot_t` 辨识快照：`excited/valid/K/T`，:67-72）。
 
-**输出 `GainCommand`**（:51-54）：`{Kp, Kd}`——**已含 ESC 载波**，直接交给 PD。
+**输出 `gain_command_t`**（:87-90）：`{Kp, Kd}`——**已含 ESC 载波**，直接交给 PD。
 
-**关键内部状态**（声明 :466-508，`reset()` :114-142 清零）：
+**关键内部状态**（声明 :136-164，`auto_tuner_reset()` :258-286 清零）：
 
 | 状态 | 行号 | 含义 |
 |---|---|---|
-| `escPhase_` | :467 | 载波相位（rad），重锚时刻意保留以保相位连续 |
-| `baselineKp_/baselineKd_` | :469-470 | 基线增益（回退目标） |
-| `gradKp_/gradKd_` | :472-473 | LPF 平滑后的梯度估计（积分器输入） |
-| `hpfY_/hpfCPrev_` | :475-476 | HPF 状态 |
-| `demodKpSum_/demodKdSum_/demodCount_` | :477-479 | 解调相关累积量（sin/cos 通道）与拍数 |
-| `windowErr_/windowDelta_/windowDDelta_` | :483-485 | 窗口样本环形缓冲（`RingBuffer<double,3000>`，零堆分配） |
-| `curKp_/curKd_` | :490-491 | 当前去载波中心增益（基线建立后归 ESC 所有） |
-| `baseK_/baseT_` | :492-493 | 基线对应的 K/T 估计（漂移判据基准） |
-| `winCounter_` | :494 | 窗口节拍计数 |
-| `oscDetector_` | :486 | 振荡检测器（嵌套类，:257-292） |
+| `esc_phase_` | :145 | 载波相位（rad），重锚时刻意保留以保相位连续 |
+| `baseline_kp_/baseline_kd_` | :139-140 | 基线增益（回退目标） |
+| `grad_kp_/grad_kd_` | :146-147 | LPF 平滑后的梯度估计（积分器输入） |
+| `hpf_y_/hpf_c_prev_` | :150-151 | HPF 状态 |
+| `demod_kp_sum_/demod_kd_sum_/demod_count_` | :152-154 | 解调相关累积量（sin/cos 通道）与拍数 |
+| `window_err_/window_delta_/window_d_delta_` | :157-159 | 窗口样本环形缓冲（`auto_tuner_ring_buffer_t`，容量宏 `AUTO_TUNER_WIN_N`，零堆分配） |
+| `cur_kp_/cur_kd_` | :137-138 | 当前去载波中心增益（基线建立后归 ESC 所有） |
+| `base_k_/base_t_` | :141-142 | 基线对应的 K/T 估计（漂移判据基准） |
+| `win_counter_` | :155 | 窗口节拍计数 |
+| `osc_detector_` | :163 | 振荡检测器（顶层类型 `oscillation_detector_t`，:126-133，实现 :194-231） |
 
 ### 5.3 每拍主流程（50 Hz）
 
-主循环数据流（`AutopilotCore::headingControlStep`，`autopilot_core.hpp:151-173`）：
+主循环数据流（`autopilot_core_heading_control_step_`，`autopilot_core.h:90-133`）：
 
 ```mermaid
 flowchart TD
-    A["传感器输入 SensorInput"] --> B["schedule_.query 增益调度"]
-    B --> C["identifier_.update 辨识（自降频 1 Hz）"]
-    C --> D["组装 IdSnapshot → AutoTuner::tick"]
+    A["传感器输入 sensor_input_t"] --> B["gain_schedule_query 增益调度"]
+    B --> C["nomoto_identifier_update 辨识（自降频 1 Hz）"]
+    C --> D["组装 id_snapshot_t → auto_tuner_tick"]
     D --> E{"基线已建立？"}
-    E -->|"否（:155）"| F["调度名义增益直通"]
-    E -->|"是"| G["escDither 叠加 ±5% 正交载波"]
-    F --> H["pd_.setGains → pd_.update → δ_cmd"]
+    E -->|"否（:583）"| F["调度名义增益直通"]
+    E -->|"是"| G["auto_tuner_esc_dither 叠加 ±5% 正交载波"]
+    F --> H["pd_controller_set_gains → pd_controller_update → δ_cmd"]
     G --> H
     H --> I["船舶闭环（50 Hz 下一拍循环）"]
 ```
 
-`tick()` 内部按代码顺序执行 7 步（`auto_tuner.hpp:150-183`）：
+`auto_tuner_tick()` 内部按代码顺序执行 7 步（`auto_tuner.h:574-617`）：
 
-1. **速度门控**（:152）：`enabled_ = (speedKn <= highSpeedDeactivateKn)`，默认 ≤15 kn 启用；
-2. **基线未建立时跟随调度值**（:155）：`curKp_/curKd_ = schedKp/schedKd`（P11：否则 ESC 增益每拍被调度表覆盖）；
-3. **周期辨识评估**（:158-161）：`enabled_ && id.excited && id.valid` 时调 `applyEstimate_`（漂移门控，见 §5.6）；
-4. **参考稳定度计时**（:165-166）：参考变化则 `refAgeSec_` 清零，否则累加 `dt`；
-5. **误差与累积**（:167-168）：`e = angleDiffDeg(ref, heading)`（`angle_utils.hpp:32-34`，归一化到 (-180,180]）→ `accumulate(e, rudderDeg, oscEligible = refAgeSec_ >= 30 s)`；
-6. **窗口结算判定**（:171-177）：`winBeats = round(windowSec/dt) = 3000`，计数满则 `settleWindow_(id)`；
-7. **扰动注入与返回**（:180-182）：取 `curKp_/curKd_`，基线已建立才 `escDither` 叠载波，返回 `{Kp,Kd}`。
+1. **速度门控**（:580）：`enabled_ = (speedKn <= highSpeedDeactivateKn)`，默认 ≤15 kn 启用；
+2. **基线未建立时跟随调度值**（:583）：`cur_kp_/cur_kd_ = schedKp/schedKd`（P11：否则 ESC 增益每拍被调度表覆盖）；
+3. **周期辨识评估**（:586-590）：`enabled_ && id.excited && id.valid` 时调 `auto_tuner_apply_estimate`（漂移门控，见 §5.6）；
+4. **参考稳定度计时**（:594-595）：参考变化则 `ref_age_sec_` 清零，否则累加 `dt`；
+5. **误差与累积**（:596-598）：`e = ar_angle_diff_deg(ref, heading)`（`angle_utils.h:36-38`，归一化到 (-180,180]）→ `auto_tuner_accumulate(e, rudderDeg, osc_eligible = ref_age_sec_ >= 30 s)`；
+6. **窗口结算判定**（:600-610）：`winBeats = round(windowSec/dt) = 3000`，计数满则 `auto_tuner_settle_window(id)`；
+7. **扰动注入与返回**（:612-616）：取 `cur_kp_/cur_kd_`，基线已建立才 `auto_tuner_esc_dither` 叠载波，返回 `{Kp,Kd}`。
 
-其中第 5 步的 `accumulate`（:357-379）是每拍 ESC 测量的核心，按代码顺序：算 `dδ`、以 `windowErr_.size()*dt` 推出本拍窗内时刻（ITAE 时间权重）、三样本入环形缓冲、（满足 30 s 门控才）喂振荡检测、`enabled_` 为真才计算成本增量 $c_k$ 并做 HPF 与双路因果解调累积。注意三个环形缓冲**不受 `enabled_` 影响**持续写入，`enabled_` 只门控解调段（:367）。`escDither`（:385-391）先以当前相位施加载波再推进相位 `escPhase_ += escFreq·dt`（>2π 回卷），载波只作用于当拍返回值、不写入 `curKp_/curKd_` 本体。
+其中第 5 步的 `auto_tuner_accumulate`（:435-460）是每拍 ESC 测量的核心，按代码顺序：算 `dδ`、以 `auto_tuner_ring_buffer_size()*dt` 推出本拍窗内时刻（ITAE 时间权重）、三样本入环形缓冲、（满足 30 s 门控才）喂振荡检测、`enabled_` 为真才计算成本增量 $c_k$ 并做 HPF 与双路因果解调累积。注意三个环形缓冲**不受 `enabled_` 影响**持续写入，`enabled_` 只门控解调段（:448）。`auto_tuner_esc_dither`（:466-472）先以当前相位施加载波再推进相位 `esc_phase_ += escFreq·dt`（>2π 回卷），载波只作用于当拍返回值、不写入 `cur_kp_/cur_kd_` 本体。
 
-下图是 `tick()` 每拍内部流程的完整示意：
+下图是 `auto_tuner_tick()` 每拍内部流程的完整示意：
 
-![AutoTuner::tick 每拍内部流程](../assets/tick_flow.png)
+![auto_tuner_tick 每拍内部流程](../assets/tick_flow.png)
 
 ### 5.4 窗末结算流程（每 60 s）
 
-触发：`tick` 内 `++winCounter_ >= winBeats(=3000)` → 计数清零 → `settleWindow_(id)`（:171-177）。结算分两层：**试更新**（`escStep`，:398-429，在局部副本上完成归一化 → LPF → 积分 → 限幅 → 清窗）与**接受/回退裁决**（`settleWindow_` 本体，:336-348）：
+触发：`auto_tuner_tick` 内 `++win_counter_ >= winBeats(=3000)` → 计数清零 → `auto_tuner_settle_window(id)`（:600-610）。结算分两层：**试更新**（`auto_tuner_esc_step`，:479-511，在局部副本上完成归一化 → LPF → 积分 → 限幅 → 清窗）与**接受/回退裁决**（`auto_tuner_settle_window` 本体，:552-566）：
 
 ```mermaid
 flowchart TD
-    A["winCounter_ 满 3000 拍 → settleWindow_"] --> C{"enabled_ 且<br/>baselineEstablished_ ?（:337）"}
+    A["win_counter_ 满 3000 拍 → auto_tuner_settle_window"] --> C{"enabled_ 且<br/>baseline_established_ ?（:554）"}
     C -->|"否"| Z["直接返回"]
-    C -->|"是"| D["lastJ_ = computeJ →<br/>ĝ = 2S/(a·N) → LPF αL≈0.857"]
-    D --> G["积分 new = old − η·grad →<br/>clampUpdate ±10%/1e-3 → 清窗"]
-    G --> J{"快照有效且 stabilityCheck<br/>四条件全过？（:342-343）"}
-    J -->|"是"| K["接受：持久化新增益（:344）"]
-    J -->|"否"| L["revert 回基线增益（:347）"]
+    C -->|"是"| D["last_j_ = auto_tuner_compute_j →<br/>ĝ = 2S/(a·N) → LPF αL≈0.857"]
+    D --> G["积分 new = old − η·grad →<br/>auto_tuner_clamp_update ±10%/1e-3 → 清窗"]
+    G --> J{"快照有效且 auto_tuner_stability_check<br/>四条件全过？（:559-561）"}
+    J -->|"是"| K["接受：持久化新增益（:562）"]
+    J -->|"否"| L["auto_tuner_revert 回基线增益（:565）"]
 ```
 
 两个值得注意的实现事实：
 
-- **快照无效 ⇒ 必回退**：`id.valid==false` 时 `Khat=0`，稳定门第一条件即失败，本窗试更新被丢弃（:340-347）。辨识长期无效时 ESC 实际停摆，增益钉在极点配置基线——这是保守安全设计；
-- **非重叠窗**：结算后下一窗从零开始累积；ITAE 时钟、HPF、解调累积全部清零，但**载波相位 `escPhase_` 跨窗连续**（:467，见 §4.7 的"偏置转化为方差"讨论）。
+- **快照无效 ⇒ 必回退**：`id.valid==false` 时 `Khat=0`，稳定门第一条件即失败，本窗试更新被丢弃（:557-565）。辨识长期无效时 ESC 实际停摆，增益钉在极点配置基线——这是保守安全设计；
+- **非重叠窗**：结算后下一窗从零开始累积；ITAE 时钟、HPF、解调累积全部清零，但**载波相位 `esc_phase_` 跨窗连续**（:145，见 §4.7 的"偏置转化为方差"讨论）。
 
 ### 5.5 安全机制：四道防线
 
 ESC 更新**不直接生效**，全部增益变更须过稳定门。四道防线按"代数判定 → 回退 → 测量判定 → 全局门控"层层设防：
 
-1. **四条件稳定门**（`stabilityCheck`，:241-254）：用辨识快照 $\hat K/\hat T$ 反解闭环模态（§2.4 的逆公式），四个条件全部满足才接受——① $K,T$ 有限且非退化（$|K|,|T|\ge10^{-6}$）；② $K_p>0$；③ $\zeta\ge0.6$ 且 $\omega_n\le0.5\ \mathrm{rad/s}$；④ 实测振荡峰-峰幅值 $\le5^\circ$（`oscMax`）；
-2. **回退**（`settleWindow_` :336-348 → `revert` :432-435）：窗口结算不过门则恢复到基线增益——基线永远是"已验证安全"的锚点；辨识快照无效时保守拒绝；
-3. **振荡检测**（`OscillationDetector`，:257-292）：航向误差过零结算峰-峰幅值，取大者保守更新、否则 $0.9/0.1$ 平滑衰减；且**参考稳定满 30 s 后才喂入**（`kOscRefSettleSec`，:508）——机动期间的误差摆动是指令响应而非闭环振荡；
-4. **速度门控**：>15 kn 整体去激活（`highSpeedDeactivateKn`，:102, :152），仅层 1/层 2 运行。
+1. **四条件稳定门**（`auto_tuner_stability_check`，:350-365）：用辨识快照 $\hat K/\hat T$ 反解闭环模态（§2.4 的逆公式），四个条件全部满足才接受——① $K,T$ 有限且非退化（$|K|,|T|\ge10^{-6}$）；② $K_p>0$；③ $\zeta\ge0.6$ 且 $\omega_n\le0.5\ \mathrm{rad/s}$；④ 实测振荡峰-峰幅值 $\le5^\circ$（`oscMax`）；
+2. **回退**（`auto_tuner_settle_window` :552-566 → `auto_tuner_revert` :405-408）：窗口结算不过门则恢复到基线增益——基线永远是"已验证安全"的锚点；辨识快照无效时保守拒绝；
+3. **振荡检测**（`oscillation_detector_t`，:126-133，实现 :194-231）：航向误差过零结算峰-峰幅值，取大者保守更新、否则 $0.9/0.1$ 平滑衰减；且**参考稳定满 30 s 后才喂入**（宏 `AUTO_TUNER_OSC_REF_SETTLE_SEC`，:63）——机动期间的误差摆动是指令响应而非闭环振荡；
+4. **速度门控**：>15 kn 整体去激活（`highSpeedDeactivateKn`，:119, :580），仅层 1/层 2 运行。
 
-另有更新本身的限幅（`clampUpdate`，±10%/10⁻³，§4.9）可视为第 0 道防线：任何单窗更新最多移动 10%，野梯度不会造成大跳变。
+另有更新本身的限幅（`auto_tuner_clamp_update`，±10%/10⁻³，§4.9）可视为第 0 道防线：任何单窗更新最多移动 10%，野梯度不会造成大跳变。
 
 ### 5.6 生命周期：基线建立、漂移重基线与挂起
 
-基线的生命周期由共享实现 `applyEstimate_`（:311-332）驱动，两条调用路径：
+基线的生命周期由共享实现 `auto_tuner_apply_estimate`（:516-548）驱动，两条调用路径：
 
-- **tick 周期路径**（:159-160，`driftGate=true`）：快照有效时先查漂移——$|\Delta K|,|\Delta T|$ 相对基线在 25% 阈值内（分母带下限 0.05/1.0，:502-505）则直接返回，**ESC 自治、不动基线**（P12）；超阈值说明船况真变，才重新极点配置 + 过稳定门 + 写基线，且因已有旧基线而 `rebaseEsc()` 重锚（清 ESC 积分器/解调/窗口样本，:441-453）——旧梯度围绕旧增益旧模型测得，不得施加到新基线；
-- **一次性路径**（`establishBaseline`，:190-194，`driftGate=false, forceRebase=true`）：P14 辨识试验收官（`AutopilotCore::finalizeIdentTrial`，`autopilot_core.hpp:184-187`）或人工标定注入；跳过漂移检查、振荡量以 0 把关（机动刚结束振荡测量无效），恒重锚，返回值映射试验 OK/FAILED。
+- **auto_tuner_tick 周期路径**（:586-589，`drift_gate=true`）：快照有效时先查漂移——$|\Delta K|,|\Delta T|$ 相对基线在 25% 阈值内（分母带下限 0.05/1.0，宏 :57-60）则直接返回，**ESC 自治、不动基线**（P12）；超阈值说明船况真变，才重新极点配置 + 过稳定门 + 写基线，且因已有旧基线而 `auto_tuner_rebase_esc()` 重锚（清 ESC 积分器/解调/窗口样本，:414-426）——旧梯度围绕旧增益旧模型测得，不得施加到新基线；
+- **一次性路径**（`auto_tuner_establish_baseline`，:624-628，`drift_gate=false, force_rebase=true`）：P14 辨识试验收官（`autopilot_core_finalize_ident_trial_`，`autopilot_core.h:140-149`）或人工标定注入；跳过漂移检查、振荡量以 0 把关（机动刚结束振荡测量无效），恒重锚，返回值映射试验 OK/FAILED。
 
-`rebaseEsc` 清零：`gradKp_/gradKd_`、`hpfCPrev_/hpfY_`、解调累积、三个窗口环形缓冲、`prevDelta_`；**不清 `escPhase_`**——相位连续避免重锚拍载波突跳（注释 :439-440）。
+`auto_tuner_rebase_esc` 清零：`grad_kp_/grad_kd_`、`hpf_c_prev_/hpf_y_`、解调累积、三个窗口环形缓冲、`prev_delta_`；**不清 `esc_phase_`**——相位连续避免重锚拍载波突跳（注释 :412-413）。
 
-`suspend()`（:199-203）在切出自动模式（MANUAL/HOLD）时由 `AutopilotCore::setMode` 调用（`autopilot_core.hpp:47`）：停用 + 清测量状态，**保留基线**，切回后无缝续上（P9：旧实现只翻标志位，手动操舵期间的旧测量会混进下一窗口）。
+`auto_tuner_suspend()`（:633-637）在切出自动模式（MANUAL/HOLD）时由 `autopilot_core_set_mode` 调用（`autopilot_core.h:158`）：停用 + 清测量状态，**保留基线**，切回后无缝续上（P9：旧实现只翻标志位，手动操舵期间的旧测量会混进下一窗口）。
 
 ![基线生命周期与安全回退机制](../assets/tuner_lifecycle.png)
 
@@ -791,38 +791,38 @@ ESC 更新**不直接生效**，全部增益变更须过稳定门。四道防线
 ```mermaid
 sequenceDiagram
     participant OP as 操作/模式切换
-    participant AP as AutopilotCore
-    participant ID as NomotoIdentifier
-    participant TN as AutoTuner
-    participant PD as PdController
+    participant AP as autopilot_core
+    participant ID as nomoto_identifier
+    participant TN as auto_tuner
+    participant PD as pd_controller
     OP->>AP: 切 AUTO_HEADING
-    AP->>TN: tick（基线未建立）
+    AP->>TN: auto_tuner_tick（基线未建立）
     TN-->>PD: 调度表名义增益直通
     Note over ID: Z 形机动激励（±40°，翻转周期按 max(4T, 4/(ζωn)) 自适应）
-    ID-->>AP: IdSnapshot {excited, valid, K̂, T̂}
-    AP->>TN: establishBaseline(snap)（或周期路径漂移超阈）
-    TN->>TN: 极点配置 → 稳定门 → 写基线 → rebaseEsc 重锚
+    ID-->>AP: id_snapshot_t {excited, valid, K̂, T̂}
+    AP->>TN: auto_tuner_establish_baseline(snap)（或周期路径漂移超阈）
+    TN->>TN: 极点配置 → 稳定门 → 写基线 → auto_tuner_rebase_esc 重锚
     loop 每 60 s 评估窗口
         TN-->>PD: 增益 × (1 + a·sin/cos 载波)
-        TN->>TN: accumulate：成本累积 + HPF + 因果解调
-        TN->>TN: settleWindow_：归一化 → LPF → 积分 → 限幅
+        TN->>TN: auto_tuner_accumulate：成本累积 + HPF + 因果解调
+        TN->>TN: auto_tuner_settle_window：归一化 → LPF → 积分 → 限幅
         alt 稳定门通过
-            TN->>TN: curKp_/curKd_ 持久化新增益
+            TN->>TN: cur_kp_/cur_kd_ 持久化新增益
         else 稳定门拒绝 / 快照无效
-            TN->>TN: revert 回基线增益
+            TN->>TN: auto_tuner_revert 回基线增益
         end
     end
     Note over TN: K̂/T̂ 漂移 >25% → 重基线 + 重锚，循环往复
-    OP->>TN: suspend()（切 MANUAL/HOLD）
+    OP->>TN: auto_tuner_suspend()（切 MANUAL/HOLD）
     Note over TN: 清测量状态、保留基线，切回自动后续上
 ```
 
 ### 5.7 工程要点
 
-- **零堆分配**：窗口样本用固定容量 `RingBuffer<double,3000>`（:57-78，P2 整改），主循环无任何堆分配，满足嵌入式硬实时约束；
-- **混合时基**：`escDither`/`accumulate` 内部用固定 `p_.dt=0.02 s` 作时基（HPF 系数、载波相位推进、ITAE 时间权重），而参考稳定计时用真实 `in.dt` 累加（:166）——调用方周期偏离 0.02 s 时两者口径不同，属既有设计（`p_.dt` 注释 :105 自称"内部系数时基"），使用时应保证 50 Hz 调用；
-- **P11 整改的两条主线**：①扰动必须真实注入（旧实现窗内增益恒定 → 解调恒零）；②滤波器系数必须用各环节真实采样周期（§4.8.2）；另有 `initBaseline` 防切入瞬跳、更新限幅绝对下限防 $K_d=0$ 锁死（§4.9.2）；
-- **`lastJ_` 仅供观测**：控制逻辑不读取，仅经 `TunerDebugApi::snapshotOf` 只读快照外读（tune CSV 的 `lastJ` 列，见 §7.5）。
+- **零堆分配**：窗口样本用固定容量 `auto_tuner_ring_buffer_t`（容量宏 `AUTO_TUNER_WIN_N=3000`，:51、:92-97，P2 整改），主循环无任何堆分配，满足嵌入式硬实时约束；
+- **混合时基**：`auto_tuner_esc_dither`/`auto_tuner_accumulate` 内部用固定 `p_.dt=0.02 s` 作时基（HPF 系数、载波相位推进、ITAE 时间权重），而参考稳定计时用真实 `in.dt` 累加（:595）——调用方周期偏离 0.02 s 时两者口径不同，属既有设计（`p_.dt` 注释 :122 自称"内部系数时基"），使用时应保证 50 Hz 调用；
+- **P11 整改的两条主线**：①扰动必须真实注入（旧实现窗内增益恒定 → 解调恒零）；②滤波器系数必须用各环节真实采样周期（§4.8.2）；另有 `pd_controller_init_baseline` 防切入瞬跳、更新限幅绝对下限防 $K_d=0$ 锁死（§4.9.2）；
+- **`last_j_` 仅供观测**：控制逻辑不读取，仅经 `tuner_debug_api_snapshot_of` 只读快照外读（tune CSV 的 `lastJ` 列，见 §7.5）。
 
 ---
 
@@ -830,7 +830,7 @@ sequenceDiagram
 
 ### 6.1 试验设置
 
-数据来自闭环仿真器 `ar_sim --tune`（`control/sim/main.cpp:184-220` → `Simulator::runTuneConvergence`，`control/sim/simulator.hpp:369-506`），导出的逐秒 CSV（26 列，含窗口代价与 ESC 内部状态快照）共 1200 行样本 + 7 行窗口结算记录。本节数字为 2026-10-09 现行代码实跑结果（§6.2~§6.5 配图为早期参数组运行的历史图，定性结构一致，定量数值以本文与现行 `ar_sim --tune` 输出为准）：
+数据来自闭环仿真器 `ar_sim --tune`（`control/sim/main.c:221-266` → `simulator_run_tune_convergence`，`control/sim/simulator.h:655-828`），导出的逐秒 CSV（26 列，含窗口代价与 ESC 内部状态快照）共 1200 行样本 + 7 行窗口结算记录。本节数字为 2026-10-09 现行代码实跑结果（§6.2~§6.5 配图为早期参数组运行的历史图，定性结构一致，定量数值以本文与现行 `ar_sim --tune` 输出为准）：
 
 | 配置项 | 取值 |
 |---|---|
@@ -839,7 +839,7 @@ sequenceDiagram
 | 参考激励 | Z 形 $\pm40^\circ$、翻转周期缺省按船动态自适应 $\max(4T,\,4/(\zeta\omega_n))$（本试验 $T{=}8\ \mathrm{s}$ → $\mathrm{leg}=32\ \mathrm{s}$）；基线建立后降为 $\pm15^\circ$（两阶段激励，既是辨识激励也是跟踪任务） |
 | 调度表初值 | 以真值极点配置安装：$K_{p0}=2.5$、$K_{d0}=12.0$（仿真器目标模态 $\zeta=0.85,\omega_n=0.25$） |
 | 调参器参数 | **实验配套组**（仅本试验、不改算法缺省）：$T_w=4\!\times\!\mathrm{leg}=128\ \mathrm{s}$、$\omega=2\pi/T_w\approx0.049\ \mathrm{rad/s}$（每窗恰好 1 个载波整周期）、$\tau_H=\tau_L=T_w/2=64\ \mathrm{s}$、`oscMax` 放宽为 $20^\circ$；其余取默认（$a=0.05$、$\eta=0.02$ 等），速度门控改为始终启用 |
-| 收敛判据（`simulator.hpp:487-504`） | ① 基线建立且辨识 `valid`；② ≥4 窗且末 3 窗 $J$ 相对散布 ≤10%；③ 末窗 $J$ ≤ 首窗 ×1.02 且 $\hat K/\hat T$ 偏差 ≤25%；④ 全程数值有界 |
+| 收敛判据（`simulator.h:807-826`） | ① 基线建立且辨识 `valid`；② ≥4 窗且末 3 窗 $J$ 相对散布 ≤10%；③ 末窗 $J$ ≤ 首窗 ×1.02 且 $\hat K/\hat T$ 偏差 ≤25%；④ 全程数值有界 |
 
 ### 6.2 RLS 在线辨识收敛
 
@@ -879,7 +879,7 @@ $t=400\sim600\ \mathrm{s}$ 窗口的增益特写：$K_p$ 实际输出围绕中�
 
 仿真之外，调参链路有 23 个专项 GoogleTest 用例锁定关键行为（2026-10-09 本机实测 `test_auto_tuner` 17/17、`test_autopilot_core` 17/17 通过，全库 9 个 GoogleTest 可执行 111/111）：
 
-- **端到端收敛**（`EscTunesKpTowardOptimum`，`test_auto_tuner.cpp:177-216`）：真实 PD + Nomoto 对象（$K=0.5/T=2$）、故意偏低基线 $K_p=0.15$，**配套参数** $\omega=2\pi/60$（每窗恰好 1 个载波周期）、$a=0.10$、$\tau_H=30\ \mathrm{s}$ 下，8 窗后 $K_p>0.18$（向改善方向移动）且 $J_{last}<J_{first}$——这是梯度下降严格成立的证据；
+- **端到端收敛**（`EscTunesKpTowardOptimum`，`test_auto_tuner.cpp:212-252`）：真实 PD + Nomoto 对象（$K=0.5/T=2$）、故意偏低基线 $K_p=0.15$，**配套参数** $\omega=2\pi/60$（每窗恰好 1 个载波周期）、$a=0.10$、$\tau_H=30\ \mathrm{s}$ 下，8 窗后 $K_p>0.18$（向改善方向移动）且 $J_{last}<J_{first}$——这是梯度下降严格成立的证据；
 - **安全行为**：`WindowSettleUpdateIsClamped`（每窗更新要么被 ±10%/10⁻³ 限幅、要么被稳定门精确回退）、`SettleRevertsToBaselineWhenEstimateInvalid`（快照无效必回退）、`EscFallbackRestoresBaselineOnOscillation`（注入 12° 峰-峰振荡 → 结算被拒 → 回退基线）；
 - **机构细节**：`EscDitherModulatesGains`（载波峰-峰 $\approx2aK_p$ 真实到达 PD 增益）、`EscUpdateUnsticksFromZeroKd`（$K_d=0$ 解锁，§4.9.2）、`RebaselineClearsIntegratorState`（重锚作废旧解调累积）、`IdentUpdatesDoNotOverwriteEscGains`（P12：漂移 13% 不动基线、越阈才重基线）等。
 
@@ -896,7 +896,7 @@ $t=400\sim600\ \mathrm{s}$ 窗口的增益特写：$K_p$ 实际输出围绕中�
 - **窗内仅 0.477 个载波周期**（$\Phi=\omega T_w=3\ \mathrm{rad}$）：§4.5 梯度估计赖以成立的三个整周期均值事实全部失效，双参数正交性（§4.6）严格性不再；数值上 $m_{ss}$ 偏 $+4.7\%$、二倍频泄漏通道 $-0.225$ 不消失——当 $|\Delta\bar\theta|\lesssim4\%\,\bar\theta$ 时谐波泄漏超过真实梯度信号，估计在最优点邻域内失去方向性；
 - **HPF 在载波频率处衰减至约 1/4**：$|H(j\omega)|=0.2425$，且相位超前 $76^\circ$，进入梯度估计的同相分量只剩 $\operatorname{Re}H(j\omega)=0.0588$——**梯度被等效衰减约 17 倍**；
 - **收敛证据的口径必须说清楚**：端到端"梯度下降严格成立"的证据来自配套参数（$\omega=2\pi/60$、$a=0.10$、$\tau_H=30$，$\operatorname{Re}H=0.908$、每窗整周期）的单元测试 `EscTunesKpTowardOptimum`；第 6 章的 tune 仿真已改用同思路的实验配套参数（窗口对齐 Z 形周期、$\omega=2\pi/T_w$ 每窗整周期、$\tau_H=\tau_L=T_w/2$、`oscMax` 放宽为 $20^\circ$，见 §6.1），默认参数组不再被该实验使用——它观察到的是"$J$ 平台（末 3 窗散布 7.8%）+ $J$ 不劣化（$+1.6\%\le+2\%$）+ 增益在基线邻域内迁移，并真实触发过一次稳定门回退"，与 §4.7 的分析自洽；其实验判据口径是"平台 + 不劣化"，严格梯度收敛的证据仍由上述单元测试承担；
-- **整改方向**（参数整定正确顺序）：先定 $T_w$，再取 $\omega=2\pi n/T_w$（每窗整数个载波周期），最后配 $\tau_H$ 使 $(\omega\tau_H)^2/(1+(\omega\tau_H)^2)\gtrsim0.9$。对 $T_w=60\ \mathrm{s}$：$\omega=2\pi/60\approx0.105\ \mathrm{rad/s}$、$\tau_H=30\ \mathrm{s}$ 即单测采用的一组（$\operatorname{Re}H=0.908$）；仿真器的 tune/ESC 试验已按此思路在试验参数中成套配置（$T_w=4\!\times\!\mathrm{leg}$、$\omega=2\pi/T_w$、$\tau_H=\tau_L=T_w/2$）。`Params` 中的默认值仍为**占位符**，实船启用前需成套重配。
+- **整改方向**（参数整定正确顺序）：先定 $T_w$，再取 $\omega=2\pi n/T_w$（每窗整数个载波周期），最后配 $\tau_H$ 使 $(\omega\tau_H)^2/(1+(\omega\tau_H)^2)\gtrsim0.9$。对 $T_w=60\ \mathrm{s}$：$\omega=2\pi/60\approx0.105\ \mathrm{rad/s}$、$\tau_H=30\ \mathrm{s}$ 即单测采用的一组（$\operatorname{Re}H=0.908$）；仿真器的 tune/ESC 试验已按此思路在试验参数中成套配置（$T_w=4\!\times\!\mathrm{leg}$、$\omega=2\pi/T_w$、$\tau_H=\tau_L=T_w/2$）。`auto_tuner_params_t` 中的默认值仍为**占位符**，实船启用前需成套重配。
 
 ### 7.2 "$J$ 变化 $+1.6\%$"的正确解读
 
@@ -908,20 +908,20 @@ $t=400\sim600\ \mathrm{s}$ 窗口的增益特写：$K_p$ 实际输出围绕中�
 
 ### 7.3 $w_{Du}$ 项文档公式与代码实现的量纲差异
 
-§3.1 的文档公式 $J=\int(\cdots+w_{Du}|\dot\delta|)\,dt$ 的严格离散应为 $w_{Du}\sum|\dot\delta_k|\,dt=w_{Du}\sum|\Delta\delta_k|$；而代码 `accumulate` :369-370 与 `computeJ` :220 均为 `wDu*|Δδ|*dt`——多乘了一个 $dt=0.02$，等效于把文档口径的 $w_{Du}$ 缩为 $w_{Du}\cdot dt=10^{-4}$（相差 50 倍）。由于 $w_{Du}$ 项在三项中本就是小权重修正，该差异不改变任何已报告结论的方向；但哪一端是设计意图需与作者核对（若以代码为准，文档公式应改写并声明实现权重为 $w_{Du}\,dt$；若以文档为准，代码多乘了一个 $dt$）。
+§3.1 的文档公式 $J=\int(\cdots+w_{Du}|\dot\delta|)\,dt$ 的严格离散应为 $w_{Du}\sum|\dot\delta_k|\,dt=w_{Du}\sum|\Delta\delta_k|$；而代码 `auto_tuner_accumulate` :449-451 与 `auto_tuner_compute_j` :378-380 均为 `wDu*|Δδ|*dt`——多乘了一个 $dt=0.02$，等效于把文档口径的 $w_{Du}$ 缩为 $w_{Du}\cdot dt=10^{-4}$（相差 50 倍）。由于 $w_{Du}$ 项在三项中本就是小权重修正，该差异不改变任何已报告结论的方向；但哪一端是设计意图需与作者核对（若以代码为准，文档公式应改写并声明实现权重为 $w_{Du}\,dt$；若以文档为准，代码多乘了一个 $dt$）。
 
 ### 7.4 解调相位领先一拍的存疑项
 
-`tick` 内 `accumulate`（用当前 `escPhase_` 解调，:376-377）先于 `escDither`（用同一相位施加载波后再推进，:387-389）。即第 $k$ 拍施加的载波相位为 $\varphi_k$，而第 $k+1$ 拍测量成本时以 $\varphi_{k+1}$ 解调——严格说存在 1 拍（0.02 s）错位，解调参考**领先**产生该拍成本的载波 $\omega\,dt$ 弧度。默认 $\omega=0.05\ \mathrm{rad/s}$ 时相位差仅 0.001 rad（相关衰减 $\cos(0.001)\approx1$），影响可忽略；高频测试载波（如 $2\pi\ \mathrm{rad/s}$，0.126 rad/拍）下相关增益衰减约 0.8%，测试仍通过。这是否为有意设计（对齐"施加后下一拍才见成本"的因果延迟）源码无注释说明，列为存疑项；若按无意处理，修复方式是把解调改用上一拍相位。
+`auto_tuner_tick` 内 `auto_tuner_accumulate`（用当前 `esc_phase_` 解调，:457-458）先于 `auto_tuner_esc_dither`（用同一相位施加载波后再推进，:468-470）。即第 $k$ 拍施加的载波相位为 $\varphi_k$，而第 $k+1$ 拍测量成本时以 $\varphi_{k+1}$ 解调——严格说存在 1 拍（0.02 s）错位，解调参考**领先**产生该拍成本的载波 $\omega\,dt$ 弧度。默认 $\omega=0.05\ \mathrm{rad/s}$ 时相位差仅 0.001 rad（相关衰减 $\cos(0.001)\approx1$），影响可忽略；高频测试载波（如 $2\pi\ \mathrm{rad/s}$，0.126 rad/拍）下相关增益衰减约 0.8%，测试仍通过。这是否为有意设计（对齐"施加后下一拍才见成本"的因果延迟）源码无注释说明，列为存疑项；若按无意处理，修复方式是把解调改用上一拍相位。
 
 ### 7.5 其他已知限制
 
 - **固定步长、无自适应步长**：$\eta=0.02$ 固定，中段收敛速率随工况 $J$ 量级漂移（§4.11.3 量纲分析），无法先验给出统一收敛时间；
 - **梯度 LPF 平滑很弱**：$\alpha_L=0.857$，新样本权重 85.7%，方差主要靠窗口平均压低；若人为调大 $\tau_L$，窗级滞后会收紧 §4.9 收敛条件 $0<\eta\bar\theta J''\operatorname{Re}H<2$ 的有效上界（滞后环易振荡），该边界未显式推导；
 - **$K_d=0$ 边界的激励缺失**：相对摄动在 $\bar K_d=0$ 处恒为零，该方向梯度数学上不可观测，`absMinUpdate` 解锁的方向正确性无理论保证（§4.9.2）；如需严格，可对该通道改用加性摄动 $K_d=\bar K_d+a\sin\omega t$；
-- **机动窗口的代价污染**：振荡检测喂入有 30 s 参考稳定门控（:508），但成本累积与 ESC 解调**无门控**——参考机动窗的 $J$ 含大误差瞬态，其梯度不代表稳态工作点，当前靠稳定门 + 回退兜底；如需严格，可在参考变化后冻结本窗解调累积；
+- **机动窗口的代价污染**：振荡检测喂入有 30 s 参考稳定门控（宏 :63、判定 :598），但成本累积与 ESC 解调**无门控**——参考机动窗的 $J$ 含大误差瞬态，其梯度不代表稳态工作点，当前靠稳定门 + 回退兜底；如需严格，可在参考变化后冻结本窗解调累积；
 - **白噪声近似与缺波浪滤波**：§4.11.2 的方差公式假设 HPF 后噪声近似白；波浪引起的航向误差是窄带有色噪声，该假设低估方差。高海况（4–5 级）的最大短板是缺波浪滤波（陷波/Kalman），波频谐波可能落到载波附近淹没梯度——高海况保护三件套（dead-zone、泄漏项、激励频率避开遭遇谱峰 $0.05\sim0.2\ \mathrm{Hz}$）与降级链见《工程总体分析与ESC方案原理》§3.9；
-- **无显式收敛停机判据**：仿真以"末 3 窗 $J$ 平台"外判收敛，固件内部靠稳定门 + 回退兜底；`lastJ_` 控制逻辑不读、仅经调试快照外读作遥测；
+- **无显式收敛停机判据**：仿真以"末 3 窗 $J$ 平台"外判收敛，固件内部靠稳定门 + 回退兜底；`last_j_` 控制逻辑不读、仅经调试快照外读作遥测；
 - **混合时基**：ESC 内部系数按固定 `p_.dt=0.02 s` 设计，调用方实际周期偏离 50 Hz 时 HPF/载波/ITAE 口径随之漂移（§5.7）。
 
 ---
@@ -930,56 +930,56 @@ $t=400\sim600\ \mathrm{s}$ 窗口的增益特写：$K_p$ 实际输出围绕中�
 
 ### 8.1 参数总表
 
-`AutoTuner::Params` 全部默认值（`auto_tuner.hpp:82-106`）与内部常量（:502-508）：
+`auto_tuner_params_t` 全部默认值（字段声明 `auto_tuner.h:99-123`，初值由 `auto_tuner_default_params()` :236-256 按值返回）与内部常量宏（:57-63）：
 
 | 参数 | 默认值 | 含义 | 行号 |
 |---|---|---|---|
-| `zeta` | 0.85 | 极点配置目标阻尼比 | :84 |
-| `wn` | 0.20 rad/s | 极点配置目标自然频率 | :85 |
-| `escAmp` | 0.05 | ESC 相对摄动幅值（乘性） | :87 |
-| `escFreq` | 0.05 rad/s | ESC 载波角频率（周期 ≈125.66 s，占位符，见 §7.1） | :88 |
-| `escStep` | 0.02 | ESC 积分步长 $\eta$ | :89 |
-| `escHPFtau` | 5.0 s | 高通时间常数 $\tau_H$ | :90 |
-| `escLPFtau` | 10.0 s | 梯度低通时间常数 $\tau_L$ | :91 |
-| `wU` | 0.01 | 舵角代价权重 $w_U$ | :93 |
-| `wDu` | 0.005 | 舵速代价权重 $w_{Du}$（量纲差异见 §7.3） | :94 |
-| `maxUpdateFrac` | 0.10 | 单次更新比例限幅 ±10% | :96 |
-| `absMinUpdate` | 1e-3 | 单次更新绝对下限（P11：防 $K_d{=}0$ 锁死） | :97 |
-| `zetaMin` | 0.6 | 稳定门：阻尼比下限 | :98 |
-| `wnMax` | 0.5 rad/s | 稳定门：自然频率上限 | :99 |
-| `oscMax` | 5.0 deg | 稳定门：振荡峰-峰幅值阈值 | :100 |
-| `highSpeedDeactivateKn` | 15.0 | 高速去激活阈值 (kn) | :102 |
-| `windowSec` | 60.0 | 评估窗口长度 $T_w$ (s) | :104 |
-| `dt` | 0.02 | 控制周期 (s)：HPF/ITAE/载波相位/窗口拍数的内部时基 | :105 |
-| `kReBaselineTol` | 0.25 | K/T 相对漂移重基线阈值（内部常量） | :502 |
-| `kReBaselineKFloor` / `kReBaselineTFloor` | 0.05 / 1.0 | 漂移判据分母下限（内部常量） | :504-505 |
-| `kOscRefSettleSec` | 30.0 | 参考稳定满 30 s 才喂振荡检测（内部常量） | :508 |
-| `WIN_N` | 3000 | 窗口环形缓冲容量（$T_w/dt$） | :482 |
+| `zeta` | 0.85 | 极点配置目标阻尼比 | :101 |
+| `wn` | 0.20 rad/s | 极点配置目标自然频率 | :102 |
+| `escAmp` | 0.05 | ESC 相对摄动幅值（乘性） | :104 |
+| `escFreq` | 0.05 rad/s | ESC 载波角频率（周期 ≈125.66 s，占位符，见 §7.1） | :105 |
+| `escStep` | 0.02 | ESC 积分步长 $\eta$ | :106 |
+| `escHPFtau` | 5.0 s | 高通时间常数 $\tau_H$ | :107 |
+| `escLPFtau` | 10.0 s | 梯度低通时间常数 $\tau_L$ | :108 |
+| `wU` | 0.01 | 舵角代价权重 $w_U$ | :110 |
+| `wDu` | 0.005 | 舵速代价权重 $w_{Du}$（量纲差异见 §7.3） | :111 |
+| `maxUpdateFrac` | 0.10 | 单次更新比例限幅 ±10% | :113 |
+| `absMinUpdate` | 1e-3 | 单次更新绝对下限（P11：防 $K_d{=}0$ 锁死） | :114 |
+| `zetaMin` | 0.6 | 稳定门：阻尼比下限 | :115 |
+| `wnMax` | 0.5 rad/s | 稳定门：自然频率上限 | :116 |
+| `oscMax` | 5.0 deg | 稳定门：振荡峰-峰幅值阈值 | :117 |
+| `highSpeedDeactivateKn` | 15.0 | 高速去激活阈值 (kn) | :119 |
+| `windowSec` | 60.0 | 评估窗口长度 $T_w$ (s) | :121 |
+| `dt` | 0.02 | 控制周期 (s)：HPF/ITAE/载波相位/窗口拍数的内部时基 | :122 |
+| `AUTO_TUNER_REBASELINE_TOL` | 0.25 | K/T 相对漂移重基线阈值（内部常量宏） | :57 |
+| `AUTO_TUNER_REBASELINE_K_FLOOR` / `AUTO_TUNER_REBASELINE_T_FLOOR` | 0.05 / 1.0 | 漂移判据分母下限（内部常量宏） | :59-60 |
+| `AUTO_TUNER_OSC_REF_SETTLE_SEC` | 30.0 | 参考稳定满 30 s 才喂振荡检测（内部常量宏） | :63 |
+| `AUTO_TUNER_WIN_N` | 3000 | 窗口环形缓冲容量（$T_w/dt$） | :51 |
 
-仿真器侧目标模态（`control/sim/simulator.hpp:40-41`）：$\zeta=0.85$、$\omega_n=0.25\ \mathrm{rad/s}$（与固件默认 0.20 不同，第 6 章的 $K_{p0}=2.5,K_{d0}=12.0$ 按 0.25 计算）。
+仿真器侧目标模态（`control/sim/simulator.h:123-124`）：$\zeta=0.85$、$\omega_n=0.25\ \mathrm{rad/s}$（与固件默认 0.20 不同，第 6 章的 $K_{p0}=2.5,K_{d0}=12.0$ 按 0.25 计算）。
 
 ### 8.2 公式 ↔ 代码行号对照表
 
 | 本文公式/环节 | 代码位置 |
 |---|---|
-| 极点配置 $K_p=\omega_n^2\hat T/\hat K,\ K_d=(2\zeta\omega_n\hat T-1)/\hat K$（§2.4） | `polePlacement`，`auto_tuner.hpp:233-234` |
-| $K_d$ 负值钳 0（$2\zeta\omega_n\hat T<1$） | `auto_tuner.hpp:235` |
-| 稳定门反解 $\tilde\omega_n=\sqrt{K_p\hat K/\hat T}$、$\tilde\zeta=(1+K_d\hat K)/(2\sqrt{\hat T K_p\hat K})$（§2.4） | `stabilityCheck`，`auto_tuner.hpp:247-248` |
-| $J$ 离散求和（§3.1） | `computeJ` :214-223；`accumulate` :369-370 |
-| 相对摄动 $\bar\theta(1+a\sin\varphi)/(1+a\cos\varphi)$（§4.2、§4.6） | `escDither` :387-388 |
-| HPF $y_k=\alpha_H(y_{k-1}+c_k-c_{k-1})$，$\alpha_H=\tau_H/(\tau_H+dt)$（§4.8.1） | `accumulate` :372-373 |
-| 每拍因果解调累积（§4.4） | `accumulate` :376-378 |
-| $\hat g=2S/(aN)$（§4.5） | `escStep` :402-408 |
-| LPF $g\leftarrow(1-\alpha_L)g+\alpha_L\hat g$，$\alpha_L=T_w/(\tau_L+T_w)$（§4.8.2） | `escStep` :410-412 |
-| 更新 $\bar\theta\leftarrow\bar\theta-\eta g$，非负钳位（§4.9） | `escStep` :414-419 |
-| $\pm10\%$ / $10^{-3}$ 限幅（§4.9.2） | `clampUpdate` :455-464 |
-| 窗口结算裁决（接受/回退）（§5.4） | `settleWindow_` :336-348，`revert` :432-435 |
-| 重锚（清 ESC 状态、保留载波相位）（§5.6） | `rebaseEsc` :441-453 |
-| 漂移重基线（25% 阈值）（§5.6） | `applyEstimate_` :311-332 |
-| 振荡检测（峰-峰幅值 + 30 s 门控）（§5.5） | `OscillationDetector` :257-292；门控 :165-166, :508 |
-| 速度门控（§5.5） | :102, :152 |
-| PD 律 $\delta=K_pe+K_d\dot e$（§2.2） | `pd_controller.hpp:90` |
-| 角度归一化误差（§5.3） | `angle_utils.hpp:32-34` |
+| 极点配置 $K_p=\omega_n^2\hat T/\hat K,\ K_d=(2\zeta\omega_n\hat T-1)/\hat K$（§2.4） | `auto_tuner_pole_placement`，`auto_tuner.h:341-342` |
+| $K_d$ 负值钳 0（$2\zeta\omega_n\hat T<1$） | `auto_tuner.h:343` |
+| 稳定门反解 $\tilde\omega_n=\sqrt{K_p\hat K/\hat T}$、$\tilde\zeta=(1+K_d\hat K)/(2\sqrt{\hat T K_p\hat K})$（§2.4） | `auto_tuner_stability_check`，`auto_tuner.h:358-359` |
+| $J$ 离散求和（§3.1） | `auto_tuner_compute_j` :371-383；`auto_tuner_accumulate` :449-451 |
+| 相对摄动 $\bar\theta(1+a\sin\varphi)/(1+a\cos\varphi)$（§4.2、§4.6） | `auto_tuner_esc_dither` :468-469 |
+| HPF $y_k=\alpha_H(y_{k-1}+c_k-c_{k-1})$，$\alpha_H=\tau_H/(\tau_H+dt)$（§4.8.1） | `auto_tuner_accumulate` :452-455 |
+| 每拍因果解调累积（§4.4） | `auto_tuner_accumulate` :456-459 |
+| $\hat g=2S/(aN)$（§4.5） | `auto_tuner_esc_step` :486-490 |
+| LPF $g\leftarrow(1-\alpha_L)g+\alpha_L\hat g$，$\alpha_L=T_w/(\tau_L+T_w)$（§4.8.2） | `auto_tuner_esc_step` :491-494 |
+| 更新 $\bar\theta\leftarrow\bar\theta-\eta g$，非负钳位（§4.9） | `auto_tuner_esc_step` :495-501 |
+| $\pm10\%$ / $10^{-3}$ 限幅（§4.9.2） | `auto_tuner_clamp_update` :394-402 |
+| 窗口结算裁决（接受/回退）（§5.4） | `auto_tuner_settle_window` :552-566，`auto_tuner_revert` :405-408 |
+| 重锚（清 ESC 状态、保留载波相位）（§5.6） | `auto_tuner_rebase_esc` :414-426 |
+| 漂移重基线（25% 阈值）（§5.6） | `auto_tuner_apply_estimate` :516-548 |
+| 振荡检测（峰-峰幅值 + 30 s 门控）（§5.5） | `oscillation_detector_t` :126-133、:194-231；门控 :594-595，宏 :63 |
+| 速度门控（§5.5） | :119, :580 |
+| PD 律 $\delta=K_pe+K_d\dot e$（§2.2） | `pd_controller.h:160` |
+| 角度归一化误差（§5.3） | `ar_angle_diff_deg`，`angle_utils.h:36-38` |
 
 ### 8.3 ESC/调参相关测试用例清单
 
@@ -987,24 +987,24 @@ $t=400\sim600\ \mathrm{s}$ 窗口的增益特写：$K_p$ 实际输出围绕中�
 
 | 用例 | 位置 | 断言要点 |
 |---|---|---|
-| `PolePlacementProducesTargetZetaWn` | `test_auto_tuner.cpp:27-35` | 配置出的增益反算 $\omega_n,\zeta$ 误差 <1e-6/1e-3（正反解互逆） |
-| `PolePlacementClampsNegativeKd` | :43-48 | $K_d$ 解析为负时钳 0 |
-| `StabilityCheck*`（3 例） | :50-69 | 健康配置过门；低 $\zeta$ / 高 $\omega_n$ 被拒 |
-| `OscillationDetector*`（2 例） | :72-79, :100-113 | ±3° 正弦 → 峰-峰 ≈6°±1；reset 清历史峰 |
-| `StabilityCheckRejectsOscillation` | :81-87 | 振荡 8° > 5° 被拒 |
-| `EscDitherModulatesGains` | :118-137 | 载波峰-峰 ≈2·a·Kp 真实到达输出；基线未建立时直通 |
-| `WindowSettleUpdateIsClamped` | :141-172 | 逐窗"被限幅 ∨ 被精确回退" |
-| `EscTunesKpTowardOptimum` | :177-216 | 配套参数端到端收敛（§6.6） |
-| `EscUpdateUnsticksFromZeroKd` | :219-245 | $K_d=0$ 解锁且 ≤3×absMinUpdate |
-| `SettleReverts/Accepts*`（2 例） | :248-285 | 快照无效必回退；快照健康接受有界更新 |
-| `RebaselineClearsIntegratorState` | :289-313 | 重锚作废旧解调累积 |
-| `HighSpeed/LowSpeedTuner*`（2 例） | `test_autopilot_core.cpp:71-87` | 速度门控 15 kn 上下行为 |
-| `EscDitherReachesPdGainsAfterBaseline` | :142-191 | 在线辨识 → 基线 → 载波真实到达 PD |
-| `NoBaselinePassesScheduleGainsThrough` | :193-206 | 无激励时调度增益逐位直通 |
-| `IdentUpdatesDoNotOverwriteEscGains` | :215-275 | P12：漂移 13% 不动基线、越阈显式重基线 |
-| `EscFallbackRestoresBaselineOnOscillation` | :282-354 | 振荡超限 → 结算被拒 → 回退基线 |
-| `OscDetectorStarvedDuringReferenceMotion` | :357-378 | 参考机动期间振荡检测不喂入、稳定 30 s 后恢复 |
-| `IdentTrialIdentifiesAndAppliesGains` | :401-428 | P14 自动 Z 形试验端到端：辨识 → 建基线 → 增益 ≈ 极点配置 |
+| `PolePlacementProducesTargetZetaWn` | `test_auto_tuner.cpp:50-58` | 配置出的增益反算 $\omega_n,\zeta$ 误差 <1e-6/1e-3（正反解互逆） |
+| `PolePlacementClampsNegativeKd` | :66-71 | $K_d$ 解析为负时钳 0 |
+| `StabilityCheck*`（3 例） | :73-95 | 健康配置过门；低 $\zeta$ / 高 $\omega_n$ 被拒 |
+| `OscillationDetector*`（2 例） | :98-106, :133-147 | ±3° 正弦 → 峰-峰 ≈6°±1；reset 清历史峰 |
+| `StabilityCheckRejectsOscillation` | :108-115 | 振荡 8° > 5° 被拒 |
+| `EscDitherModulatesGains` | :152-171 | 载波峰-峰 ≈2·a·Kp 真实到达输出；基线未建立时直通 |
+| `WindowSettleUpdateIsClamped` | :175-207 | 逐窗"被限幅 ∨ 被精确回退" |
+| `EscTunesKpTowardOptimum` | :212-252 | 配套参数端到端收敛（§6.6） |
+| `EscUpdateUnsticksFromZeroKd` | :255-279 | $K_d=0$ 解锁且 ≤3×absMinUpdate |
+| `SettleReverts/Accepts*`（2 例） | :282-319 | 快照无效必回退；快照健康接受有界更新 |
+| `RebaselineClearsIntegratorState` | :323-347 | 重锚作废旧解调累积 |
+| `HighSpeed/LowSpeedTuner*`（2 例） | `test_autopilot_core.cpp:77-95` | 速度门控 15 kn 上下行为 |
+| `EscDitherReachesPdGainsAfterBaseline` | :153-203 | 在线辨识 → 基线 → 载波真实到达 PD |
+| `NoBaselinePassesScheduleGainsThrough` | :205-220 | 无激励时调度增益逐位直通 |
+| `IdentUpdatesDoNotOverwriteEscGains` | :229-291 | P12：漂移 13% 不动基线、越阈显式重基线 |
+| `EscFallbackRestoresBaselineOnOscillation` | :298-371 | 振荡超限 → 结算被拒 → 回退基线 |
+| `OscDetectorStarvedDuringReferenceMotion` | :374-397 | 参考机动期间振荡检测不喂入、稳定 30 s 后恢复 |
+| `IdentTrialIdentifiesAndAppliesGains` | :422-452 | P14 自动 Z 形试验端到端：辨识 → 建基线 → 增益 ≈ 极点配置 |
 
 验证结果：`control/build/tests/test_auto_tuner` 17/17、`test_autopilot_core` 17/17 通过（2026-10-09 本机实测）；全库 9 个 GoogleTest 可执行共 111 用例全绿（ctest 另注册的 `sim_all`/`sim_validate` 两个仿真指标场景当前未过——`step_slow` 调节时间 35.7 s 超 30 s 指标、`typical_dist` 操舵频次 12 次/分超 6 次/分指标，与调参链路无关）。
 

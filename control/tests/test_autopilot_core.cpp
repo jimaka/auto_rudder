@@ -430,7 +430,7 @@ TEST(AutopilotCore, IdentTrialIdentifiesAndAppliesGains) {
     autopilot_core_start_identify_trial(&ap, 20.0, 20.0, 4);
     EXPECT_EQ(autopilot_core_mode(&ap), AP_MODE_AUTO_MANEUVER);
     EXPECT_EQ(autopilot_core_ident_trial_state(&ap), IDENT_TRIAL_RUNNING);
-    // 用 K=0.2/T=8 的 Nomoto 模型当船（与 sim/nomoto_plant.hpp 相同方程）
+    // 用 K=0.2/T=8 的 Nomoto 模型当船（与 sim/nomoto_plant.h 相同方程）
     double r = 0.0, psi = 0.0, deltaAct = 0.0;
     for (int k = 0; k < 300 * 50 && autopilot_core_ident_trial_state(&ap) == IDENT_TRIAL_RUNNING; ++k) {
         sensor_input_t s = {psi, r, deltaAct, 10.0, 0};

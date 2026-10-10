@@ -174,16 +174,16 @@ flowchart TD
 
 ## 9. 回到本项目：自动舵上的 ESC
 
-本项目的自动舵调参器（`control/include/auto_tuner.hpp`）就是经典 ESC 的工程化版本。对着代码看，五步循环一个不少，但每一步都做了工程加固：
+本项目的自动舵调参器（`control/include/auto_tuner.h`）就是经典 ESC 的工程化版本。对着代码看，五步循环一个不少，但每一步都做了工程加固：
 
-![本项目 ESC 信号链（对应 auto_tuner.hpp）](../../assets/esc_math_chain.png)
+![本项目 ESC 信号链（对应 auto_tuner.h）](../../assets/esc_math_chain.png)
 
 | 经典 ESC | 本项目实现（代码位置） | 为什么改 |
 |---|---|---|
-| 单参数 + 正弦载波 | $K_p$、$K_d$ **同时**调：$K_p$ 乘 $\sin\omega t$、$K_d$ 乘 $\cos\omega t$（`escDither()` L382） | 正交载波互不相关，一次试探测两个梯度，时间减半 |
-| 瞬时输出 $h(x)$ | 60 s 窗口 ITAE 代价 $c_k = (t\vert e\vert  + w_u\vert \delta\vert  + w_{\dot u}\vert \dot\delta\vert )\,dt$ 累积（`accumulate()` L354） | 航向保持的真实目标是误差与操舵代价的积分，不是瞬时 map |
-| 连续积分器 | 窗口末结算 + LPF 平滑 + **±10% 限幅**（`escStep()` L395、`clampUpdate()` L452） | 防止单窗噪声把增益推飞 |
-| 无安全机制 | **稳定门**：$K_p>0$、$\zeta\ge0.6$、$\omega_n\le0.5$、振荡 $\le5°$，不过则回退基线（`stabilityCheck()` L241、`revert()` L429） | 辨识误差可能把闭环拖离设计点，必须有兜底 |
+| 单参数 + 正弦载波 | $K_p$、$K_d$ **同时**调：$K_p$ 乘 $\sin\omega t$、$K_d$ 乘 $\cos\omega t$（`auto_tuner_esc_dither()` L466） | 正交载波互不相关，一次试探测两个梯度，时间减半 |
+| 瞬时输出 $h(x)$ | 60 s 窗口 ITAE 代价 $c_k = (t\vert e\vert  + w_u\vert \delta\vert  + w_{\dot u}\vert \dot\delta\vert )\,dt$ 累积（`auto_tuner_accumulate()` L435） | 航向保持的真实目标是误差与操舵代价的积分，不是瞬时 map |
+| 连续积分器 | 窗口末结算 + LPF 平滑 + **±10% 限幅**（`auto_tuner_esc_step()` L479、`auto_tuner_clamp_update()` L394） | 防止单窗噪声把增益推飞 |
+| 无安全机制 | **稳定门**：$K_p>0$、$\zeta\ge0.6$、$\omega_n\le0.5$、振荡 $\le5°$，不过则回退基线（`auto_tuner_stability_check()` L350、`auto_tuner_revert()` L405） | 辨识误差可能把闭环拖离设计点，必须有兜底 |
 | 独立运行 | 三层架构的层 3：RLS 辨识 + 极点配置先建基线，ESC 只在基线邻域微调 | 平均化稳定性结论是**局部**的，全局粗调交给层 1/层 2 |
 
 效果（数值演示，复现代码算法链）：$K_p$ 从 2.0 自收敛到未知最优 1.3，梯度估计随接近最优点而归零——
@@ -228,4 +228,4 @@ flowchart TD
 
 - 译文：`docs/esc_paper_zh/ESC综述_中文翻译.md`（PDF：`pdf_output/docs_esc_paper_zh_ESC综述_中文翻译.pdf`）
 - 原文：Scheinker, A. "100 years of extremum seeking: A survey", *Automatica* 161 (2024) 111481, DOI: 10.1016/j.automatica.2023.111481（CC BY 4.0）
-- 本项目 ESC 实现：`control/include/auto_tuner.hpp`；推导文档：`docs/ESC方案数学推导与算法实现详解.md`
+- 本项目 ESC 实现：`control/include/auto_tuner.h`；推导文档：`docs/ESC方案数学推导与算法实现详解.md`

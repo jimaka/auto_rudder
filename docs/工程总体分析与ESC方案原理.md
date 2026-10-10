@@ -1,6 +1,8 @@
 # 自动舵工程总体分析与 ESC 方案原理
 
 > 本文档是对 `auto_rudder` 工程（船舶自动舵）的全面分析结论，重点阐述自动调参方案中 ESC（Extremum Seeking Control，极值搜索控制）的原理、实现与验证。分析依据：`control/include/` 源码、根目录三份设计文档（AR-DOC-2026-001/002/003）、`docs/auto_tuning/` 专项文档、`docs/adaptive_autopilot_research/` 调研文档、`control/tests/` 测试与 `control/sim/` 仿真。
+>
+> 修订注记（2026-10-10）：`control/` 已由 C++17 移植为 C99（feat/c-port 分支，行为逐字节一致）。本文代码引用（文件名、符号名、行号）已按 C 版全量更新，映射依据见 `control/C语言移植修改记录.md` §4；算法行为、参数默认值与实测数值不受影响。
 
 ## 1. 工程全景
 
@@ -8,7 +10,7 @@
 
 - 关键指标：航向保持精度 ≤±1°（静水）/±2°（2 级海况，1σ）；控制周期 20 ms（50 Hz）；30° 阶跃超调 ≤10%、5% 调节时间 ≤30 s；操舵频次 ≤6 次/分。
 - 核心架构决策：**控制闭环在航向层完成**，GNSS 定位仅作辅助；控制律采用 **PD（故意无积分项）**——避免低速/长时漂移与积分饱和，PD 固有静差由"位置反馈实现航迹闭环"补偿。
-- 软件分层："算法 → 仿真 → 测试 → 工具 → 界面"五层。算法层为 9 个 header-only C++17 模块（namespace `ar`，含 tuner_debug_api 调试门面），设计原则：纯算法无 IO（传感器/舵机/EEPROM 经 `std::function` 注入）、确定性（LCG 伪随机）、主循环零堆分配（固定 RingBuffer）。
+- 软件分层："算法 → 仿真 → 测试 → 工具 → 界面"五层。算法层为 9 个 header-only C99 模块（全部 `static inline` + `extern "C"` 保护，含 tuner_debug_api 调试门面；2026-10 由 C++17 移植，原 namespace `ar` 取消、改为模块前缀命名，单元测试仍为 C++17），设计原则：纯算法无 IO（传感器/舵机/EEPROM 经函数指针 + `void*` 上下文注入）、确定性（LCG 伪随机）、主循环零堆分配（固定容量环形缓冲）。
 
 ### 1.1 仓库布局
 
@@ -26,45 +28,45 @@
 
 ### 1.2 算法层模块依赖（四层）
 
-- **L1 工具**：`angle_utils.hpp` — 角度归一化到 (−180°,180°]，`angleDiffDeg` 是全库唯一的航向误差计算方式，保证跨 0°/360° 连续。
-- **L2 基础**：`pd_controller.hpp`、`gain_schedule.hpp`、`nomoto_identifier.hpp`、`param_store.hpp`。
-- **L3 高级**：`auto_tuner.hpp`（极点配置 + ESC + 稳定门）、`maneuver_sequencer.hpp`（机动序列状态机）。
-- **L4 集成**：`autopilot_core.hpp` — 四模式状态机（MANUAL / AUTO_HEADING / AUTO_MANEUVER / HOLD），对外仅 `SensorInput{headingDeg, rateDegS, rudderDeg, speedKn, seaState}` + `step(s, dt) → δ_cmd` 单入口。
+- **L1 工具**：`angle_utils.h` — 角度归一化到 (−180°,180°]，`ar_angle_diff_deg` 是全库唯一的航向误差计算方式，保证跨 0°/360° 连续。
+- **L2 基础**：`pd_controller.h`、`gain_schedule.h`、`nomoto_identifier.h`、`param_store.h`。
+- **L3 高级**：`auto_tuner.h`（极点配置 + ESC + 稳定门）、`maneuver_sequencer.h`（机动序列状态机）。
+- **L4 集成**：`autopilot_core.h` — 四模式状态机（AP_MODE_MANUAL / AP_MODE_AUTO_HEADING / AP_MODE_AUTO_MANEUVER / AP_MODE_HOLD），对外仅 `sensor_input_t{headingDeg, rateDegS, rudderDeg, speedKn, seaState}` + `autopilot_core_step(&c, &s, dt) → δ_cmd` 单入口。
 
 ### 1.3 每拍（50 Hz）主数据流
 
-`AutopilotCore::headingControlStep()`（`control/include/autopilot_core.hpp:151-173`）：
+`autopilot_core_heading_control_step_()`（`control/include/autopilot_core.h:90-133`，原 C++ private 方法 `headingControlStep`）：
 
 ```
-schedule_.query(speed, seaState) → 名义 Kp,Kd        // 层1：调度表
-identifier_.update(δ, r, dt)     → RLS 辨识（内部自降频 1 Hz）
-tuner_.tick(TunerInput)          → GainCommand（已含 ESC 载波）
-pd_.setGains(g.Kp, g.Kd) → pd_.update(ref, heading) → δ_cmd
+gain_schedule_query(&schedule_, speed, seaState, &Kp, &Kd)   // 层1：调度表
+nomoto_identifier_update(&identifier_, δ, r, dt)  → RLS 辨识（内部自降频 1 Hz）
+auto_tuner_tick(&tuner_, &in)                     → gain_command_t（已含 ESC 载波）
+pd_controller_set_gains(&pd_, g.Kp, g.Kd) → pd_controller_update(&pd_, ref, heading) → δ_cmd
 ```
 
 ## 2. 控制核心模块要点
 
-### 2.1 PD 航向控制器（`pd_controller.hpp`）
+### 2.1 PD 航向控制器（`pd_controller.h`）
 
-处理链（顺序为强约束）：**死区（0.3°）→ 微分一阶低通（τ=0.2 s）→ PD 律 `out=Kp·e+Kd·ė` → 舵角限幅 ±35° → 舵速限幅 10°/s（0.2°/拍）→ 输出量化 0.1°**。对误差微分（非测量微分），首拍 derivRaw=0 防微分冲击。`setGains/setDt` 轻量改参不清内部状态（P1），供调度/ESC 每拍调用；`initBaseline(实际舵角)` 防切入瞬跳（P11）；`saturate()` 公开供机动 RUDDER 段复用（P7）。
+处理链（顺序为强约束）：**死区（0.3°）→ 微分一阶低通（τ=0.2 s）→ PD 律 `out=Kp·e+Kd·ė` → 舵角限幅 ±35° → 舵速限幅 10°/s（0.2°/拍）→ 输出量化 0.1°**。对误差微分（非测量微分），首拍 derivRaw=0 防微分冲击。`pd_controller_set_gains/set_dt` 轻量改参不清内部状态（P1），供调度/ESC 每拍调用；`pd_controller_init_baseline(实际舵角)` 防切入瞬跳（P11）；`pd_controller_saturate()` 公开供机动 RUDDER 段复用（P7）。
 
-### 2.2 增益调度（`gain_schedule.hpp`）
+### 2.2 增益调度（`gain_schedule.h`）
 
 船速（4 段）×海况（0..3）共 14 条默认表，速度维**段中点锚定线性插值**（P5，消除段切换跳变）。原则：速度越高、海况越大，增益越小。只按速度+海况查表，不直接用 Nomoto K/T。
 
-### 2.3 Nomoto 在线辨识（`nomoto_identifier.hpp`）
+### 2.3 Nomoto 在线辨识（`nomoto_identifier.h`）
 
 - 模型：一阶 Nomoto `T·ṙ + r = K·δ`；回归化 `y_k = r_k`，`φ_k = [δ_k/50, −dr_k]ᵀ`，`θ=[K,T]ᵀ`（归一化消除量级病态）。
 - 算法：带遗忘因子 λ=0.98 的标准 RLS 三式（增益/残差更新/协方差），P 阵对角保底 1e-3 防塌陷。
-- 工程化：**自降频**（任意频率调用，内部攒满 1 s 才做一拍，Δt 自测）；**激励门控** `|δ|>3° 且 (|r|>0.5°/s 或 |dr|>0.2°/s²)`——稳态直航 dr≈0 时 T 欠定，T 的信息只藏在转向反向（r 过零）的高 dr 瞬态；入口范围检查 + NaN 防御，被拒拍不写 prevR_ 防毛刺毒化差分锚点（P11）；`valid()` 物理门限 K∈(0,2]、T∈[1,60] s。
+- 工程化：**自降频**（任意频率调用，内部攒满 1 s 才做一拍，Δt 自测）；**激励门控** `|δ|>3° 且 (|r|>0.5°/s 或 |dr|>0.2°/s²)`——稳态直航 dr≈0 时 T 欠定，T 的信息只藏在转向反向（r 过零）的高 dr 瞬态；入口范围检查 + NaN 防御，被拒拍不写 `prev_r` 防毛刺毒化差分锚点（P11）；`nomoto_identifier_valid()` 物理门限 K∈(0,2]、T∈[1,60] s。
 
-### 2.4 参数存储（`param_store.hpp`）
+### 2.4 参数存储（`param_store.h`）
 
-EEPROM 区块 A 舵角标定 / B 模型 K/T / C PD 增益 / D 调度表 + version/timestamp/CRC32；显式小端序列化（跨平台可复现）。已知不一致：`load()` 只验 CRC，`validateRange()` 需调用方显式补做。
+EEPROM 区块 A 舵角标定 / B 模型 K/T / C PD 增益 / D 调度表 + version/timestamp/CRC32；显式小端序列化（跨平台可复现）。已知不一致：`param_store_load()` 只验 CRC，`control_params_validate_range()` 需调用方显式补做。
 
-### 2.5 机动序列器（`maneuver_sequencer.hpp`）
+### 2.5 机动序列器（`maneuver_sequencer.h`）
 
-Leg = {Mode: HEADING/RUDDER, Trigger: HEADING_REACHED/TIME/RATE/NONE, target, threshold, next} 显式链表状态机。预置 6 种机动：Williamson（救生回转）、U-Turn、Zigzag（兼作辨识激励源）、Circles、Cloverleaf（四叶）、Search（扩张方搜）。HEADING_REACHED 触发**方向敏感**（`cum·thr ≥ thr²`，P12：反舵后惯性顺漂不得误切段）。
+`maneuver_leg_t` = {mode: MANEUVER_LEG_MODE_HEADING/RUDDER, trigger: MANEUVER_LEG_TRIGGER_HEADING_REACHED/TIME/RATE/NONE, target, threshold, next} 显式链表状态机。预置 6 种机动：Williamson（救生回转）、U-Turn、Zigzag（兼作辨识激励源）、Circles、Cloverleaf（四叶）、Search（扩张方搜）。HEADING_REACHED 触发**方向敏感**（`cum·thr ≥ thr²`，P12：反舵后惯性顺漂不得误切段）。
 
 ## 3. ESC 方案原理（核心）
 
@@ -76,7 +78,7 @@ Leg = {Mode: HEADING/RUDDER, Trigger: HEADING_REACHED/TIME/RATE/NONE, target, th
 2. **层 2 RLS 辨识 + 极点配置**：在线辨识 K̂/T̂，解析反解 PD 增益建立**基线（baseline）**；
 3. **层 3 ESC 极值搜索**：真实船舶与 Nomoto 一阶模型总有偏差，解析解不是最优点——ESC 在基线附近注入微小正弦扰动，**实测性能梯度**做连续在线微调，不依赖模型精度。
 
-层 2 极点配置由闭环特征方程 `Ts²+(1+K·Kd)s+K·Kp=0` 对照标准二阶系数反解（全仓库唯一定义在 `AutoTuner::polePlacement`，`auto_tuner.hpp:228-237`）：
+层 2 极点配置由闭环特征方程 `Ts²+(1+K·Kd)s+K·Kp=0` 对照标准二阶系数反解（全仓库唯一定义在 `auto_tuner_pole_placement`，`auto_tuner.h:335-345`）：
 
 ```
 Kp = ωn²·T̂/K̂
@@ -85,7 +87,7 @@ Kd = (2ζ·ωn·T̂ − 1)/K̂        （ζ=0.85，ωn=0.20 rad/s；Kd<0 钳 0�
 
 ### 3.2 代价函数
 
-ITAE + 操舵惩罚（`computeJ()` `auto_tuner.hpp:214-223`，每拍增量 `accumulate()` :369-370）：
+ITAE + 操舵惩罚（`auto_tuner_compute_j()` `auto_tuner.h:371-383`，每拍增量 `auto_tuner_accumulate()` :449-451）：
 
 ```
 J = ∫₀^Tw ( t·|e(t)| + wU·|δ(t)| + wDu·|δ̇(t)| ) dt
@@ -93,7 +95,7 @@ Tw = 60 s（windowSec），wU = 0.01（舵角/能耗），wDu = 0.005（舵角�
 ```
 
 - `t·|e|`：ITAE 时间加权，重罚收敛慢；
-- 样本存 `RingBuffer<double,3000>`（60 s×50 Hz，零堆分配）；窗口**非重叠**，结算后清零。
+- 样本存 `auto_tuner_ring_buffer_t`（容量宏 `AUTO_TUNER_WIN_N`=3000，60 s×50 Hz，零堆分配）；窗口**非重叠**，结算后清零。
 
 ### 3.3 数学原理：摄动-解调-积分
 
@@ -112,18 +114,18 @@ Tw = 60 s（windowSec），wU = 0.01（舵角/能耗），wDu = 0.005（舵角�
 
 | 环节 | 公式 | 代码位置 | 参数 |
 |---|---|---|---|
-| 扰动注入（每拍） | `Kp_out=Kp·(1+a·sinφ)`，`Kd_out=Kd·(1+a·cosφ)`，`φ+=ω·dt` | `escDither()` :385-391 | a=5%（escAmp），ω=0.05 rad/s（escFreq，周期≈126 s） |
-| 成本增量（每拍） | `c_k=(t_k·\|e_k\|+wU·\|δ_k\|+wDu·\|Δδ_k\|)·dt` | `accumulate()` :369-370 | RingBuffer<3000> |
-| 高通去直流（每拍） | `y=αH·(y+c_k−c_{k−1})`，`αH=τH/(τH+dt)` | :372-374 | τH=5 s |
-| 因果解调（每拍） | `S_Kp+=y·sinφ`，`S_Kd+=y·cosφ` | :376-378 | 与本拍注入载波同相相关 |
-| 梯度归一化（窗末） | `ĝ = 2·S/(a·N)` | `escStep()` :401-408 | ≈ ∂J/∂（增益相对摄动） |
-| 梯度低通（窗末） | `grad←(1−αL)grad+αL·ĝ`，`αL=Tw/(τL+Tw)` | :410-412 | τL=10 s，**系数按窗口周期算** |
-| 积分更新（窗末） | `K ← K − η·grad` | :414-415 | η=0.02（固定步长） |
-| 更新限幅 | `\|ΔK\| ≤ max(\|K_old\|·10%, 1e-3)` | `clampUpdate()` :455-464 | 绝对下限防 Kd=0 永久锁死 |
+| 扰动注入（每拍） | `Kp_out=Kp·(1+a·sinφ)`，`Kd_out=Kd·(1+a·cosφ)`，`φ+=ω·dt` | `auto_tuner_esc_dither()` :466-472 | a=5%（escAmp），ω=0.05 rad/s（escFreq，周期≈126 s） |
+| 成本增量（每拍） | `c_k=(t_k·\|e_k\|+wU·\|δ_k\|+wDu·\|Δδ_k\|)·dt` | `auto_tuner_accumulate()` :449-451 | 环形缓冲容量 AUTO_TUNER_WIN_N=3000 |
+| 高通去直流（每拍） | `y=αH·(y+c_k−c_{k−1})`，`αH=τH/(τH+dt)` | :452-455 | τH=5 s |
+| 因果解调（每拍） | `S_Kp+=y·sinφ`，`S_Kd+=y·cosφ` | :456-459 | 与本拍注入载波同相相关 |
+| 梯度归一化（窗末） | `ĝ = 2·S/(a·N)` | `auto_tuner_esc_step()` :486-490 | ≈ ∂J/∂（增益相对摄动） |
+| 梯度低通（窗末） | `grad←(1−αL)grad+αL·ĝ`，`αL=Tw/(τL+Tw)` | :491-494 | τL=10 s，**系数按窗口周期算** |
+| 积分更新（窗末） | `K ← K − η·grad` | :496-497 | η=0.02（固定步长） |
+| 更新限幅 | `\|ΔK\| ≤ max(\|K_old\|·10%, 1e-3)` | `auto_tuner_clamp_update()` :394-402 | 绝对下限防 Kd=0 永久锁死 |
 
 要点：
 
-- **扰动只存在于输出给 PD 的增益中，不持久化**——`curKp_/curKd_` 保存去载波的中心增益；
+- **扰动只存在于输出给 PD 的增益中，不持久化**——`cur_kp_/cur_kd_` 保存去载波的中心增益；
 - 窗口非重叠（60 s = 3000 拍，结算清零）；
 - **P11 整改教训**：旧实现①扰动未真实注入（窗内增益恒定）→ 解调恒为零；②HPF/LPF 系数按 dt=0.02 s 设计却用在每 60 s 才来一个的样本上 → 梯度衰减 2~3 个数量级。结论：**ESC 各环节运行在不同时间尺度（扰动/解调在每拍、LPF 在窗末），滤波器系数必须用各自环节的真实采样周期计算**。
 
@@ -131,29 +133,29 @@ Tw = 60 s（windowSec），wU = 0.01（舵角/能耗），wDu = 0.005（舵角�
 
 ESC 更新**不直接生效**，全部增益变更须过稳定门：
 
-1. **四条件稳定门**（`stabilityCheck()` :241-254）：用辨识快照 K̂/T̂ 反解闭环特征——`ωn=√(Kp·K̂/T̂) ≤ 0.5 rad/s`、`ζ=(1+Kd·K̂)/(2√(T̂·Kp·K̂)) ≥ 0.6`、K/T 非退化且 Kp>0、实测振荡峰-峰值 ≤5°；
-2. **回退**（`settleWindow_()` :336-348 → `revert()` :432-435）：窗口结算不过门则回退基线——基线永远是"已验证安全"的锚点；辨识快照无效时保守拒绝；
-3. **振荡检测**（`OscillationDetector` :257-292）：航向误差过零结算峰-峰幅值（保守取大 + 0.9/0.1 平滑衰减），且**参考稳定满 30 s 后才喂入**——机动期间的误差摆动是指令响应而非闭环振荡；
-4. **速度门控**：>15 kn 整体去激活（`highSpeedDeactivateKn` :102, :152），仅层 1 辨识运行。
+1. **四条件稳定门**（`auto_tuner_stability_check()` :350-365）：用辨识快照 K̂/T̂ 反解闭环特征——`ωn=√(Kp·K̂/T̂) ≤ 0.5 rad/s`、`ζ=(1+Kd·K̂)/(2√(T̂·Kp·K̂)) ≥ 0.6`、K/T 非退化且 Kp>0、实测振荡峰-峰值 ≤5°；
+2. **回退**（`auto_tuner_settle_window()` :552-566 → `auto_tuner_revert()` :405-408）：窗口结算不过门则回退基线——基线永远是"已验证安全"的锚点；辨识快照无效时保守拒绝；
+3. **振荡检测**（`oscillation_detector_t` :126-133，更新逻辑 :204-233）：航向误差过零结算峰-峰幅值（保守取大 + 0.9/0.1 平滑衰减），且**参考稳定满 30 s 后才喂入**——机动期间的误差摆动是指令响应而非闭环振荡；
+4. **速度门控**：>15 kn 整体去激活（`highSpeedDeactivateKn` 字段 :119，判定 :580），仅层 1 辨识运行。
 
 另有两项生命周期机制：
 
-- **漂移重基线**（P12，`applyEstimate_()` :311-332）：K/T 估计相对基线漂移 ≤25% 时不动作、交给 ESC 自治微调；超阈值说明船况真变 → 重新极点配置 + 过稳定门 + `rebaseEsc()`（:441-453）清零 ESC 积分器/解调/窗口样本（旧梯度围绕旧增益旧模型测得，不得施加到新基线），**载波相位刻意保留**以防重锚拍突跳；
-- **挂起**（`suspend()` :199-203）：切到 MANUAL/HOLD 时清测量状态、保留基线，回来无缝续上。
+- **漂移重基线**（P12，`auto_tuner_apply_estimate()` :516-548）：K/T 估计相对基线漂移 ≤25% 时不动作、交给 ESC 自治微调；超阈值说明船况真变 → 重新极点配置 + 过稳定门 + `auto_tuner_rebase_esc()`（:414-426）清零 ESC 积分器/解调/窗口样本（旧梯度围绕旧增益旧模型测得，不得施加到新基线），**载波相位刻意保留**以防重锚拍突跳；
+- **挂起**（`auto_tuner_suspend()` :633-637）：切到 MANUAL/HOLD 时清测量状态、保留基线，回来无缝续上。
 
 ### 3.6 完整调参时序（冷启动 → 收敛）
 
 ```
 上电 MANUAL → 切 AUTO_HEADING（调度表名义值直通，基线未建立）
 → Z 形激励下 RLS 约 1 min 收敛且 valid
-→ 极点配置建立基线（此后增益所有权归 AutoTuner，不再跟随调度表）
+→ 极点配置建立基线（此后增益所有权归 auto_tuner_t，不再跟随调度表）
 → 每拍注入 ±5% 正交载波 + 逐拍累积解调
 → 每 60 s 窗末结算：归一化梯度 → LPF → 积分更新（±10% 限速）
 → 稳定门通过则持久化，否则回退基线
 → K/T 漂移 >25% 时重基线重锚，循环往复
 ```
 
-辨识激励的两种来源：① P14 自动 Z 形辨识试验（`startIdentifyTrial(±20°, ±20°, 4 cycles)`，机动收官 `establishBaseline()` 一次性建基线，恒重锚）；② 常规航向机动中辨识器的连续在线评估（漂移门控）。
+辨识激励的两种来源：① P14 自动 Z 形辨识试验（`autopilot_core_start_identify_trial(&c, 20, 20, 4)`——±20°/±20°/4 cycles，C 无默认实参须显式传值；机动收官 `auto_tuner_establish_baseline()` 一次性建基线，恒重锚）；② 常规航向机动中辨识器的连续在线评估（漂移门控）。
 
 ### 3.7 验证证据
 
@@ -198,6 +200,6 @@ ESC 更新**不直接生效**，全部增益变更须过稳定门：
 ## 5. 文档↔代码一致性备注
 
 - 设计文档 §1.3 的"控制周期 100 ms"与代码/架构文档的 50 Hz 不一致，以 50 Hz 为准；
-- 极点配置公式以带 T 形式（`polePlacement`）为唯一实现；
-- `param_store.hpp` 头注释称 load 后做范围检查，实际只验 CRC；
+- 极点配置公式以带 T 形式（`auto_tuner_pole_placement`）为唯一实现；
+- `param_store.h` 头注释称 load 后做范围检查，实际只验 CRC；
 - 开发文档 §5 未写入辨识回归量归一化（dScale/drScale）与 P-floor，§11.3.3 的 P0 建议区间（1e4~1e6）与代码默认 p0=1.0 矛盾（归一化后 O(1) 量级，文档滞后）。

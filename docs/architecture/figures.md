@@ -6,9 +6,9 @@
 
 [SVG 源图](figures/01_overview.svg)
 
-## 02 / AutopilotCore::step 模式分派
+## 02 / autopilot_core_step 模式分派
 
-![02 / AutopilotCore::step 模式分派](figures/02_core_modes.png)
+![02 / autopilot_core_step 模式分派](figures/02_core_modes.png)
 
 [SVG 源图](figures/02_core_modes.svg)
 
@@ -24,15 +24,15 @@
 
 [SVG 源图](figures/04_pd_schedule.svg)
 
-## 05 / NomotoIdentifier::update
+## 05 / nomoto_identifier_update
 
-![05 / NomotoIdentifier::update](figures/05_rls.png)
+![05 / nomoto_identifier_update](figures/05_rls.png)
 
 [SVG 源图](figures/05_rls.svg)
 
-## 06 / AutoTuner::tick 总流程
+## 06 / auto_tuner_tick 总流程
 
-![06 / AutoTuner::tick 总流程](figures/06_tuner_tick.png)
+![06 / auto_tuner_tick 总流程](figures/06_tuner_tick.png)
 
 [SVG 源图](figures/06_tuner_tick.svg)
 

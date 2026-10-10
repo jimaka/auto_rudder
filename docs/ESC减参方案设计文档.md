@@ -3,7 +3,8 @@
 > 适用工程：auto_rudder 船用自动舵  
 > 版本：V1.0 · 2026-09-14  
 > 状态：**设计提案，尚未实现与闭环验证；不是实船参数放行文件。**  
-> 代码依据：工作区 `833d3c5` 基线及当前源码；本次仅新增文档与配图，不改控制算法。文中的数字算例和曲线均为解析示意，不是仿真或海试成绩。
+> 代码依据：工作区 `833d3c5` 基线及当前源码；本次仅新增文档与配图，不改控制算法。文中的数字算例和曲线均为解析示意，不是仿真或海试成绩。  
+> 代码引用说明：control/ 已于 2026-10 由 C++17 移植为 C99（行为零变化，见[移植修改记录](../control/C语言移植修改记录.md)）；文中文件名与符号引用已对照 C 版头文件更新，参数默认值与算法行为不变。
 
 ## 1. 方案结论：现场主要调 3 项，内部参数自动配套
 
@@ -31,14 +32,14 @@
 
 | 文件与函数 | 当前职责 | 与减参方案的关系 |
 |---|---|---|
-| [auto_tuner.hpp](../control/include/auto_tuner.hpp)：`Params`、`tick()` | 参数定义、门控、窗口、增益所有权 | 减参逻辑继续放在 `AutoTuner` 内，不回迁到 core |
-| 同文件：`polePlacement()` | 从 K/T、ζ、ωn 计算 Kp/Kd | 复用唯一的极点配置公式，增加调用前准入检查 |
-| 同文件：`accumulate()`、`escDither()`、`escStep()` | 每拍代价、高通、双载波、窗末更新 | 归一化与单变量寻优的主要改造位置 |
-| [autopilot_core.hpp](../control/include/autopilot_core.hpp)：`headingControlStep()` | 喂辨识器、转发 `tick()` 结果到 PD | 维持现有职责边界，统一真实时间输入 |
-| [simulator.hpp](../control/sim/simulator.hpp)：`runEsc()` | 带结构化参考激励的 ESC 实验 | 已有“窗口、频率、滤波时间常数配套”的实验做法 |
+| [auto_tuner.h](../control/include/auto_tuner.h)：`auto_tuner_params_t`、`auto_tuner_tick()` | 参数定义、门控、窗口、增益所有权 | 减参逻辑继续放在 `auto_tuner_t` 模块内，不回迁到 core |
+| 同文件：`auto_tuner_pole_placement()` | 从 K/T、ζ、ωn 计算 Kp/Kd | 复用唯一的极点配置公式，增加调用前准入检查 |
+| 同文件：`auto_tuner_accumulate()`、`auto_tuner_esc_dither()`、`auto_tuner_esc_step()` | 每拍代价、高通、双载波、窗末更新 | 归一化与单变量寻优的主要改造位置 |
+| [autopilot_core.h](../control/include/autopilot_core.h)：`autopilot_core_heading_control_step_()` | 喂辨识器、转发 `auto_tuner_tick()` 结果到 PD | 维持现有职责边界，统一真实时间输入 |
+| [simulator.h](../control/sim/simulator.h)：`simulator_run_esc()` | 带结构化参考激励的 ESC 实验 | 已有“窗口、频率、滤波时间常数配套”的实验做法 |
 | [test_auto_tuner.cpp](../control/tests/test_auto_tuner.cpp) | 调参器单元测试 | 扩展契约测试，不能仅凭增益变化判断寻优成功 |
 
-当前 `Params` 有 17 个字段，分属极点目标、算法配置、代价权重、安全约束与时基。它们不是 17 个同等独立、都必须现场调节的自由度。
+当前 `auto_tuner_params_t` 有 17 个字段，分属极点目标、算法配置、代价权重、安全约束与时基。它们不是 17 个同等独立、都必须现场调节的自由度。
 
 ### 2.2 参数之间有强耦合
 
@@ -50,7 +51,7 @@
 
 当前默认值为 Ω = 0.05 rad/s、W = 60 s，载波周期约 125.66 s，每窗只有 0.477 个周期。这个组合不满足整周期相关统计的设计条件；这并不等于“ESC 必然无法运行”，但其梯度更易受窗口端点与慢变项影响。
 
-`runEsc()` 则使用 `W = 4 × legSec`、`Ω = 2π/W`、`τH = τL = W/2`。这支持把参数配套关系显式化的工程方向，但它是特定实验配置，**不能把其中放宽的 `oscMax = 20` 或参考机动策略直接当作实船默认值**。
+`simulator_run_esc()` 则使用 `W = 4 × legSec`、`Ω = 2π/W`、`τH = τL = W/2`。这支持把参数配套关系显式化的工程方向，但它是特定实验配置，**不能把其中放宽的 `oscMax = 20` 或参考机动策略直接当作实船默认值**。
 
 ## 3. 原有 17 个字段如何处理
 
@@ -164,7 +165,7 @@ $$
 Ts^2+(1+KK_d)s+KK_p.
 $$
 
-将其与目标二阶多项式匹配，得到仓库现有 `polePlacement()` 的公式：
+将其与目标二阶多项式匹配，得到仓库现有 `auto_tuner_pole_placement()` 的公式：
 
 $$
 K_p=\frac{\omega_n^2\hat T}{\hat K},\qquad
@@ -192,7 +193,7 @@ $$
 ### 6.2 前提与局限
 
 - 本路径要求已验证的正向控制符号约定、K̂ > 0、T̂ > 0、有效模型以及可接受的不确定性；近零、非有限或未支持的负 K 模型拒绝进入。
-- Kd ≥ 0 要求 `ωn ≥ 1/(2ζ*T̂)`。应在搜索域中满足，不能依靠当前 `polePlacement()` 将负 Kd 钳成 0 后仍声称维持固定 ζ*。
+- Kd ≥ 0 要求 `ωn ≥ 1/(2ζ*T̂)`。应在搜索域中满足，不能依靠当前 `auto_tuner_pole_placement()` 将负 Kd 钳成 0 后仍声称维持固定 ζ*。
 - 舵机时滞、PD 微分滤波、死区、量化、饱和和模型误差都会破坏理想二阶假设。固定的是**名义阻尼目标**，不是实测阻尼保证。
 - 模型锚点在窗口内冻结；模型漂移达到重锚条件时清旧梯度、换基线并重新预热。禁止每拍跟随 K̂/T̂ 改写映射，同时还把代价变化全归因于 ESC。
 - 单变量方法可能牺牲最佳可达性能。若多工况验证显示固定 ζ* 曲线不够，应回到二维归一化方案或少量已验证阻尼配置，不能宣称降维必然更优。
@@ -271,7 +272,7 @@ flowchart TD
     L --> A
 ```
 
-该图描述新方案的逻辑，不是当前 `tick()` 的逐行流程。预热和正常窗口内同样执行每拍安全门，不能等到窗末才处理异常。
+该图描述新方案的逻辑，不是当前 `auto_tuner_tick()` 的逐行流程。预热和正常窗口内同样执行每拍安全门，不能等到窗末才处理异常。
 
 建议遥测至少包括：`profileVersion`、基线来源、模型年龄、P/W、窗口进度、q 中心、含载波 ωn/Kp/Kd、J̄、梯度与信号质量、接受/拒绝原因、回退次数。UI 显示“预热中 / 学习中 / 信号不足 / 工况禁止 / 已回退”等可解释状态，而不是仅显示一个启用布尔值。
 
@@ -295,7 +296,7 @@ flowchart TD
 
 另取配套时间示例 P = 120 s、N = 1、cH = cL = 0.5，得到 Ω ≈ 0.05236 rad/s、W = 120 s、τH = τL = 60 s。该周期是说明用值，尚未按对象动态验证。
 
-在严格 50 Hz 下，一个这样的窗口有 6000 个样本。当前 `WIN_N = 3000` 无法保存全窗的三路原始序列，因此必须先修复窗口统计再评估方案；不能仅把 `windowSec` 改为 120。
+在严格 50 Hz 下，一个这样的窗口有 6000 个样本。当前 `AUTO_TUNER_WIN_N = 3000` 无法保存全窗的三路原始序列，因此必须先修复窗口统计再评估方案；不能仅把 `windowSec` 改为 120。
 
 ## 10. STM32 落地与参数存储建议
 
@@ -303,19 +304,19 @@ flowchart TD
 
 以下为拟议接口草图，**仓库尚未提供这些类型或解析器**：
 
-```cpp
-enum class LearningPace : uint8_t { Slow, Normal };
+```c
+typedef enum { LEARNING_PACE_SLOW, LEARNING_PACE_NORMAL } learning_pace_t;
 
-struct EscUserSettings {
-    LearningPace learningPace;
-    float bandwidthProbeFrac;     // p：带宽向上探索比例
-    float rudderActivityWeight;   // lambda：无量纲活动代价权重
-};
+typedef struct {
+    learning_pace_t learning_pace;
+    float bandwidth_probe_frac;    /* p：带宽向上探索比例 */
+    float rudder_activity_weight;  /* lambda：无量纲活动代价权重 */
+} esc_user_settings_t;
 
-// 船型配置另含：模型适用范围、zetaTarget、归一化尺度、
-// N/cH/cL、学习档位映射、噪声规则、预热规则和安全边界。
-// 派生计划另含：P/W/tauH/tauL、a/eta/rho、q 边界及版本。
-// 启动或重锚时生成并验证，tick 内不解析配置文件。
+/* 船型配置另含：模型适用范围、zeta_target、归一化尺度、
+ * N/cH/cL、学习档位映射、噪声规则、预热规则和安全边界。
+ * 派生计划另含：P/W/tauH/tauL、a/eta/rho、q 边界及版本。
+ * 启动或重锚时生成并验证，auto_tuner_tick 内不解析配置文件。 */
 ```
 
 主机端 YAML 可以保留人类可读形式；MCU 端优先使用显式序列化、带版本和完整性校验的参数记录。是否具备文件系统是另一个平台选择，ESC 减参不依赖 MCU 运行时解析 YAML。
@@ -330,11 +331,11 @@ esc:
   rudder_activity_weight: 1.0
 ```
 
-新旧参数语义不同，不能把旧 `AutoTuner::Params` 内存按新结构解释。加载时验证 schema、长度、校验、数值有限性、范围和船型版本；明确未知版本的拒绝或迁移策略。不能直接把含填充字节的 C++ 结构体作为长期跨版本格式。
+新旧参数语义不同，不能把旧 `auto_tuner_params_t` 内存按新结构解释。加载时验证 schema、长度、校验、数值有限性、范围和船型版本；明确未知版本的拒绝或迁移策略。不能直接把含填充字节的结构体内存镜像作为长期跨版本格式。
 
 ### 10.2 实时性与 RAM
 
-归一化代价、相关量和窗口时间均可流式累计，正常 ESC 不需要保存全部历史样本。当前三路 `3000 × double` 样本数组在 `sizeof(double)=8` 时仅数据区就占 72,000 B，约 70.3 KiB。改为常数状态可去掉这部分全窗存储；具体总节省还要扣除新增状态，并用目标编译结果确认。
+归一化代价、相关量和窗口时间均可流式累计，正常 ESC 不需要保存全部历史样本。当前三路 `3000 × double` 样本数组（`auto_tuner_ring_buffer_t`，容量宏 `AUTO_TUNER_WIN_N`）在 `sizeof(double)=8` 时仅数据区就占 72,000 B，约 70.3 KiB。改为常数状态可去掉这部分全窗存储；具体总节省还要扣除新增状态，并用目标编译结果确认。
 
 | 位置 | 推荐做什么 | 不应做什么 |
 |---|---|---|
@@ -359,10 +360,10 @@ esc:
 
 前置问题与当前代码的对应关系：
 
-- `tick()` 的参考稳定计时使用 `in.dt`，相位、代价和窗口使用 `p_.dt`，存在双时基。
-- `WIN_N = 3000` 限制保存窗口；长窗口的 `computeJ()` 只计算保留样本，`accumulate()` 的时间权重又依赖缓冲大小，统计语义不一致。
-- `tick()` 在窗末稳定检查后再加载波返回，最终含扰动增益没有同等的逐拍检查。
-- `suspend()` 通过 `rebaseEsc()` 清测量，但参考稳定计时与振荡检测历史未同路径完整清理。
+- `auto_tuner_tick()` 的参考稳定计时使用 `in->dt`，相位、代价和窗口使用 `p_.dt`，存在双时基。
+- `AUTO_TUNER_WIN_N = 3000` 限制保存窗口；长窗口的 `auto_tuner_compute_j()` 只计算保留样本，`auto_tuner_accumulate()` 的时间权重又依赖缓冲大小，统计语义不一致。
+- `auto_tuner_tick()` 在窗末稳定检查后再加载波返回，最终含扰动增益没有同等的逐拍检查。
+- `auto_tuner_suspend()` 通过 `auto_tuner_rebase_esc()` 清测量，但参考稳定计时与振荡检测历史未同路径完整清理。
 - 当前高通每窗清零及 `t|e|` 的窗口重置会带来瞬态；调整该语义应显式记录，不冒充等价重构。
 
 这些是本次源码核对所得；本提案不修改它们。更广的工程问题见[工程优化分析报告](工程优化分析报告.md)，滤波细节可对照[ESC 滤波器设计文档](ESC滤波器设计文档.md)。两份文档中的历史测试结果不代表新方案已经验证。

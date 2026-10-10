@@ -92,12 +92,13 @@ def main():
     for f in by_id.values():
         targets[(f["file"], f["name"])] = {
             by_id[e["target"]]["name"] for e in data["edges"] if e["source"] == f["id"]}
-    load = targets[("control/include/param_store.hpp", "ar::ParamStore::load")]
-    assert "ar::RingBuffer::size" not in load
-    assert "ar::ControlParams::validateRange" not in load
-    for method, expected in (("oscFeed", "update"), ("oscReset", "reset")):
-        own = targets[("control/include/tuner_debug_api.hpp", "ar::TunerDebugApi::" + method)]
-        assert own == {"ar::AutoTuner::OscillationDetector::" + expected}, own
+    load = targets[("control/include/param_store.h", "param_store_load")]
+    assert "auto_tuner_ring_buffer_size" not in load
+    assert "control_params_validate_range" not in load
+    for method, expected in (("tuner_debug_api_osc_feed", "oscillation_detector_update"),
+                             ("tuner_debug_api_osc_reset", "oscillation_detector_reset")):
+        own = targets[("control/include/tuner_debug_api.h", method)]
+        assert own == {expected}, own
     for f in by_id.values():
         if f["language"] == "JavaScript":
             assert all(by_id[e["target"]]["language"] == "JavaScript" for e in data["edges"] if e["source"] == f["id"])
