@@ -35,7 +35,7 @@ static void print_help(void) {
     printf("  --leg <val>         覆盖 Z 形参考翻转周期 (s，仅 --tune/--esc 激励相关；默认按 4T 与 4/(ζωn) 自适应)\n");
     printf("  --sea <val>         覆盖海况 (0-3)，缩放风/浪/噪声扰动强度（1=基准）\n");
     printf("  --dist              启用风/浪/噪声干扰\n");
-    printf("  --seconds <val>     覆盖总时长 (s)\n");
+    printf("  --seconds <val>     覆盖总时长 (0.02..86400 s)\n");
     printf("  --out <path>        导出 CSV 路径\n");
 }
 
@@ -56,7 +56,7 @@ static bool parse_double(const char* s, double* out) {
     double v;
     errno = 0;
     v = strtod(s, &end);
-    if (end == s || *end != '\0' || errno == ERANGE) return false;
+    if (end == s || *end != '\0' || errno == ERANGE || !isfinite(v)) return false;
     *out = v;
     return true;
 }
@@ -112,6 +112,7 @@ int main(int argc, char** argv) {
     int    seaOverride = -1;
     bool   distOverride = false;
     bool   hasDistOverride = false;
+    bool ioOk = true;
 
     /* 统一的位置无关参数解析：所有模式标志与选项顺序任意；
      * 未知参数或缺/错参数值 → 报错 + 用法 + 非零退出 */
@@ -139,8 +140,15 @@ int main(int argc, char** argv) {
             if (!take_val(argc, argv, &i, a, &v)) { print_help(); return 1; }
             double d = 0.0;
             if (!parse_double(v, &d)) {
-                fprintf(stderr, "错误: %s 的参数 '%s' 不是有效数值\n", a, v);
-                return 1;
+                fprintf(stderr, "INVALID: %s 的参数 '%s' 不是有效数值\n", a, v);
+                return 2;
+            }
+            if ((strcmp(a, "--speed") == 0 && (d < 0.0 || d > 100.0))
+                || (strcmp(a, "--speed") != 0 && d <= 0.0)
+                || ((strcmp(a, "--seconds") == 0 || strcmp(a, "--leg") == 0)
+                    && (d < 0.02 || d > 86400.0))) {
+                fprintf(stderr, "INVALID: %s 参数超出支持范围\n", a);
+                return 2;
             }
             if (strcmp(a, "--K") == 0) Koverride = d;
             else if (strcmp(a, "--T") == 0) Toverride = d;
@@ -150,9 +158,9 @@ int main(int argc, char** argv) {
         }
         else if (strcmp(a, "--sea") == 0) {
             if (!take_val(argc, argv, &i, "--sea", &v)) { print_help(); return 1; }
-            if (!parse_int(v, &seaOverride)) {
-                fprintf(stderr, "错误: --sea 的参数 '%s' 不是有效整数\n", v);
-                return 1;
+            if (!parse_int(v, &seaOverride) || seaOverride < 0 || seaOverride > 3) {
+                fprintf(stderr, "INVALID: --sea 的参数 '%s' 必须是 0..3 整数\n", v);
+                return 2;
             }
         }
         else if (strcmp(a, "--out") == 0) {
@@ -164,6 +172,18 @@ int main(int argc, char** argv) {
             fprintf(stderr, "错误: 未知参数 '%s'\n", a);
             print_help();
             return 1;
+        }
+    }
+
+    /* 本执行器采用极点配置初始化，拒绝会产生无效增益的模型参数。 */
+    {
+        const double K = Koverride > 0.0 ? Koverride : 0.2;
+        const double T = Toverride > 0.0 ? Toverride : 8.0;
+        const double kp = 0.25 * 0.25 * T / K;
+        const double kd = (2.0 * 0.85 * 0.25 * T - 1.0) / K;
+        if (!isfinite(kp) || kp <= 0.0 || !isfinite(kd) || kd < 0.0) {
+            fprintf(stderr, "INVALID: K/T 无法产生有限、非负的极点配置增益\n");
+            return 2;
         }
     }
 
@@ -183,14 +203,14 @@ int main(int argc, char** argv) {
         double K = (Koverride > 0) ? Koverride : 0.2;
         double T = (Toverride > 0) ? Toverride : 8.0;
         double sec = (secOverride > 0) ? secOverride : 120.0;
-        ident_result_t r = simulator_run_ident(&sim, K, T, 10.0, sec);
+        ident_result_t r = simulator_run_ident(&sim, K, T, speedOverride >= 0 ? speedOverride : 10.0, sec);
         printf("RLS 辨识结果: K=%.4f (真值 %.2f), T=%.4f (真值 %.2f), valid=%d excited=%d\n",
                r.Khat, K, r.That, T, r.valid, r.excited);
         bool ok = r.valid && fabs(r.Khat - K) < 0.05 && fabs(r.That - T) < 2.0;
         printf("%s\n", ok ? "PASS" : "FAIL");
-        if (outPath && *outPath) { simulator_export_last_csv(&sim, outPath); printf("CSV 导出: %s\n", outPath); }
+        if (outPath && *outPath) { ioOk = simulator_export_last_csv(&sim, outPath); if (ioOk) printf("CSV 导出: %s\n", outPath); }
         simulator_free(&sim);
-        return ok ? 0 : 1;
+        return !ioOk ? 3 : ok ? 0 : 1;
     }
 
     /* --trial 跑自动 Z 形辨识试验（P14） */
@@ -201,7 +221,7 @@ int main(int argc, char** argv) {
         const double K = (Koverride > 0) ? Koverride : 0.2;
         const double T = (Toverride > 0) ? Toverride : 8.0;
         const double sec = (secOverride > 0) ? secOverride : 300.0;
-        const double speedKn = (speedOverride > 0) ? speedOverride : 10.0;
+        const double speedKn = (speedOverride >= 0) ? speedOverride : 10.0;
         /* dz/phiz/cycles 显式展开 C++ 默认参数 (20.0, 20.0, 4) */
         trial_result_t r = simulator_run_ident_trial(&sim, K, T, speedKn, sec, 20.0, 20.0, 4);
         const double errK = (r.Khat - K) / K * 100.0;
@@ -210,12 +230,12 @@ int main(int argc, char** argv) {
                K, r.Khat, errK, T, r.That, errT, (int)r.identValid, r.trialSec);
         printf("增益: 试验前 Kp=%.2f Kd=%.2f → 试验后 Kp=%.4f Kd=%.4f  applied=%d\n",
                r.KpOld, r.KdOld, r.KpNew, r.KdNew, (int)r.applied);
-        if (outPath && *outPath) { simulator_export_last_csv(&sim, outPath); printf("CSV 导出: %s\n", outPath); }
+        if (outPath && *outPath) { ioOk = simulator_export_last_csv(&sim, outPath); if (ioOk) printf("CSV 导出: %s\n", outPath); }
         /* PASS：收官应用成功 + 辨识误差 ≤25%（与 --ident 容差一致） */
         const bool ok = r.applied && fabs(errK) <= 25.0 && fabs(errT) <= 25.0;
         printf("%s\n", ok ? "PASS" : "FAIL");
         simulator_free(&sim);
-        return ok ? 0 : 1;
+        return !ioOk ? 3 : ok ? 0 : 1;
     }
 
     /* --tune 跑自动调参收敛试验（R1 全链路：RLS 辨识 → 极点配置基线 → ESC 窗口寻优） */
@@ -226,7 +246,7 @@ int main(int argc, char** argv) {
         const double K = (Koverride > 0) ? Koverride : 0.2;
         const double T = (Toverride > 0) ? Toverride : 8.0;
         const double sec = (secOverride > 0) ? secOverride : 1200.0;
-        const double speedKn = (speedOverride > 0) ? speedOverride : 10.0;
+        const double speedKn = (speedOverride >= 0) ? speedOverride : 10.0;
         /* --leg 覆盖，缺省按 4T 与 4/(ζωn) 自适应（让每段航向基本到达参考值） */
         const double leg = (legOverride > 0) ? legOverride : simulator_auto_leg_sec(&sim, T);
         tune_result_t r = simulator_run_tune_convergence(&sim, K, T, speedKn, sec, leg);
@@ -239,7 +259,7 @@ int main(int argc, char** argv) {
                r.Kp0, r.KpFinal, r.Kd0, r.KdFinal);
         /* 末3窗散布判据（原 IIFE lambda；winCount>=4 短电路保护，等价于 settles_count>=4） */
         int last3Plateau = 0;
-        if (r.winCount >= 4) {
+        if (r.settles_count >= 4) {
             const tune_settle_t* sv = r.settles;
             const double jA = sv[r.settles_count - 3].Jwindow;
             const double jB = sv[r.settles_count - 2].Jwindow;
@@ -254,11 +274,13 @@ int main(int argc, char** argv) {
                r.winCount, r.Jfirst, r.Jlast, last3Plateau,
                (int)r.stable, (int)r.converged);
         if (outPath && *outPath) {
-            simulator_export_tune_csv(&sim, &r, outPath);
-            printf("CSV 导出: %s\n", outPath);
+            ioOk = simulator_export_tune_csv(&sim, &r, outPath);
+            if (ioOk) printf("CSV 导出: %s\n", outPath);
         }
         {
-            const int rc = r.converged ? 0 : 1;
+            printf("%s: %s; accepted=%llu reverted=%llu\n", simulator_status_name(r.status), r.reason,
+                   (unsigned long long)r.acceptedWindows, (unsigned long long)r.revertedWindows);
+            const int rc = !ioOk ? 3 : r.status == SIM_INVALID ? 2 : r.converged ? 0 : 1;
             tune_result_free(&r);
             simulator_free(&sim);
             return rc;
@@ -276,7 +298,7 @@ int main(int argc, char** argv) {
         double sec = (secOverride > 0) ? secOverride : 480.0;
         /* Z 形参考翻转周期（每段参考航向维持时间）：--leg 覆盖，缺省按 4T 与 4/(ζωn) 自适应 */
         double leg = (legOverride > 0) ? legOverride : simulator_auto_leg_sec(&sim, T);
-        esc_result_t r = simulator_run_esc(&sim, K, T, 10.0, sec, leg);
+        esc_result_t r = simulator_run_esc(&sim, K, T, speedOverride >= 0 ? speedOverride : 10.0, sec, leg);
         printf("ESC 长期: Kp %.4f→%.4f Kd %.4f→%.4f | 辨识 K=%.4f (真值 %.2f) T=%.4f (真值 %.2f) valid=%d | baseline=%d(t=%.0fs) moved=%d stable=%d | leg=%.0fs\n",
                r.Kp0, r.KpFinal, r.Kd0, r.KdFinal,
                r.Khat, K, r.That, T, r.identValid ? 1 : 0,
@@ -284,11 +306,14 @@ int main(int argc, char** argv) {
                r.gainsMoved ? 1 : 0, r.stable ? 1 : 0, leg);
         /* PASS：辨识收敛且物理合理 + 基线建立（ESC 真正启动过）+ 增益确实移动 + 数值稳定有界
          * 任一不满足即 FAIL——ESC 从未启动时增益与初值逐位相同，moved=0，必然 FAIL */
-        bool ok = r.identValid && r.baselineEstablished && r.gainsMoved && r.stable;
-        printf("%s\n", ok ? "PASS" : "FAIL");
-        if (outPath && *outPath) { simulator_export_last_csv(&sim, outPath); printf("CSV 导出: %s\n", outPath); }
+        bool ok = r.status == SIM_PASS;
+        printf("%s: %s; settled=%llu accepted=%llu reverted=%llu centerKp=%.6f centerKd=%.6f tolerance=%.2f\n",
+               simulator_status_name(r.status), r.reason, (unsigned long long)r.settledWindows,
+               (unsigned long long)r.acceptedWindows, (unsigned long long)r.revertedWindows,
+               r.KpCenter, r.KdCenter, r.modelTolerance);
+        if (outPath && *outPath) { ioOk = simulator_export_last_csv(&sim, outPath); if (ioOk) printf("CSV 导出: %s\n", outPath); }
         simulator_free(&sim);
-        return ok ? 0 : 1;
+        return !ioOk ? 3 : r.status == SIM_INVALID ? 2 : ok ? 0 : 1;
     }
 
     /* --validate 跑全验证矩阵 + 实时性测量 */
@@ -297,6 +322,7 @@ int main(int argc, char** argv) {
         printf("%-22s %8s %8s %8s %8s %8s %10s %s\n",
                "case","overshoot","settle","ess1σ","bias","freq","maxStepμs","PASS");
         bool allPass = true;
+        bool anyInvalid = false;
         /* 典型 + 边界船参，无干扰/有干扰（带干扰工况用海况 1 基准扰动幅值） */
         const struct { const char* name; double K, T; bool dist; } vs[] = {
             {"typical_nodist", 0.2, 8.0, false},
@@ -314,18 +340,20 @@ int main(int argc, char** argv) {
                                                              vs[vi].dist, sec);
             printf("%-22s %7.2f%% %7.2fs %7.3f %7.3f %7.2f %9.1f %s\n",
                    vs[vi].name, r.overshootPct, r.settlingTime, r.ess1Sigma, r.essBias,
-                   r.rudderFreq, r.maxStepMicros, r.pass ? "PASS" : "FAIL");
+                   r.rudderFreq, r.maxStepMicros, simulator_status_name(r.status));
+            if (r.status == SIM_INVALID) { anyInvalid = true; printf("  reason: %s\n", r.reason); }
             if (outPath && *outPath) {
                 char* p = suffix_path(outPath, vs[vi].name);
-                simulator_export_last_csv(&s, p);
-                printf("CSV 导出: %s\n", p);
+                const bool exported = simulator_export_last_csv(&s, p);
+                ioOk = exported && ioOk;
+                if (exported) printf("CSV 导出: %s\n", p);
                 free(p);
             }
             if (!r.pass) allPass = false;
             simulator_free(&s);
         }
-        printf("%s\n", allPass ? "ALL PASS" : "SOME FAIL");
-        return allPass ? 0 : 1;
+        printf("%s\n", anyInvalid ? "INVALID" : allPass ? "ALL PASS" : "SOME FAIL");
+        return !ioOk ? 3 : anyInvalid ? 2 : allPass ? 0 : 1;
     }
 
     /* --maneuver <name> 跑六机动形态场景 */
@@ -336,7 +364,7 @@ int main(int argc, char** argv) {
         double K = (Koverride > 0) ? Koverride : 0.2;
         double T = (Toverride > 0) ? Toverride : 8.0;
         double sec = (secOverride > 0) ? secOverride : default_maneuver_sec(maneuverName);
-        double speedKn = (speedOverride > 0) ? speedOverride : 10.0;
+        double speedKn = (speedOverride >= 0) ? speedOverride : 10.0;
         bool   dist = hasDistOverride ? distOverride : false;
         /* 未显式指定海况时：带干扰默认海况 1（基准扰动幅值），无干扰为 0 */
         int    seaState = (seaOverride >= 0) ? seaOverride : (dist ? 1 : 0);
@@ -366,9 +394,9 @@ int main(int argc, char** argv) {
         printf("机动 %-12s K=%.2f T=%.2f v=%.1fkn sea=%d dist=%d: completed=%d seqDone=%d maxH=%.1f° maxR=%.1f° %s\n",
                maneuverName, K, T, speedKn, seaState, (int)dist,
                r.completed, r.seqDone, r.maxHeading, r.maxRudder, ok ? "PASS" : "FAIL");
-        if (outPath && *outPath) { simulator_export_last_csv(&sim, outPath); printf("CSV 导出: %s\n", outPath); }
+        if (outPath && *outPath) { ioOk = simulator_export_last_csv(&sim, outPath); if (ioOk) printf("CSV 导出: %s\n", outPath); }
         simulator_free(&sim);
-        return ok ? 0 : 1;
+        return !ioOk ? 3 : ok ? 0 : 1;
     }
 
     const scenario_t* targets[3];  /* 指向 matrix 条目；最多为全矩阵 */
@@ -388,11 +416,12 @@ int main(int argc, char** argv) {
     printf("%-16s %6s %6s %8s %8s %8s %8s %8s %s\n",
            "scenario", "K", "T", "overshoot", "settle", "ess1σ", "bias", "freq", "PASS");
     bool allPass = true;
+    bool anyInvalid = false;
     for (size_t ti = 0; ti < targetsCount; ++ti) {
         scenario_t sc = *targets[ti];  /* 按值拷贝（同 C++ for (auto sc : targets)），覆盖量不污染矩阵 */
         if (Koverride > 0) sc.K = Koverride;
         if (Toverride > 0) sc.T = Toverride;
-        if (speedOverride > 0) sc.speedKn = speedOverride;   /* 进入增益调度查询 */
+        if (speedOverride >= 0) sc.speedKn = speedOverride;   /* 进入增益调度查询 */
         if (seaOverride >= 0) sc.seaState = seaOverride;     /* 进入增益调度查询 + 扰动强度 */
         if (secOverride > 0) sc.totalSec = secOverride;
 
@@ -408,19 +437,21 @@ int main(int argc, char** argv) {
         printf("%-16s %6.2f %6.2f %7.2f%% %7.2fs %7.3f %7.3f %7.2f %s\n",
                sc.name, sc.K, sc.T,
                r.overshootPct, r.settlingTime, r.ess1Sigma, r.essBias, r.rudderFreq,
-               r.pass ? "PASS" : "FAIL");
+               simulator_status_name(r.status));
+        if (r.status == SIM_INVALID) { anyInvalid = true; printf("  reason: %s\n", r.reason); }
         if (!r.pass) allPass = false;
 
         if (outPath && *outPath) {
             /* 原逻辑：p = outPath，多场景时在末个 '.' 前插入 "_" + 场景名 */
             char* p = (targetsCount > 1) ? suffix_path(outPath, sc.name) : NULL;
-            simulator_export_csv(&sim, &r, p ? p : outPath);
-            printf("CSV 导出: %s\n", p ? p : outPath);
+            const bool exported = simulator_export_csv(&sim, &r, p ? p : outPath);
+            ioOk = exported && ioOk;
+            if (exported) printf("CSV 导出: %s\n", p ? p : outPath);
             free(p);
         }
         sim_result_free(&r);
         simulator_free(&sim);
     }
-    printf("%s\n", allPass ? "ALL PASS" : "SOME FAIL");
-    return allPass ? 0 : 1;
+    printf("%s\n", anyInvalid ? "INVALID" : allPass ? "ALL PASS" : "SOME FAIL");
+    return !ioOk ? 3 : anyInvalid ? 2 : allPass ? 0 : 1;
 }

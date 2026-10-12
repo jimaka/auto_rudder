@@ -39,67 +39,94 @@ COLUMNS = ["index", "t", "heading", "headingRef", "rudderCmd", "rudderAct",
 
 
 def load_csv(path):
+    """Reject malformed observations instead of silently replacing them with zero."""
     data = {c: [] for c in COLUMNS}
-    with open(path, newline="") as f:
-        reader = csv.reader(f)
-        header = next(reader, None)
-        if header is None:
-            raise ValueError(f"{path}: 空 CSV")
-        header = [h.strip() for h in header]
-        idx_map = {h: i for i, h in enumerate(header)}
-        for row in reader:
-            if not row or len(row) < len(COLUMNS):
-                continue
-            for c in COLUMNS:
-                if c not in idx_map:
-                    continue
-                v = row[idx_map[c]]
-                try:
-                    data[c].append(int(float(v)) if c == "mode" else float(v))
-                except ValueError:
-                    data[c].append(0.0)
-    return {c: np.array(data[c]) for c in COLUMNS}
+    with open(path, newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        if not reader.fieldnames or any(c not in reader.fieldnames for c in COLUMNS):
+            raise ValueError(f"{path}: 缺少必要的 CSV 列")
+        for number, row in enumerate(reader, 2):
+            try:
+                values = {c: float(row[c]) for c in COLUMNS}
+            except (ValueError, TypeError, KeyError) as exc:
+                raise ValueError(f"{path}:{number}: 无效的采样行") from exc
+            for c, value in values.items():
+                data[c].append(value)
+    return {c: np.asarray(data[c]) for c in COLUMNS}
+
+
+def _angle_diff(ref, actual):
+    delta = (np.asarray(ref) - np.asarray(actual) + 180.0) % 360.0 - 180.0
+    return np.where(delta <= -180.0, 180.0, delta)
 
 
 def compute_metrics(data):
-    t, psi, ref, err = data["t"], data["heading"], data["headingRef"], data["error"]
-    step_deg = float(np.max(np.abs(np.diff(ref)))) if len(ref) > 1 else 0.0
-    if step_deg > 1e-6:
-        idx_step = int(np.argmax(np.abs(np.diff(ref)))) + 1
-        post = psi[idx_step:]
-        target = ref[idx_step] if idx_step < len(ref) else 0.0
-        if len(post) and abs(target) > 1e-6:
-            overshoot = (np.max(post) - target) if target >= 0 else (target - np.min(post))
-            overshoot_pct = overshoot / abs(target) * 100.0
-        else:
-            overshoot_pct = 0.0
-        band = 0.05 * step_deg
-        settle = 0.0
-        for ti, ei in zip(t, err):
-            if abs(ei) > band:
-                settle = float(ti)
-    else:
-        overshoot_pct, settle = 0.0, 0.0
-    if len(t) > 1:
-        mask = t >= t[-1] - 20.0
-        ess = float(np.std(err[mask])) if mask.sum() > 1 else 0.0
-    else:
-        ess = 0.0
-    cmd = data["rudderCmd"]
-    if len(cmd) > 1 and (t[-1] - t[0]) > 0:
-        freq = int(np.sum((cmd[:-1] * cmd[1:]) < 0)) * 60.0 / (t[-1] - t[0])
-    else:
-        freq = 0.0
-    return {"overshoot_pct": overshoot_pct, "settle_s": settle,
-            "ess_1sigma": ess, "rudder_freq": freq}
+    """Match simulator_compute_metrics: one step, full samples, last 20 s.
+
+    Timestamps label the start of each control interval, so the observation
+    duration includes the final sample interval. Rudder frequency counts left/
+    right changes, retaining the last nonzero sign across quantized zeroes.
+    """
+    result = {"overshoot_pct": float("nan"), "settle_s": float("nan"),
+              "ess_1sigma": float("nan"), "ess_bias": float("nan"),
+              "rudder_freq": float("nan"), "status": "INVALID",
+              "reason": "missing or incomplete step observations"}
+    if any(c not in data for c in COLUMNS):
+        return result
+    n = len(data["t"])
+    if n < 2 or any(len(data[c]) != n for c in COLUMNS):
+        return result
+    if any(not np.all(np.isfinite(data[c])) for c in COLUMNS):
+        result["reason"] = "nonfinite data or incomplete sampling"
+        return result
+    t, psi, ref, err = (data[c] for c in ("t", "heading", "headingRef", "error"))
+    dt = float(t[1] - t[0])
+    eps = 1e-8
+    if dt <= 0 or abs(t[0]) > eps or np.any(np.abs(np.diff(t) - dt) > eps):
+        result["reason"] = "nonfinite data or incomplete sampling"
+        return result
+    steps = _angle_diff(ref[1:], ref[:-1])
+    changes = np.flatnonzero(np.abs(steps) > 1e-9)
+    if len(changes) != 1:
+        result["reason"] = "expected exactly one reference step"
+        return result
+    idx_step = int(changes[0]) + 1
+    step_deg = float(steps[idx_step - 1])
+    step_time = float(t[idx_step])
+    duration = float(t[-1] + dt)
+    if duration - step_time < 20.0 - eps:
+        return result
+    band = 0.05 * abs(step_deg)
+    excursion = np.sign(step_deg) * _angle_diff(psi[idx_step:], ref[idx_step])
+    overshoot = max(0.0, float(np.max(excursion))) / abs(step_deg) * 100.0
+    exits = t[idx_step:][np.abs(err[idx_step:]) > band]
+    settle = max(0.0, float(exits[-1] - step_time)) if len(exits) else 0.0
+    if abs(err[-1]) > band:
+        settle = float("inf")
+    mask = t + eps >= duration - 20.0
+    if np.count_nonzero(mask) < 2:
+        return result
+    sigma = float(np.std(err[mask]))
+    bias = abs(float(np.mean(err[mask])))
+    signs = np.sign(data["rudderCmd"])
+    signs = signs[signs != 0]
+    reversals = int(np.count_nonzero(np.diff(signs)))
+    freq = reversals * 60.0 / duration
+    passed = overshoot <= 10.0 and settle <= 30.0 and sigma <= 1.0 and bias <= 1.0 and freq <= 6.0
+    result.update(overshoot_pct=overshoot, settle_s=settle, ess_1sigma=sigma,
+                  ess_bias=bias, rudder_freq=freq, status="PASS" if passed else "FAIL",
+                  reason="metrics within limits" if passed else "performance limits exceeded")
+    return result
 
 
 def print_metrics_table(metrics_dict):
-    print(f"{'case':<24} {'overshoot':>10} {'settle':>8} {'ess1σ':>8} {'freq':>6}")
-    print("-" * 60)
+    print(f"{'case':<24} {'overshoot':>10} {'settle':>8} {'ess1σ':>8} {'bias':>8} {'freq':>6} status")
+    print("-" * 85)
     for name, m in metrics_dict.items():
         print(f"{name:<24} {m['overshoot_pct']:>9.2f}% {m['settle_s']:>7.2f}s "
-              f"{m['ess_1sigma']:>7.3f} {m['rudder_freq']:>5.2f}")
+              f"{m['ess_1sigma']:>7.3f} {m['ess_bias']:>7.3f} {m['rudder_freq']:>5.2f} {m['status']}")
+        if m["status"] == "INVALID":
+            print(f"  reason: {m['reason']}")
 
 
 def _annotate_mode_changes(axes, t, mode):
@@ -236,14 +263,19 @@ def main():
         if not p.exists():
             sys.exit(f"CSV 不存在: {p}")
 
-    datasets = [load_csv(p) for p in paths]
+    try:
+        datasets = [load_csv(p) for p in paths]
+    except ValueError as exc:
+        sys.exit(f"INVALID: {exc}")
     labels = [p.stem for p in paths]
     colors = [f"C{i}" for i in range(len(datasets))]
     n = len(datasets)
 
+    metrics_invalid = False
     if args.metrics:
         m = {labels[i]: compute_metrics(datasets[i]) for i in range(n)}
         print_metrics_table(m)
+        metrics_invalid = any(item["status"] == "INVALID" for item in m.values())
 
     if args.grid and n > 1:
         ncols = min(2, n); nrows = (n + ncols - 1) // ncols
@@ -287,6 +319,8 @@ def main():
             print(f"图已保存: {args.out}")
     else:
         plt.show()
+    if metrics_invalid:
+        raise SystemExit(2)
 
 
 if __name__ == "__main__":

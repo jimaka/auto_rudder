@@ -8,6 +8,8 @@
 #ifndef NOMOTO_PLANT_H
 #define NOMOTO_PLANT_H
 
+#include <angle_utils.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -60,8 +62,7 @@ static inline double nomoto_plant_step_disturb(nomoto_plant_t* self, double rudd
     self->r_ += dr * dt;
     self->psi_ += self->r_ * dt;
     /* 航向归一化到 (-180, 180] */
-    while (self->psi_ >  180.0) self->psi_ -= 360.0;
-    while (self->psi_ <= -180.0) self->psi_ += 360.0;
+    self->psi_ = ar_normalize_angle_deg(self->psi_);
     return self->psi_;
 }
 

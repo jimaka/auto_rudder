@@ -34,6 +34,7 @@
 #include <string.h>
 #include <math.h>
 #include <time.h>
+#include <limits.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -47,6 +48,37 @@ typedef struct {
     int    mode;
 } sample_t;
 
+typedef enum { SIM_INVALID, SIM_PASS, SIM_FAIL } sim_status_t;
+
+static inline const char* simulator_status_name(sim_status_t status) {
+    return status == SIM_PASS ? "PASS" : status == SIM_FAIL ? "FAIL" : "INVALID";
+}
+
+/* 检查后再做浮点到整数转换；零拍、非有限及超出 int 的时间均不可执行。 */
+static inline bool simulator_step_count(double seconds, double dt, int* count) {
+    double steps;
+    if (!isfinite(seconds) || !isfinite(dt) || seconds <= 0.0 || dt <= 0.0) return false;
+    steps = seconds / dt;
+    if (!isfinite(steps) || steps < 1.0 || steps > INT_MAX) return false;
+    *count = (int)steps;
+    return true;
+}
+
+/* 左右换舵：零点不覆盖最近非零符号，不混入同侧舵面运动反转。 */
+static inline void simulator_count_reversal(double cmd, int* lastSign, int* count) {
+    const int sign = cmd > 0.0 ? 1 : cmd < 0.0 ? -1 : 0;
+    if (sign == 0) return;
+    if (*lastSign != 0 && sign != *lastSign) ++*count;
+    *lastSign = sign;
+}
+
+/* 仿真也必须消费 Core 的有效性，不能把首次无有效命令的占位值当作舵令。 */
+static inline double simulator_control_step_(autopilot_core_t* ap,
+                                               const sensor_input_t* sensor, double dt) {
+    const autopilot_output_t out = autopilot_core_step_checked(ap, sensor, dt);
+    return out.valid && out.status == AP_CONTROL_OK ? out.rudderCmdDeg : NAN;
+}
+
 /* 阶跃场景结果（原 struct SimResult，字段名保持原样） */
 typedef struct {
     sample_t* samples;       /* 原 std::vector<Sample> samples */
@@ -59,19 +91,23 @@ typedef struct {
     double essBias;          /* 稳态误差偏置 |mean| (deg)——PD 无积分，恒风下存在系统性偏置 */
     double rudderFreq;       /* 操舵频次 (次/分钟) */
     bool   pass;
+    sim_status_t status;
+    const char* reason;
 } sim_result_t;
 
-/* 原 SimResult 默认成员初始化（samples 为空、指标为 0、pass=true） */
+/* 无有效观测时默认为 INVALID；NaN 指标表示未知，不能冒充零误差。 */
 static inline void sim_result_init(sim_result_t* r) {
     r->samples      = NULL;
     r->samples_count = 0;
     r->samples_cap   = 0;
-    r->overshootPct = 0.0;
-    r->settlingTime = 0.0;
-    r->ess1Sigma    = 0.0;
-    r->essBias      = 0.0;
-    r->rudderFreq   = 0.0;
-    r->pass         = true;
+    r->overshootPct = NAN;
+    r->settlingTime = NAN;
+    r->ess1Sigma    = NAN;
+    r->essBias      = NAN;
+    r->rudderFreq   = NAN;
+    r->pass         = false;
+    r->status       = SIM_INVALID;
+    r->reason       = "missing or incomplete step observations";
 }
 
 /* 释放堆数组（原 vector 析构）；调用方负责 */
@@ -164,78 +200,109 @@ static inline double simulator_auto_leg_sec(const simulator_t* self, double T) {
     return openLoop > closedLoop ? openLoop : closedLoop;
 }
 
-/* tStepSec：阶跃施加时刻 (s)。超调与调节时间只统计阶跃之后的数据。
- * （原 private 方法 computeMetrics；errSteady 由 vector 改为指针 + 个数） */
+static inline bool simulator_valid_run_(const simulator_t* self, double K, double T,
+                                         double speed, double seconds) {
+    int steps;
+    double kp, kd;
+    if (!simulator_step_count(seconds, self->dt, &steps) || self->recordEvery < 1
+        || !isfinite(K) || K <= 0.0 || !isfinite(T) || T < self->dt
+        || !isfinite(speed) || speed < 0.0 || speed > 100.0
+        || !isfinite(self->zetaTarget) || self->zetaTarget <= 0.0
+        || !isfinite(self->wnTarget) || self->wnTarget <= 0.0) return false;
+    kp = self->wnTarget * self->wnTarget * T / K;
+    kd = (2.0 * self->zetaTarget * self->wnTarget * T - 1.0) / K;
+    return isfinite(kp) && kp > 0.0 && isfinite(kd) && kd >= 0.0;
+}
+
+/* tStepSec：实际阶跃施加时刻；stepDeg 是参考变化量，允许非零初始参考。
+ * 完整采样覆盖 [0,totalSec)，时标为每拍起点。稳态区间为最后 20 秒。
+ * 原 errSteady 参数保留作源码兼容，指标改为从完整采样统一计算。 */
 static inline void simulator_compute_metrics(sim_result_t* res, double stepDeg,
                                              double tStepSec, double totalSec,
                                              int dirChanges,
                                              const double* errSteady, size_t errSteadyCount) {
-    size_t i;
-    if (res->samples_count == 0) return;
-    /* 超调：符号感知，且忽略阶跃前保持段。
-     *   正阶跃取 max(ψ)-stepDeg；负阶跃取 stepDeg-min(ψ) */
-    {
-        double overshoot = 0.0;
+    size_t i, postCount = 0, steadyCount = 0;
+    double peak = 0.0, lastExit = tStepSec, mean = 0.0, var = 0.0;
+    const double band = 0.05 * fabs(stepDeg);
+    const double eps = 1e-8;
+    double dt, target = 0.0;
+    bool haveTarget = false;
+    (void)errSteady; (void)errSteadyCount; /* 兼容原调用签名，指标统一从完整采样计算。 */
+    res->pass = false;
+    res->status = SIM_INVALID;
+    res->reason = "missing or incomplete step observations";
+    if (res->samples_count < 2 || !isfinite(stepDeg) || fabs(stepDeg) <= 1e-9
+        || !isfinite(tStepSec) || !isfinite(totalSec) || tStepSec < 0.0
+        || totalSec - tStepSec < 20.0 - eps || dirChanges < 0) return;
+    dt = res->samples[1].t - res->samples[0].t;
+    if (!isfinite(dt) || dt <= 0.0
+        || fabs(res->samples[0].t) > eps
+        || fabs(res->samples[res->samples_count - 1].t + dt - totalSec) > eps) return;
+    for (i = 0; i < res->samples_count; ++i) {
+        const sample_t* row = &res->samples[i];
+        if (!isfinite(row->t) || !isfinite(row->psi) || !isfinite(row->psiRef)
+            || !isfinite(row->rudderCmd) || !isfinite(row->rudderAct)
+            || !isfinite(row->rate) || !isfinite(row->err)
+            || !isfinite(row->Kp) || !isfinite(row->Kd)
+            || (i && fabs(row->t - res->samples[i-1].t - dt) > eps)) {
+            res->reason = "nonfinite data or incomplete sampling";
+            return;
+        }
+        if (row->t + eps < tStepSec) continue;
+        if (!haveTarget) {
+            /* 至少包含阶跃前一拍，且记录中的参考变化与场景一致。 */
+            if (i == 0 || fabs(row->t - tStepSec) > eps
+                || fabs(ar_angle_diff_deg(row->psiRef, res->samples[i-1].psiRef) - stepDeg) > eps) return;
+            target = row->psiRef;
+            haveTarget = true;
+        }
+        if (fabs(ar_angle_diff_deg(row->psiRef, target)) > eps) {
+            res->reason = "multiple reference changes in step observations";
+            return;
+        }
+        ++postCount;
+        /* 以实际阶跃方向和幅度计算，支持负阶跃及非零初始参考。 */
         {
-            bool any = false;
-            double extremum = 0.0;
-            for (i = 0; i < res->samples_count; ++i) {
-                const sample_t* s = &res->samples[i];
-                if (s->t < tStepSec) continue;
-                if (!any) { extremum = s->psi; any = true; }
-                else if (stepDeg >= 0.0) extremum = extremum > s->psi ? extremum : s->psi;
-                else                     extremum = extremum < s->psi ? extremum : s->psi;
-            }
-            if (any) overshoot = (stepDeg >= 0.0) ? (extremum - stepDeg)
-                                                  : (stepDeg - extremum);
+            const double excursion = (stepDeg > 0.0 ? 1.0 : -1.0)
+                                   * ar_angle_diff_deg(row->psi, target);
+            if (excursion > peak) peak = excursion;
         }
-        res->overshootPct = (fabs(stepDeg) > 1e-9) ? (overshoot / fabs(stepDeg)) * 100.0 : 0.0;
+        if (fabs(row->err) > band) lastExit = row->t;
+        if (row->t + eps >= totalSec - 20.0) { mean += row->err; ++steadyCount; }
     }
-
-    /* 5% 调节时间：从阶跃施加时刻起算，误差进入 ±5%·|stepDeg| 带后不再离开
-     * 所需的时间（= 阶跃后最后一次越带时刻 - tStepSec；全程不越带为 0；
-     * 迟迟不进带则接近总时长，自然判 FAIL） */
-    {
-        const double band = 0.05 * fabs(stepDeg);
-        double lastExit = tStepSec;
-        for (i = 0; i < res->samples_count; ++i) {
-            const sample_t* s = &res->samples[i];
-            if (s->t < tStepSec) continue;
-            if (fabs(s->err) > band) lastExit = s->t;
-        }
-        res->settlingTime = (lastExit > tStepSec) ? (lastExit - tStepSec) : 0.0;
+    if (!postCount || steadyCount < 2) return;
+    mean /= steadyCount;
+    for (i = 0; i < res->samples_count; ++i) {
+        const sample_t* row = &res->samples[i];
+        if (row->t + eps >= totalSec - 20.0) var += (row->err - mean) * (row->err - mean);
     }
-
-    /* 稳态 1σ 与偏置 |mean|（偏置暴露 PD 无积分在恒风下的系统性误差） */
-    if (errSteadyCount > 0) {
-        double mean = 0.0;
-        double var  = 0.0;
-        for (i = 0; i < errSteadyCount; ++i) mean += errSteady[i];
-        mean /= errSteadyCount;
-        for (i = 0; i < errSteadyCount; ++i) var += (errSteady[i] - mean) * (errSteady[i] - mean);
-        var /= errSteadyCount;
-        res->ess1Sigma = sqrt(var);
-        res->essBias   = fabs(mean);
-    }
-
-    /* 操舵频次 */
+    res->overshootPct = peak / fabs(stepDeg) * 100.0;
+    /* 仿真结束仍在带外即未调节，不能把截断时长当作已调节时间。 */
+    res->settlingTime = fabs(res->samples[res->samples_count-1].err) > band
+                      ? INFINITY : fmax(0.0, lastExit - tStepSec);
+    res->ess1Sigma = sqrt(var / steadyCount);
+    res->essBias = fabs(mean);
     res->rudderFreq = dirChanges * 60.0 / totalSec;
-
-    /* 判 PASS/FAIL（§1.5，原阈值不变；新增稳态偏置判据 |mean| ≤ 1°） */
-    res->pass = (res->overshootPct <= 10.0)
-             && (res->settlingTime <= 30.0)
-             && (res->ess1Sigma <= 1.0)
-             && (res->essBias <= 1.0)
-             && (res->rudderFreq <= 6.0);
+    res->pass = res->overshootPct <= 10.0 && res->settlingTime <= 30.0
+             && res->ess1Sigma <= 1.0 && res->essBias <= 1.0 && res->rudderFreq <= 6.0;
+    res->status = res->pass ? SIM_PASS : SIM_FAIL;
+    res->reason = res->pass ? "metrics within limits" : "performance limits exceeded";
 }
 
-/* 跑一次阶跃场景：先稳态 holdSec，再施加 stepDeg 阶跃，再观察 totalSec
+/* 跑一次阶跃场景：总时长 totalSec 内先保持 holdSec，再施加 stepDeg 阶跃。
  * 返回堆数组结果，调用方用毕 sim_result_free() */
 static inline sim_result_t simulator_run_step(simulator_t* self, double speedKn, int seaState,
                                               double stepDeg, double holdSec, double totalSec) {
     sim_result_t res;
     sim_result_init(&res);
     self->lastSamplesCount = 0;  /* 原 lastSamples.clear()（保留容量，下同） */
+    if (!simulator_valid_run_(self, self->plant.K, self->plant.T, speedKn, totalSec)
+        || !isfinite(holdSec) || holdSec < self->dt || holdSec >= totalSec
+        || !isfinite(stepDeg) || fabs(stepDeg) > 180.0 || fabs(stepDeg) < 1e-9
+        || seaState < 0 || seaState > 3) {
+        res.reason = "invalid step parameters";
+        return res;
+    }
     autopilot_core_set_mode(&self->ap, AP_MODE_AUTO_HEADING);
     autopilot_core_set_heading_ref(&self->ap, 0.0);
     nomoto_plant_reset(&self->plant, 0.0);
@@ -265,7 +332,7 @@ static inline sim_result_t simulator_run_step(simulator_t* self, double speedKn,
         const int holdSteps  = (int)(holdSec / self->dt);
         const int stepStep   = holdSteps;  /* 阶跃施加时刻 */
 
-        double prevRudderCmd = 0.0;
+        int lastRudderSign = 0;
         int dirChanges = 0;
         double* errSteady = NULL;  /* 原 std::vector<double> errSteady */
         size_t errSteadyCount = 0, errSteadyCap = 0;
@@ -287,12 +354,12 @@ static inline sim_result_t simulator_run_step(simulator_t* self, double speedKn,
             s.speedKn    = speedKn;
             s.seaState   = seaState;
 
-            cmd = autopilot_core_step(&self->ap, &s, self->dt);
+            cmd = simulator_control_step_(&self->ap, &s, self->dt);
             nomoto_plant_step_disturb(&self->plant, cmd, self->dt,
                                       self->enableDisturbance
                                       ? disturbances_disturb_angle(&self->dist, t) : 0.0);
 
-            if (k % self->recordEvery == 0) {
+            {
                 sample_t sm;
                 sm.t = t;
                 sm.psi = self->plant.psi_;
@@ -310,15 +377,7 @@ static inline sim_result_t simulator_run_step(simulator_t* self, double speedKn,
                                            &self->lastSamplesCap, &sm);
             }
 
-            /* 操舵频次：方向翻转计数（幅值 > 量化步长才计） */
-            if (k > 0) {
-                double d = cmd - prevRudderCmd;
-                if (fabs(d) > 0.1) {
-                    if ((prevRudderCmd > 0 && cmd < 0) || (prevRudderCmd < 0 && cmd > 0))
-                        ++dirChanges;
-                }
-            }
-            prevRudderCmd = cmd;
+            simulator_count_reversal(cmd, &lastRudderSign, &dirChanges);
 
             /* 阶跃后稳态段（最后 20 s）收集误差 */
             if (k > totalSteps - (int)(20.0 / self->dt) && k >= stepStep) {
@@ -327,7 +386,7 @@ static inline sim_result_t simulator_run_step(simulator_t* self, double speedKn,
             }
         }
 
-        simulator_compute_metrics(&res, stepDeg, holdSec, totalSec, dirChanges,
+        simulator_compute_metrics(&res, stepDeg, holdSteps * self->dt, totalSteps * self->dt, dirChanges,
                                   errSteady, errSteadyCount);
         free(errSteady);
     }
@@ -336,34 +395,40 @@ static inline sim_result_t simulator_run_step(simulator_t* self, double speedKn,
 
 /* 原 void exportCsv(const std::vector<Sample>&, const std::string&)
  * （内部函数，数组版 CSV 导出） */
-static inline void simulator_export_samples_csv_(const sample_t* samples, size_t count,
+static inline bool simulator_export_samples_csv_(const sample_t* samples, size_t count,
                                                  const char* path) {
     FILE* f = fopen(path, "w");
     size_t i;
     if (!f) {
         fprintf(stderr, "警告: 无法写入 CSV 文件: %s\n", path);
-        return;
+        return false;
     }
     fprintf(f, "index,t,heading,headingRef,rudderCmd,rudderAct,rate,error,Kp,Kd,mode\n");
     for (i = 0; i < count; ++i) {
         const sample_t* s = &samples[i];
-        fprintf(f, "%zu,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%d\n",
+        fprintf(f, "%zu,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%d\n",
                 i, s->t, s->psi, s->psiRef, s->rudderCmd, s->rudderAct,
                 s->rate, s->err, s->Kp, s->Kd, s->mode);
     }
-    fclose(f);
+    {
+        bool ok = ferror(f) == 0;
+        if (fflush(f) != 0) ok = false;
+        if (fclose(f) != 0) ok = false;
+        if (!ok) fprintf(stderr, "错误: CSV 写入失败: %s\n", path);
+        return ok;
+    }
 }
 
 /* 原 void exportCsv(const SimResult&, const std::string&) */
-static inline void simulator_export_csv(const simulator_t* self, const sim_result_t* r,
+static inline bool simulator_export_csv(const simulator_t* self, const sim_result_t* r,
                                         const char* path) {
     (void)self;
-    simulator_export_samples_csv_(r->samples, r->samples_count, path);
+    return simulator_export_samples_csv_(r->samples, r->samples_count, path);
 }
 
 /* 导出最近一次运行的采样（适用于 ident/esc/maneuver/validation 等不返回 sim_result_t 的模式） */
-static inline void simulator_export_last_csv(simulator_t* self, const char* path) {
-    simulator_export_samples_csv_(self->lastSamples, self->lastSamplesCount, path);
+static inline bool simulator_export_last_csv(simulator_t* self, const char* path) {
+    return simulator_export_samples_csv_(self->lastSamples, self->lastSamplesCount, path);
 }
 
 /* RLS 闭环辨识场景：用 Z 形舵角激励辨识器，验证收敛到真值
@@ -377,6 +442,8 @@ static inline ident_result_t simulator_run_ident(simulator_t* self, double K, do
                                                  double speedKn, double totalSec) {
     ident_result_t r;
     int k;
+    memset(&r, 0, sizeof r);
+    if (!simulator_valid_run_(self, K, T, speedKn, totalSec)) return r;
     self->plant.K = K; self->plant.T = T; nomoto_plant_reset(&self->plant, 0.0);
     self->lastSamplesCount = 0;
     autopilot_core_set_mode(&self->ap, AP_MODE_MANUAL);  /* 手动注入舵角激励 */
@@ -411,7 +478,7 @@ static inline ident_result_t simulator_run_ident(simulator_t* self, double K, do
              * 但 autopilot MANUAL 返回 0，所以用 AUTO_HEADING + 大幅航向阶跃等效激励 */
             autopilot_core_set_mode(&self->ap, AP_MODE_AUTO_HEADING);
             autopilot_core_set_heading_ref(&self->ap, zDelta * 5);  /* 大幅航向目标产生大舵角 */
-            cmd = autopilot_core_step(&self->ap, &s, self->dt);
+            cmd = simulator_control_step_(&self->ap, &s, self->dt);
             nomoto_plant_step(&self->plant, cmd, self->dt);
             if (k % self->recordEvery == 0) {
                 sample_t sm; sm.t = t; sm.psi = self->plant.psi_;
@@ -451,6 +518,11 @@ typedef struct {
     double baselineSec;           /* 首次观测到接管的时刻（未接管为 -1） */
     bool   gainsMoved;            /* 增益相对起点移动超过阈值 */
     bool   stable;                /* 增益与船态有限且有界 */
+    uint64_t settledWindows, acceptedWindows, revertedWindows;
+    double KpCenter, KdCenter;
+    double modelTolerance;        /* K/T 相对误差上限，与 tune 场景统一 */
+    sim_status_t status;
+    const char* reason;
 } esc_result_t;
 
 static inline esc_result_t simulator_run_esc(simulator_t* self, double K, double T,
@@ -460,7 +532,17 @@ static inline esc_result_t simulator_run_esc(simulator_t* self, double K, double
     double KpFinal, KdFinal;
     bool   baselineSeen = false;
     double baselineSec  = -1.0;
+    uint64_t settledStart, acceptedStart, revertedStart;
+    bool finite = true;
     int k;
+    int checkedLegSteps;
+    memset(&r, 0, sizeof r);
+    r.status = SIM_INVALID;
+    r.reason = "invalid ESC parameters";
+    r.modelTolerance = 0.25;
+    if (!simulator_valid_run_(self, K, T, speedKn, totalSec)) return r;
+    if (legSec <= 0.0) legSec = simulator_auto_leg_sec(self, T);
+    if (!simulator_step_count(legSec, self->dt, &checkedLegSteps)) return r;
     self->plant.K = K; self->plant.T = T; nomoto_plant_reset(&self->plant, 0.0);
     self->lastSamplesCount = 0;
     autopilot_core_set_mode(&self->ap, AP_MODE_AUTO_HEADING);
@@ -508,6 +590,12 @@ static inline esc_result_t simulator_run_esc(simulator_t* self, double K, double
             tp.oscMax    = 20.0;
             autopilot_core_set_tuner_params(&self->ap, &tp);
         }
+        {
+            const tuner_debug_snapshot_t snap = tuner_debug_api_snapshot_of(autopilot_core_tuner(&self->ap));
+            settledStart = snap.settledWindows;
+            acceptedStart = snap.acceptedWindows;
+            revertedStart = snap.revertedWindows;
+        }
         legSteps  = (int)(legSec / self->dt);
         totalSteps = (int)(totalSec / self->dt);
         curRef = refAmp;
@@ -526,8 +614,9 @@ static inline esc_result_t simulator_run_esc(simulator_t* self, double K, double
             s.rudderDeg  = self->plant.delta_act_;
             s.speedKn    = speedKn;
             s.seaState   = 0;
-            cmd = autopilot_core_step(&self->ap, &s, self->dt);
+            cmd = simulator_control_step_(&self->ap, &s, self->dt);
             nomoto_plant_step(&self->plant, cmd, self->dt);
+            finite = finite && isfinite(cmd) && isfinite(self->plant.psi_) && isfinite(self->plant.r_);
             KpFinal = pd_controller_params(autopilot_core_pd(&self->ap))->Kp;
             KdFinal = pd_controller_params(autopilot_core_pd(&self->ap))->Kd;
             /* 基线建立观测（R1：AutoTuner 提供 auto_tuner_baseline_established() 只读 getter，
@@ -553,21 +642,36 @@ static inline esc_result_t simulator_run_esc(simulator_t* self, double K, double
     r.identValid = nomoto_identifier_valid(autopilot_core_identifier(&self->ap));
     r.baselineEstablished = baselineSeen;
     r.baselineSec = baselineSec;
-    /* 增益移动判据：Kp 或 Kd 相对起点偏移 > 1%（基线接管+ESC 调参的共同效果） */
+    /* 仅供显示基线接管+载波的总变化，不能用于证明 ESC 窗口已执行。 */
     r.gainsMoved = (fabs(KpFinal - r.Kp0) > 0.01 * r.Kp0)
                 || (fabs(KdFinal - r.Kd0) > 0.01 * r.Kd0);
     /* 稳定性：增益与船态有限、Kp 不发散（沿用原有界判据精神，Kd 同法） */
-    r.stable = isfinite(KpFinal) && isfinite(KdFinal)
+    r.stable = finite && isfinite(KpFinal) && isfinite(KdFinal)
             && isfinite(self->plant.psi_) && isfinite(self->plant.r_)
             && KpFinal > 0.0 && KpFinal < r.Kp0 * 5.0
             && KdFinal >= 0.0 && KdFinal < r.Kd0 * 5.0;
+    {
+        const tuner_debug_snapshot_t snap = tuner_debug_api_snapshot_of(autopilot_core_tuner(&self->ap));
+        r.settledWindows = snap.settledWindows - settledStart;
+        r.acceptedWindows = snap.acceptedWindows - acceptedStart;
+        r.revertedWindows = snap.revertedWindows - revertedStart;
+        r.KpCenter = snap.curKp;
+        r.KdCenter = snap.curKd;
+    }
+    if (!finite) { r.reason = "nonfinite control or plant data"; return r; }
+    if (r.settledWindows == 0) { r.reason = "no complete ESC window"; return r; }
+    r.status = r.identValid && r.baselineEstablished && r.stable
+            && fabs(r.Khat - K) / K <= r.modelTolerance
+            && fabs(r.That - T) / T <= r.modelTolerance ? SIM_PASS : SIM_FAIL;
+    r.reason = r.status == SIM_PASS ? "ESC executed; model within tolerance"
+                                  : "ESC stability or model accuracy limits exceeded";
     return r;
 }
 
 /* ==================== 自动调参收敛试验（RLS → 极点配置 → ESC 全链路） ====================
  * 与 run_esc 同激励（Z 形 ±40° 参考，legSec 缺省自适应），但记录更丰富的收敛轨迹：
  *   每拍：实际施加增益（含载波）、去载波持久增益、辨识 K̂/T̂、valid/baseline；
- *   每次 ESC 窗口结算：窗口 J（结算前读值，差最后一拍样本 <0.1%）、结算前后增益。
+ *   每次 ESC 窗口结算：遥测中的完整窗口 J、结算前后增益。
  * 用途：输出收敛效果图 + 收敛判据（J 平台、K̂/T̂ 收敛、数值有界）。
  * （原嵌套 struct TuneSample） */
 typedef struct {
@@ -606,6 +710,9 @@ typedef struct {
     double Jfirst, Jlast;
     bool   converged;          /* 收敛判据，见 simulator_run_tune_convergence 内注释 */
     bool   stable;             /* 全程数值有限且有界 */
+    uint64_t acceptedWindows, revertedWindows;
+    sim_status_t status;
+    const char* reason;
 } tune_result_t;
 
 /* 原 TuneResult 默认成员初始化（baselineSec=-1.0，其余为 0/false，堆数组为空） */
@@ -622,6 +729,9 @@ static inline void tune_result_init(tune_result_t* r) {
     r->Jfirst = 0.0; r->Jlast = 0.0;
     r->converged = false;
     r->stable = false;
+    r->acceptedWindows = 0; r->revertedWindows = 0;
+    r->status = SIM_INVALID;
+    r->reason = "insufficient complete ESC windows";
 }
 
 /* 释放堆数组（原 vector 析构）；调用方负责 */
@@ -667,6 +777,16 @@ static inline tune_result_t simulator_run_tune_convergence(simulator_t* self, do
     double KpPre, KdPre;
     bool finite = true;
     int k;
+    int checkedLegSteps;
+    uint64_t previousSettled = 0;
+    tune_result_init(&r);
+    if (!simulator_valid_run_(self, K, T, speedKn, totalSec)
+        || self->dt > 1.0) { r.reason = "invalid tune parameters"; return r; }
+    if (legSec <= 0.0) legSec = simulator_auto_leg_sec(self, T);
+    if (!simulator_step_count(legSec, self->dt, &checkedLegSteps)) {
+        r.reason = "invalid reference leg duration";
+        return r;
+    }
 
     self->plant.K = K; self->plant.T = T; nomoto_plant_reset(&self->plant, 0.0);
     self->lastSamplesCount = 0;
@@ -698,7 +818,6 @@ static inline tune_result_t simulator_run_tune_convergence(simulator_t* self, do
     curRef = refAmp;
     autopilot_core_set_heading_ref(&self->ap, curRef);
 
-    tune_result_init(&r);
     r.Kp0 = Kp0; r.Kd0 = Kd0;
     KpPre = Kp0; KdPre = Kd0;
 
@@ -708,6 +827,8 @@ static inline tune_result_t simulator_run_tune_convergence(simulator_t* self, do
         double cmd;
         double Jpost;
         double KpPost, KdPost;
+        tuner_debug_snapshot_t snapshot;
+        bool settledThisStep;
         if (k > 0 && k % legSteps == 0) {
             curRef = (curRef > 0.0 ? -1.0 : 1.0) * (baselineSeen ? refAmpCalm : refAmp);
             autopilot_core_set_heading_ref(&self->ap, curRef);
@@ -718,13 +839,12 @@ static inline tune_result_t simulator_run_tune_convergence(simulator_t* self, do
         s.speedKn    = speedKn;
         s.seaState   = 0;
 
-        /* 结算前读窗口 J（当前窗满 2999/3000 拍；结算在 tick 内清除） */
-        Jpre = auto_tuner_compute_j(autopilot_core_tuner(&self->ap));
+        /* 结算前只记录中心增益；完整窗口 J 在真实事件后从 lastJ 读取。 */
         {
             const gain_command_t gpre = auto_tuner_current_gains(autopilot_core_tuner(&self->ap));
             KpPre = gpre.Kp; KdPre = gpre.Kd;
         }
-        cmd = autopilot_core_step(&self->ap, &s, self->dt);
+        cmd = simulator_control_step_(&self->ap, &s, self->dt);
         nomoto_plant_step(&self->plant, cmd, self->dt);
 
         /* 基线建立事件 */
@@ -732,16 +852,20 @@ static inline tune_result_t simulator_run_tune_convergence(simulator_t* self, do
             baselineSeen = true;
             r.baselineSec = t;
         }
-        /* 窗口结算事件：tick 结算后窗口被清空（J 从 >0 掉到 0） */
+        /* 真实结算计数是事件来源；清窗、暂停、基线重建不再冒充窗口结算。 */
         Jpost = auto_tuner_compute_j(autopilot_core_tuner(&self->ap));
+        snapshot = tuner_debug_api_snapshot_of(autopilot_core_tuner(&self->ap));
+        settledThisStep = snapshot.settledWindows > previousSettled;
+        previousSettled = snapshot.settledWindows;
         KpPost = KpPre; KdPost = KdPre;
         {
             const gain_command_t gpost = auto_tuner_current_gains(autopilot_core_tuner(&self->ap));
             KpPost = gpost.Kp; KdPost = gpost.Kd;
         }
-        if (baselineSeen && Jpre > 0.0 && Jpost == 0.0) {
+        if (settledThisStep) {
             tune_sample_t se;  /* 原 TuneSample 默认成员初始化：未赋值字段为 0 */
             memset(&se, 0, sizeof se);
+            Jpre = snapshot.lastJ;
             se.t = t;
             se.KpCenter = KpPre; se.KdCenter = KdPre;
             se.Jwindow  = Jpre;
@@ -777,7 +901,7 @@ static inline tune_result_t simulator_run_tune_convergence(simulator_t* self, do
             sm.baseline = auto_tuner_baseline_established(autopilot_core_tuner(&self->ap));
             sm.currentJ = Jpost;
             sm.esc = tuner_debug_api_snapshot_of(autopilot_core_tuner(&self->ap));
-            if (Jpost == 0.0 && Jpre > 0.0) {  /* 结算拍：行内携带窗口 J */
+            if (settledThisStep) {  /* 结算拍：行内携带完整窗口 J */
                 sm.Jwindow = Jpre;
                 sm.winIndex = winIndex;
             }
@@ -804,12 +928,17 @@ static inline tune_result_t simulator_run_tune_convergence(simulator_t* self, do
     r.winCount = winIndex;
     r.stable = finite && r.KpFinal > 0.0 && r.KpFinal < Kp0 * 5.0
                      && r.KdFinal >= 0.0 && r.KdFinal < Kd0 * 5.0;
+    {
+        const tuner_debug_snapshot_t snap = tuner_debug_api_snapshot_of(autopilot_core_tuner(&self->ap));
+        r.acceptedWindows = snap.acceptedWindows;
+        r.revertedWindows = snap.revertedWindows;
+    }
     /* 收敛判据：
      *   (a) 基线建立且辨识物理合理；
      *   (b) 基线后至少结算 4 个窗口，末 3 窗 J 相对散布 ≤ 10%（平台）；
      *   (c) 末窗 J 不劣于首窗（≤ +2%），且 K̂/T̂ 相对真值偏差 ≤ 25%；
      *   (d) 全程数值有界。 */
-    if (baselineSeen && r.identValid && winIndex >= 4 && r.stable) {
+    if (baselineSeen && r.identValid && r.settles_count >= 4 && r.stable) {
         const tune_settle_t* sv = r.settles;
         const double Jlast3[3] = {
             sv[r.settles_count-3].Jwindow, sv[r.settles_count-2].Jwindow, sv[r.settles_count-1].Jwindow
@@ -824,11 +953,17 @@ static inline tune_result_t simulator_run_tune_convergence(simulator_t* self, do
                              && fabs(r.That - T) / T <= 0.25;
         r.converged = jPlateau && jNotWorse && identClose;
     }
+    if (!finite) r.reason = "nonfinite control or plant data";
+    else if (r.settles_count >= 4) {
+        r.status = r.converged ? SIM_PASS : SIM_FAIL;
+        r.reason = r.converged ? "model accuracy and window plateau within limits"
+                              : "model accuracy, stability or window plateau limits exceeded";
+    }
     return r;
 }
 
 /* 原 void exportTuneCsv(const TuneResult&, const std::string&) */
-static inline void simulator_export_tune_csv(const simulator_t* self, const tune_result_t* r,
+static inline bool simulator_export_tune_csv(const simulator_t* self, const tune_result_t* r,
                                              const char* path) {
     FILE* f;
     size_t i, idx, j;
@@ -836,37 +971,59 @@ static inline void simulator_export_tune_csv(const simulator_t* self, const tune
     f = fopen(path, "w");
     if (!f) {
         fprintf(stderr, "警告: 无法写入 CSV 文件: %s\n", path);
-        return;
+        return false;
     }
     fprintf(f, "index,t,psi,psiRef,rudderCmd,rudderAct,rate,error,Kp,Kd,"
                "KpCenter,KdCenter,Khat,That,identValid,baseline,Jwindow,winIndex,settle,"
-               "currentJ,lastJ,gradKp,gradKd,hpfY,escPhase,enabled\n");
+               "currentJ,lastJ,gradKp,gradKd,hpfY,escPhase,enabled,"
+               "elapsedSec,sampleCount,settledWindows,acceptedWindows,revertedWindows,"
+               "lastWindowSec,lastWindowSamples,escActive,freezeReason\n");
     for (i = 0; i < r->samples_count; ++i) {
         const tune_sample_t* s = &r->samples[i];
         fprintf(f, "%zu,%.3f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.6f,%.6f,"
                    "%.6f,%.6f,%.6f,%.6f,%d,%d,%.6f,%d,%d,"
-                   "%.10g,%.10g,%.10g,%.10g,%.10g,%.10g,%d\n",
+                   "%.10g,%.10g,%.10g,%.10g,%.10g,%.10g,%d,"
+                   "%.17g,%llu,%llu,%llu,%llu,%.17g,%llu,%d,%d\n",
                 i, s->t, s->psi, s->psiRef, s->rudderCmd, s->rudderAct,
                 s->rate, s->err, s->Kp, s->Kd, s->KpCenter, s->KdCenter,
                 s->Khat, s->That, (int)s->identValid, (int)s->baseline,
                 s->Jwindow, s->winIndex, 0, s->currentJ, s->esc.lastJ,
                 s->esc.gradKp, s->esc.gradKd, s->esc.hpfY, s->esc.escPhase,
-                (int)s->esc.enabled);
+                (int)s->esc.enabled, s->esc.elapsedSec,
+                (unsigned long long)s->esc.sampleCount,
+                (unsigned long long)s->esc.settledWindows,
+                (unsigned long long)s->esc.acceptedWindows,
+                (unsigned long long)s->esc.revertedWindows,
+                s->esc.lastWindowSec, (unsigned long long)s->esc.lastWindowSamples,
+                (int)s->esc.escActive, (int)s->esc.freezeReason);
     }
     idx = r->samples_count;
     for (j = 0; j < r->settles_count; ++j) {
         const tune_settle_t* s = &r->settles[j];
         fprintf(f, "%zu,%.3f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.6f,%.6f,"
                    "%.6f,%.6f,%.6f,%.6f,%d,%d,%.6f,%d,%d,"
-                   "%.10g,%.10g,%.10g,%.10g,%.10g,%.10g,%d\n",
+                   "%.10g,%.10g,%.10g,%.10g,%.10g,%.10g,%d,"
+                   "%.17g,%llu,%llu,%llu,%llu,%.17g,%llu,%d,%d\n",
                 idx++, s->t, s->psi, s->psiRef, s->rudderCmd, s->rudderAct,
                 s->rate, s->err, s->Kp, s->Kd, s->KpCenter, s->KdCenter,
                 s->Khat, s->That, (int)s->identValid, (int)s->baseline,
                 s->Jwindow, s->winIndex, 1, s->currentJ, s->esc.lastJ,
                 s->esc.gradKp, s->esc.gradKd, s->esc.hpfY, s->esc.escPhase,
-                (int)s->esc.enabled);
+                (int)s->esc.enabled, s->esc.elapsedSec,
+                (unsigned long long)s->esc.sampleCount,
+                (unsigned long long)s->esc.settledWindows,
+                (unsigned long long)s->esc.acceptedWindows,
+                (unsigned long long)s->esc.revertedWindows,
+                s->esc.lastWindowSec, (unsigned long long)s->esc.lastWindowSamples,
+                (int)s->esc.escActive, (int)s->esc.freezeReason);
     }
-    fclose(f);
+    {
+        bool ok = ferror(f) == 0;
+        if (fflush(f) != 0) ok = false;
+        if (fclose(f) != 0) ok = false;
+        if (!ok) fprintf(stderr, "错误: CSV 写入失败: %s\n", path);
+        return ok;
+    }
 }
 
 /* 六机动形态场景：跑预置机动，验证序列在仿真时长内真实执行完毕且数值有界
@@ -923,7 +1080,7 @@ static inline maneuver_result_t simulator_run_maneuver(simulator_t* self,
                      ? disturbances_noisy_rate(&self->dist, self->plant.r_)
                      : self->plant.r_;
         s.rudderDeg = self->plant.delta_act_; s.speedKn = speedKn; s.seaState = seaState;
-        cmd = autopilot_core_step(&self->ap, &s, self->dt);
+        cmd = simulator_control_step_(&self->ap, &s, self->dt);
         nomoto_plant_step_disturb(&self->plant, cmd, self->dt,
                                   self->enableDisturbance
                                   ? disturbances_disturb_angle(&self->dist, t) : 0.0);
@@ -1006,7 +1163,7 @@ static inline trial_result_t simulator_run_ident_trial(simulator_t* self, double
         double cmd;
         s.headingDeg = self->plant.psi_; s.rateDegS = self->plant.r_;
         s.rudderDeg = self->plant.delta_act_; s.speedKn = speedKn; s.seaState = 0;
-        cmd = autopilot_core_step(&self->ap, &s, self->dt);
+        cmd = simulator_control_step_(&self->ap, &s, self->dt);
         nomoto_plant_step(&self->plant, cmd, self->dt);  /* 原 plant.step(cmd, dt)，disturb 取默认 0 */
         r.trialSec = t;
         if (k % self->recordEvery == 0) {
@@ -1036,6 +1193,8 @@ typedef struct {
     double overshootPct, settlingTime, ess1Sigma, essBias, rudderFreq;
     double maxStepMicros;  /* 单拍最大耗时 (μs) */
     bool pass;
+    sim_status_t status;
+    const char* reason;
 } validation_result_t;
 
 static inline validation_result_t simulator_run_validation(simulator_t* self, double K, double T,
@@ -1046,11 +1205,18 @@ static inline validation_result_t simulator_run_validation(simulator_t* self, do
     sim_result_t sr;
     int k;
     int totalSteps, holdSteps;
-    double prevRudderCmd = 0.0;
+    int lastRudderSign = 0;
     int dirChanges = 0;
     double* errSteady = NULL;  /* 原 std::vector<double> errSteady */
     size_t errSteadyCount = 0, errSteadyCap = 0;
     double maxStepMicros = 0.0;
+
+    memset(&vr, 0, sizeof vr);
+    vr.status = SIM_INVALID;
+    vr.reason = "invalid validation parameters";
+    if (!simulator_valid_run_(self, K, T, speedKn, totalSec)
+        || !isfinite(stepDeg) || fabs(stepDeg) < 1e-9 || fabs(stepDeg) > 180.0
+        || seaState < 0 || seaState > 3) return vr;
 
     self->plant.K = K; self->plant.T = T; nomoto_plant_reset(&self->plant, 0.0);
     autopilot_core_set_mode(&self->ap, AP_MODE_AUTO_HEADING);
@@ -1098,7 +1264,7 @@ static inline validation_result_t simulator_run_validation(simulator_t* self, do
 
         /* 实时性测量（原 std::chrono::steady_clock，C 用 clock()，仅用于耗时显示） */
         t0 = clock();
-        cmd = autopilot_core_step(&self->ap, &s, self->dt);
+        cmd = simulator_control_step_(&self->ap, &s, self->dt);
         t1 = clock();
         us = (double)(t1 - t0) * 1000000.0 / (double)CLOCKS_PER_SEC;
         if (us > maxStepMicros) maxStepMicros = us;
@@ -1106,7 +1272,7 @@ static inline validation_result_t simulator_run_validation(simulator_t* self, do
         nomoto_plant_step_disturb(&self->plant, cmd, self->dt,
                                   withDisturbance ? disturbances_disturb_angle(&self->dist, t) : 0.0);
 
-        if (k % self->recordEvery == 0) {
+        {
             sample_t sm; sm.t = t; sm.psi = self->plant.psi_;
             sm.psiRef = (k >= holdSteps) ? stepDeg : 0.0;
             sm.rudderCmd = cmd; sm.rudderAct = self->plant.delta_act_; sm.rate = self->plant.r_;
@@ -1118,18 +1284,13 @@ static inline validation_result_t simulator_run_validation(simulator_t* self, do
                 simulator_sample_push_(&self->lastSamples, &self->lastSamplesCount,
                                        &self->lastSamplesCap, &sm);
         }
-        if (k > 0) {
-            double d = cmd - prevRudderCmd;
-            if (fabs(d) > 0.1 && ((prevRudderCmd > 0 && cmd < 0) || (prevRudderCmd < 0 && cmd > 0)))
-                ++dirChanges;
-        }
-        prevRudderCmd = cmd;
+        simulator_count_reversal(cmd, &lastRudderSign, &dirChanges);
         if (k > totalSteps - (int)(20.0 / self->dt) && k >= holdSteps)
             simulator_double_push_(&errSteady, &errSteadyCount, &errSteadyCap,
                                    (k >= holdSteps ? stepDeg : 0.0) - self->plant.psi_);
     }
     /* 复用 simulator_compute_metrics 逻辑 */
-    simulator_compute_metrics(&sr, stepDeg, 10.0, totalSec, dirChanges,
+    simulator_compute_metrics(&sr, stepDeg, holdSteps * self->dt, totalSteps * self->dt, dirChanges,
                               errSteady, errSteadyCount);
     free(errSteady);
     vr.overshootPct = sr.overshootPct;
@@ -1140,6 +1301,8 @@ static inline validation_result_t simulator_run_validation(simulator_t* self, do
     vr.maxStepMicros = maxStepMicros;
     /* PASS：指标达标 + 单拍耗时 < 5 ms（50 Hz 周期 20 ms，留 4 倍余量） */
     vr.pass = sr.pass && maxStepMicros < 5000.0;
+    vr.status = sr.status == SIM_INVALID ? SIM_INVALID : vr.pass ? SIM_PASS : SIM_FAIL;
+    vr.reason = sr.pass && !vr.pass ? "control step runtime exceeded" : sr.reason;
     sim_result_free(&sr);
     return vr;
 }

@@ -58,14 +58,14 @@ static inline void param_store_write_le_f64(uint8_t* buf, size_t* off, double v)
     *off += 8;
 }
 static inline bool param_store_read_le_u32(const uint8_t* buf, size_t len, size_t* off, uint32_t* out) {
-    if (*off + 4 > len) return false;
+    if (*off > len || len - *off < 4) return false;
     *out = 0;
     for (int i = 0; i < 4; ++i) *out |= (uint32_t)buf[*off + (size_t)i] << (8*i);
     *off += 4;
     return true;
 }
 static inline bool param_store_read_le_f64(const uint8_t* buf, size_t len, size_t* off, double* out) {
-    if (*off + 8 > len) return false;
+    if (*off > len || len - *off < 8) return false;
     uint64_t u = 0;
     for (int i = 0; i < 8; ++i) u |= (uint64_t)buf[*off + (size_t)i] << (8*i);
     memcpy(out, &u, sizeof(*out));
@@ -98,6 +98,7 @@ typedef struct {
 /* 默认参数（按值返回，对应原结构体默认成员初始化） */
 static inline control_params_t control_params_default_params(void) {
     control_params_t p;
+    memset(&p, 0, sizeof(p));
     p.rudder_zero = 0.0;
     p.rudder_left = 0.0;
     p.rudder_right = 0.0;
@@ -121,6 +122,7 @@ static inline void control_params_init(control_params_t* self) {
  * 格式：[8×double 区块A/B/C][version u32][timestamp u32][schedCount u32][sched 表]
  * buf 容量不足时返回 0（不写完整数据），否则返回写入字节数 */
 static inline size_t control_params_serialize(const control_params_t* self, uint8_t* buf, size_t cap) {
+    if (!self || !buf || self->sched_table_count > PARAM_STORE_MAX_SCHED_POINTS) return 0;
     const size_t need = 8*8 + 4*3 + self->sched_table_count*(8*4 + 4);
     if (cap < need) return 0;
     size_t off = 0;
@@ -147,34 +149,37 @@ static inline size_t control_params_serialize(const control_params_t* self, uint
 }
 
 /* 计算并写入 CRC（CRC 范围为 serialize() 的全部字节，不含 crc 字段自身） */
-static inline void control_params_update_crc(control_params_t* self) {
+static inline bool control_params_update_crc(control_params_t* self) {
     uint8_t buf[PARAM_STORE_MAX_PAYLOAD_SIZE];
     size_t n = control_params_serialize(self, buf, sizeof(buf));
+    if (!n) return false;
     self->crc = param_store_crc32(buf, n);
+    return true;
 }
 
 /* 校验 CRC（当前 crc 字段与重算值比对） */
 static inline bool control_params_verify_crc(const control_params_t* self) {
     uint8_t buf[PARAM_STORE_MAX_PAYLOAD_SIZE];
     size_t n = control_params_serialize(self, buf, sizeof(buf));
-    return param_store_crc32(buf, n) == self->crc;
+    return n != 0 && param_store_crc32(buf, n) == self->crc;
 }
 
 /* P8 整改：物理范围检查 */
 static inline bool control_params_validate_range(const control_params_t* self) {
+    if (!self || self->sched_table_count > PARAM_STORE_MAX_SCHED_POINTS) return false;
     if (!isfinite(self->rudder_zero) || !isfinite(self->rudder_left) || !isfinite(self->rudder_right)) return false;
     if (!isfinite(self->ddot_max) || self->ddot_max < 1.0 || self->ddot_max > 30.0) return false;
     if (!isfinite(self->k) || self->k <= 0.0 || self->k > 2.0) return false;
     if (!isfinite(self->t) || self->t < 1.0 || self->t > 60.0) return false;
     if (!isfinite(self->kp) || self->kp <= 0.0) return false;
     if (!isfinite(self->kd) || self->kd < 0.0) return false;
-    return true;
+    return gain_schedule_validate_table(self->sched_table, self->sched_table_count);
 }
 
 /* P8 整改：从字节流反序列化（不含 crc），off 输出消耗字节数，返回是否格式完整
  * 调度表行数超过 PARAM_STORE_MAX_SCHED_POINTS 时返回 false
  *（本实现 save 产生的数据不会超过该容量，仅可能由外部/损坏数据触发） */
-static inline bool control_params_deserialize_from(control_params_t* self, const uint8_t* buf, size_t len, size_t* off) {
+static inline bool control_params_deserialize_into_(control_params_t* self, const uint8_t* buf, size_t len, size_t* off) {
     if (!param_store_read_le_f64(buf, len, off, &self->rudder_zero)) return false;
     if (!param_store_read_le_f64(buf, len, off, &self->rudder_left)) return false;
     if (!param_store_read_le_f64(buf, len, off, &self->rudder_right)) return false;
@@ -200,6 +205,18 @@ static inline bool control_params_deserialize_from(control_params_t* self, const
         if (!param_store_read_le_f64(buf, len, off, &pt.kd)) return false;
         self->sched_table[self->sched_table_count++] = pt;
     }
+    return true;
+}
+
+/* 失败不部分覆盖调用方的参数或读取游标。 */
+static inline bool control_params_deserialize_from(control_params_t* self, const uint8_t* buf, size_t len, size_t* off) {
+    control_params_t candidate = control_params_default_params();
+    size_t pos;
+    if (!self || !buf || !off) return false;
+    pos = *off;
+    if (!control_params_deserialize_into_(&candidate, buf, len, &pos)) return false;
+    *self = candidate;
+    *off = pos;
     return true;
 }
 
@@ -234,30 +251,41 @@ static inline void param_store_init(param_store_t* self,
 
 /* 保存：填时间戳 → 版本号 +1 → 计算 CRC → 写入 [payload][crc u32] */
 static inline bool param_store_save(param_store_t* self, control_params_t* p) {
-    if (self->clock) p->timestamp = self->clock(self->user);
-    p->version += 1;
-    control_params_update_crc(p);  /* 计算 crc 并存入 p->crc */
+    control_params_t candidate;
     uint8_t full[PARAM_STORE_MAX_PAYLOAD_SIZE + 4];
-    size_t off = control_params_serialize(p, full, sizeof(full));
-    param_store_write_le_u32(full, &off, p->crc);  /* 追加 crc 到末尾 */
-    return self->write(full, off, self->user);
+    size_t off;
+    if (!self || !self->write || !control_params_validate_range(p)) return false;
+    candidate = *p;
+    if (self->clock) candidate.timestamp = self->clock(self->user);
+    candidate.version += 1;
+    if (!control_params_update_crc(&candidate)) return false;
+    off = control_params_serialize(&candidate, full, sizeof(full));
+    if (!off) return false;
+    param_store_write_le_u32(full, &off, candidate.crc);
+    if (!self->write(full, off, self->user)) return false;
+    *p = candidate;  /* 只有写成功才提交版本/时间戳/CRC；Flash 掉电事务由 BSP 保证。 */
+    return true;
 }
 
 /* 加载：读取 → 反序列化 payload → 读 crc → 校验 */
 static inline bool param_store_load(param_store_t* self, control_params_t* p) {
     /* 先读一个足够大的缓冲（最大支持 4096 字节） */
     uint8_t full[PARAM_STORE_LOAD_BUF_SIZE];
+    control_params_t candidate = control_params_default_params();
+    if (!self || !self->read || !p) return false;
     memset(full, 0, sizeof(full));
     if (!self->read(full, sizeof(full), self->user)) return false;
     /* 反序列化 payload（不含末尾 4 字节 crc），off 输出消耗字节数 */
     size_t off = 0;
-    if (!control_params_deserialize_from(p, full, sizeof(full), &off)) return false;
+    if (!control_params_deserialize_from(&candidate, full, sizeof(full), &off)) return false;
     /* 末尾 4 字节为 crc */
     if (off + 4 > sizeof(full)) return false;
     uint32_t stored_crc = 0;
     for (int i = 0; i < 4; ++i) stored_crc |= (uint32_t)full[off + (size_t)i] << (8*i);
-    p->crc = stored_crc;
-    return control_params_verify_crc(p);
+    candidate.crc = stored_crc;
+    if (!control_params_verify_crc(&candidate)) return false;
+    *p = candidate;
+    return true;
 }
 
 #ifdef __cplusplus

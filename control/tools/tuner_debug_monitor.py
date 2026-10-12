@@ -5,7 +5,7 @@
 #
 # 功能：
 #   1. 实时曲线：增益（当前/基线）、ESC 梯度、代价 J、振荡幅值与载波相位；
-#   2. 命令转发：监控期间在终端输入的任何命令原样转发给 ar_tuner_debug（回显打印），
+#   2. 命令转发：监控期间输入的命令转发给 ar_tuner_debug（help 使用单行帮助接口），
 #      即"一面看曲线、一面做单环节调试"；
 #   3. --demo：内置激励序列（建基线 → 喂方波误差 → 周期 settle），无实船/仿真
 #      也能立刻看到各参数动起来，用于验证监控链路本身；
@@ -20,6 +20,7 @@
 import argparse
 import csv
 import os
+import queue
 import subprocess
 import sys
 import threading
@@ -48,7 +49,9 @@ plt.rcParams["axes.unicode_minus"] = False
 # status 输出中被监控的字段（分组到 4 个子图）
 FIELDS = ["curKp", "curKd", "baseKp", "baseKd", "gradKp", "gradKd",
           "lastJ", "osc", "escPhase", "winCounter", "demodCount", "refAgeSec",
-          "established", "enabled", "currentJ", "hpfY"]
+          "established", "enabled", "currentJ", "hpfY",
+          "elapsedSec", "sampleCount", "lastWindowSec", "lastWindowSamples",
+          "settledWindows", "acceptedWindows", "revertedWindows", "escActive", "freezeReason"]
 STATUS_ALIASES = {"escPhase": "phase", "winCounter": "win",
                   "demodCount": "demodN", "refAgeSec": "refAge"}
 
@@ -56,21 +59,75 @@ STATUS_ALIASES = {"escPhase": "phase", "winCounter": "win",
 class DebugLink:
     """ar_tuner_debug 进程的请求-响应通道（每条命令恰好一行响应，线程安全）。"""
 
-    def __init__(self, exe):
+    def __init__(self, exe, timeout=2.0):
+        if not 0 < timeout < float('inf'):
+            raise ValueError("请求超时必须为有限正数")
         if not os.path.isfile(exe):
             sys.exit(f"找不到 ar_tuner_debug：{exe}\n先执行：cd control/build && cmake .. && make ar_tuner_debug")
         self.proc = subprocess.Popen([exe], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, text=True, bufsize=1)
         self.lock = threading.Lock()
+        self.timeout = timeout
+        self._closed = threading.Event()
+        self._responses = queue.Queue()
+        self._reader = threading.Thread(target=self._read_responses, daemon=True)
+        self._reader.start()
+
+    def _read_responses(self):
+        """读取线程可等待完整行；请求线程仍有独立超时，半行不会卡住退出。"""
+        try:
+            while True:
+                line = self.proc.stdout.readline(65537)
+                if not line:
+                    self._responses.put((False, "子进程已退出或关闭输出 (EOF)"))
+                    return
+                if not line.endswith("\n"):
+                    self._responses.put((False, "响应不完整或超过行长度限制"))
+                    return
+                self._responses.put((True, line.rstrip("\r\n")))
+        except (OSError, ValueError) as exc:
+            self._responses.put((False, f"读取失败: {exc}"))
+
+    def _invalidate(self):
+        # 不获取请求锁：超时/关闭必须能打断正在等待响应的请求。
+        self._closed.set()
+        if self.proc.poll() is None:
+            try:
+                self.proc.kill()
+            except ProcessLookupError:
+                pass
 
     def cmd(self, line):
-        with self.lock:
+        line = line.strip()
+        if not line or "\n" in line or "\r" in line or len(line.encode("utf-8")) > 1000:
+            return "ERR 命令必须为单行且不超过 1000 字节"
+        if line.split()[0] == "help":
+            line = "help_machine"
+        if not self.lock.acquire(timeout=self.timeout):
+            return "ERR 等待请求通道超时"
+        try:
+            if self._closed.is_set():
+                return "ERR 通道已断开"
             try:
                 self.proc.stdin.write(line + "\n")
                 self.proc.stdin.flush()
-                return self.proc.stdout.readline().strip()
-            except (BrokenPipeError, ValueError):
+                complete, response = self._responses.get(timeout=self.timeout)
+                if not complete:
+                    self._invalidate()
+                    return "ERR " + response
+                if not response.startswith(("OK", "ERR")):
+                    self._invalidate()
+                    return "ERR 响应协议不匹配，通道已断开"
+                return response
+            except queue.Empty:
+                # 作废整个进程，迟到响应不能被下一条命令误当作自己的结果。
+                self._invalidate()
+                return "ERR 请求响应超时，通道已断开"
+            except (BrokenPipeError, OSError, ValueError):
+                self._invalidate()
                 return "ERR 通道已断开"
+        finally:
+            self.lock.release()
 
     def status(self):
         resp = self.cmd("status")
@@ -90,11 +147,31 @@ class DebugLink:
         return out
 
     def close(self):
+        # 不通过 cmd('quit') 等待回应：CLI 的 quit 以 EOF 结束，没有响应行。
+        acquired = self.lock.acquire(blocking=False)
         try:
-            self.cmd("quit")
-            self.proc.wait(timeout=2)
-        except Exception:
-            self.proc.kill()
+            was_closed = self._closed.is_set()
+            self._closed.set()
+            if acquired and not was_closed and self.proc.poll() is None:
+                try:
+                    self.proc.stdin.write("quit\n")
+                    self.proc.stdin.flush()
+                except (BrokenPipeError, OSError, ValueError):
+                    pass
+            else:
+                self._invalidate()
+            try:
+                self.proc.wait(timeout=0.25)
+            except subprocess.TimeoutExpired:
+                self._invalidate()
+                self.proc.wait(timeout=0.5)
+        finally:
+            if acquired:
+                self.lock.release()
+        self._reader.join(timeout=0.25)
+        self.proc.stdin.close()
+        if not self._reader.is_alive():
+            self.proc.stdout.close()
 
 
 class Monitor:
@@ -105,7 +182,7 @@ class Monitor:
             with open(args.log, newline="", encoding="utf-8") as fp:
                 if next(csv.reader(fp), []) != ["t"] + FIELDS:
                     raise SystemExit("日志表头不兼容，请通过 --log 指定一个新的 CSV 文件")
-        self.link = DebugLink(args.exe)
+        self.link = DebugLink(args.exe, timeout=getattr(args, "timeout", 2.0))
         self.t0 = time.time()
         self.hist = {f: deque() for f in FIELDS}
         self.hist["t"] = deque()
@@ -132,7 +209,7 @@ class Monitor:
             self.stop.wait(self.args.interval)
 
     def console_loop(self):
-        """终端输入原样转发（status 之外的响应打印回显）。"""
+        """终端命令转发；多行帮助由机器接口返回转义后的单行。"""
         for line in sys.stdin:
             line = line.strip()
             if not line:
@@ -145,7 +222,8 @@ class Monitor:
 
     def demo_loop(self):
         """内置激励：建基线 → 喂 ±2° 方波误差 → 每 6 s 一次 settle。"""
-        time.sleep(0.3)
+        if self.stop.wait(0.3):
+            return
         print("[demo] baseline 0.2 8 ->", self.link.cmd("baseline 0.2 8"))
         print("[demo] forceenabled 1 ->", self.link.cmd("forceenabled 1"))
         i = 0
@@ -228,7 +306,7 @@ class Monitor:
         fig, axes = self.build_fig()
         headless = self.args.duration is not None or matplotlib.get_backend() == "Agg"
         if headless:  # 固定时长：结束后一次性绘制保存
-            time.sleep(self.args.duration or 10)
+            self.stop.wait(self.args.duration or 10)
             self.stop.set()
             time.sleep(0.2)
             self.draw(axes)
@@ -248,6 +326,10 @@ class Monitor:
             plt.show()
             self.stop.set()
         self.link.close()
+        # 等待写日志的后台线程结束后再关闭文件；控制台读 stdin 的线程为 daemon。
+        for th in threads:
+            if th is not threads[1]:
+                th.join(timeout=3)
         if self.log_fp:
             self.log_fp.close()
 
@@ -258,6 +340,7 @@ def main():
     ap.add_argument("--exe", default=os.path.join(here, "..", "build", "tools", "ar_tuner_debug"),
                     help="ar_tuner_debug 可执行文件路径")
     ap.add_argument("--interval", type=float, default=0.1, help="status 轮询周期 (s)，默认 0.1")
+    ap.add_argument("--timeout", type=float, default=2.0, help="单次请求/等待通道超时 (s)，默认 2；超时后断开")
     ap.add_argument("--window", type=float, default=60.0, help="曲线滚动时间窗 (s)，默认 60")
     ap.add_argument("--demo", action="store_true", help="内置激励序列（无需实船即可看到参数变化）")
     ap.add_argument("--log", help="把 status 快照追加写入 CSV")

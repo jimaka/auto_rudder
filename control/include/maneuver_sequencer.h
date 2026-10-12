@@ -302,7 +302,7 @@ static inline size_t maneuver_sequencer_cloverleaf(maneuver_leg_t* out, size_t c
     return count;
 }
 
-/* §4.8 Search：扩张方搜，边长递增，每边后右转 90°
+/* §4.8 Search：扩张方搜，边长递增，每边后按舵角符号转 90°
  * P7 整改：转向段改 RUDDER 恒舵角 + 显式 90° 航向变化阈值 */
 static inline size_t maneuver_sequencer_search(maneuver_leg_t* out, size_t cap,
                                                double psi0, double t0, double dt,
@@ -311,6 +311,11 @@ static inline size_t maneuver_sequencer_search(maneuver_leg_t* out, size_t cap,
     double hdg = psi0;
     int idx = 0;
     int c;
+    const double turn_angle = d_max > 0.0 ? 90.0 : -90.0;
+    if (!out || !isfinite(psi0) || !isfinite(d_max) || d_max == 0.0 ||
+        !isfinite(t0) || t0 <= 0.0 || !isfinite(dt) || dt < 0.0 ||
+        cycles <= 0 || (size_t)cycles > cap / 2 ||
+        !isfinite(t0 + (cycles - 1.0) * dt)) return 0;
     for (c = 0; c < cycles; ++c) {
         const double t = t0 + c * dt;
         /* 直航 */
@@ -322,14 +327,14 @@ static inline size_t maneuver_sequencer_search(maneuver_leg_t* out, size_t cap,
         straight.next      = idx + 1;
         if (count < cap) out[count++] = straight;
         ++idx;
-        /* 右转 90°：恒右舵（P12 整改：阈值符号随 d_max 舵向） */
-        hdg = ar_normalize_angle_deg(hdg + 90.0);
+        /* 计划航向与转向阈值采用相同符号，支持左右镜像。 */
+        hdg = ar_normalize_angle_deg(hdg + turn_angle);
         {
             maneuver_leg_t turn = maneuver_leg_default();
             turn.mode      = MANEUVER_LEG_MODE_RUDDER;
             turn.target    = +d_max;
             turn.trigger   = MANEUVER_LEG_TRIGGER_HEADING_REACHED;
-            turn.threshold = (d_max >= 0.0) ? 90.0 : -90.0;
+            turn.threshold = turn_angle;
             turn.next      = (c < cycles - 1) ? (idx + 1) : -1;
             if (count < cap) out[count++] = turn;
             ++idx;

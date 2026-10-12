@@ -14,6 +14,50 @@ TEST(GainSchedule, NominalAtMidpoint) {
     EXPECT_NEAR(Kd, 0.6, 1e-9);
 }
 
+TEST(GainSchedule, InvalidTableIsRejectedWithoutReplacingPreviousTable) {
+    const double badValues[] = {std::numeric_limits<double>::quiet_NaN(),
+                               std::numeric_limits<double>::infinity(), -1.0};
+    double gain_point_t::* fields[] = {&gain_point_t::speed_min, &gain_point_t::speed_max,
+                                      &gain_point_t::kp, &gain_point_t::kd};
+    gain_schedule_t sched;
+    gain_schedule_init(&sched);
+    const auto oldCount = sched.count;
+    for (auto field : fields) {
+        for (double bad : badValues) {
+            gain_point_t row = {0, 10, 0, 1, .5};
+            row.*field = bad;
+            EXPECT_FALSE(gain_schedule_set_table(&sched, &row, 1));
+            EXPECT_EQ(sched.count, oldCount);
+            double kp, kd;
+            gain_schedule_query(&sched, 7, 0, &kp, &kd);
+            EXPECT_DOUBLE_EQ(kp, 1.5);
+            EXPECT_DOUBLE_EQ(kd, .6);
+        }
+    }
+    EXPECT_FALSE(gain_schedule_set_table(&sched, nullptr, 1));
+    EXPECT_FALSE(gain_schedule_set_table(&sched, sched.table, SIZE_MAX));
+    EXPECT_TRUE(gain_schedule_set_table(&sched, nullptr, 0));
+}
+
+TEST(GainSchedule, RejectsMalformedOrderOverlapAndSeaState) {
+    gain_point_t table[] = {{0, 10, 0, 1, .5}, {10, 20, 0, 2, .5}};
+    EXPECT_TRUE(gain_schedule_validate_table(table, 2));
+    table[1].speed_min = 9;
+    EXPECT_FALSE(gain_schedule_validate_table(table, 2));
+    table[1] = {0, 5, 0, 1, .5};
+    EXPECT_FALSE(gain_schedule_validate_table(table, 2));
+    table[1] = {10, 10, 0, 1, .5};
+    EXPECT_FALSE(gain_schedule_validate_table(table, 2));
+    table[1] = {10, 20, 4, 1, .5};
+    EXPECT_FALSE(gain_schedule_validate_table(table, 2));
+    table[1].sea_state = -1;
+    EXPECT_FALSE(gain_schedule_validate_table(table, 2));
+    table[1] = {10, 20, 0, 0, .5};
+    EXPECT_FALSE(gain_schedule_validate_table(table, 2));
+    table[1] = {20, 30, 0, 1, 0};
+    EXPECT_TRUE(gain_schedule_validate_table(table, 2));
+}
+
 TEST(GainSchedule, InterpolationContinuityAtBoundary) {
     gain_schedule_t sched;
     gain_schedule_init(&sched);

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstring>
 #include <vector>
+#include <limits>
 
 static control_params_t makeSample() {
     control_params_t p;
@@ -104,6 +105,8 @@ TEST(ParamStore, ValidateRangeRejectsBad) {
 struct FakeEeprom {
     std::vector<uint8_t> storage;
     uint32_t clock;
+    unsigned writes = 0;
+    bool failWrite = false;
 };
 
 static bool fakeRead(uint8_t* buf, size_t len, void* user) {
@@ -114,6 +117,8 @@ static bool fakeRead(uint8_t* buf, size_t len, void* user) {
 
 static bool fakeWrite(const uint8_t* buf, size_t len, void* user) {
     auto* e = static_cast<FakeEeprom*>(user);
+    ++e->writes;
+    if (e->failWrite) return false;
     if (len > e->storage.size()) e->storage.resize(len);
     std::memcpy(e->storage.data(), buf, len);
     return true;
@@ -173,4 +178,106 @@ TEST(ParamStore, LittleEndianPortable) {
     EXPECT_EQ(buf[5], 0x00);
     EXPECT_EQ(buf[6], 0xF0);
     EXPECT_EQ(buf[7], 0x3F);
+}
+
+TEST(ParamStore, InvalidCountsCannotSerializeVerifyOrWrite) {
+    for (size_t count : {size_t(33), std::numeric_limits<size_t>::max()}) {
+        auto p = makeSample();
+        p.sched_table_count = count;
+        p.crc = 0; // 空字节 CRC 恰为 0，不允许用这个巧合通过校验。
+        const auto before = p;
+        uint8_t buf[PARAM_STORE_MAX_PAYLOAD_SIZE];
+        std::memset(buf, 0x5a, sizeof(buf));
+        EXPECT_EQ(control_params_serialize(&p, buf, sizeof(buf)), 0u);
+        EXPECT_EQ(control_params_serialize(&p, buf, SIZE_MAX), 0u);
+        EXPECT_FALSE(control_params_update_crc(&p));
+        EXPECT_FALSE(control_params_verify_crc(&p));
+        EXPECT_FALSE(control_params_validate_range(&p));
+        EXPECT_EQ(buf[0], 0x5a);
+        FakeEeprom eeprom{std::vector<uint8_t>(4096, 0x5a), 1000};
+        param_store_t store;
+        param_store_init(&store, fakeRead, fakeWrite, fakeClock, &eeprom);
+        EXPECT_FALSE(param_store_save(&store, &p));
+        EXPECT_EQ(eeprom.writes, 0u);
+        EXPECT_EQ(std::memcmp(&p, &before, sizeof(p)), 0);
+        EXPECT_EQ(eeprom.storage.front(), 0x5a);
+    }
+}
+
+TEST(ParamStore, EmptyAndFullScheduleRoundtrip) {
+    for (size_t count : {size_t(0), size_t(32)}) {
+        auto p = makeSample();
+        p.sched_table_count = count;
+        for (size_t i = 0; i < count; ++i)
+            p.sched_table[i] = {double(i), double(i+1), 0, 1, .5};
+        FakeEeprom eeprom{std::vector<uint8_t>(4096), 1000};
+        param_store_t store;
+        param_store_init(&store, fakeRead, fakeWrite, fakeClock, &eeprom);
+        ASSERT_TRUE(param_store_save(&store, &p));
+        control_params_t q;
+        control_params_init(&q);
+        ASSERT_TRUE(param_store_load(&store, &q));
+        EXPECT_EQ(q.sched_table_count, count);
+        EXPECT_TRUE(control_params_validate_range(&q));
+        EXPECT_TRUE(control_params_verify_crc(&q));
+    }
+}
+
+TEST(ParamStore, WriteFailureDoesNotCommitMetadata) {
+    auto p = makeSample();
+    const auto before = p;
+    FakeEeprom eeprom{std::vector<uint8_t>(4096), 1000};
+    eeprom.failWrite = true;
+    param_store_t store;
+    param_store_init(&store, fakeRead, fakeWrite, fakeClock, &eeprom);
+    EXPECT_FALSE(param_store_save(&store, &p));
+    EXPECT_EQ(eeprom.writes, 1u);
+    EXPECT_EQ(std::memcmp(&p, &before, sizeof(p)), 0);
+}
+
+TEST(ParamStore, TruncatedPayloadAndBadCrcLeaveDestinationUnchanged) {
+    auto source = makeSample();
+    uint8_t buf[PARAM_STORE_MAX_PAYLOAD_SIZE];
+    const size_t n = control_params_serialize(&source, buf, sizeof(buf));
+    auto dest = makeSample();
+    dest.k = .7;
+    const auto before = dest;
+    for (size_t len : {size_t(0), size_t(8), n-1}) {
+        EXPECT_FALSE(control_params_deserialize(&dest, buf, len));
+        EXPECT_EQ(std::memcmp(&dest, &before, sizeof(dest)), 0);
+    }
+    size_t off = SIZE_MAX;
+    EXPECT_FALSE(control_params_deserialize_from(&dest, buf, sizeof(buf), &off));
+    EXPECT_EQ(off, SIZE_MAX);
+    FakeEeprom eeprom{std::vector<uint8_t>(4096), 1000};
+    param_store_t store;
+    param_store_init(&store, fakeRead, fakeWrite, fakeClock, &eeprom);
+    ASSERT_TRUE(param_store_save(&store, &source));
+    eeprom.storage[10] ^= 0xff;
+    EXPECT_FALSE(param_store_load(&store, &dest));
+    EXPECT_EQ(std::memcmp(&dest, &before, sizeof(dest)), 0);
+}
+
+TEST(ParamStore, ValidCrcDoesNotMakeMalformedScheduleValid) {
+    for (int fault = 0; fault < 8; ++fault) {
+        auto p = makeSample();
+        switch (fault) {
+        case 0: p.sched_table[0].kp = std::numeric_limits<double>::quiet_NaN(); break;
+        case 1: p.sched_table[0].kp = -2; break;
+        case 2: p.sched_table[0].kd = -1; break;
+        case 3: p.sched_table[0].speed_max = INFINITY; break;
+        case 4: p.sched_table[0].speed_min = 4; break;
+        case 5: p.sched_table[0].sea_state = 4; break;
+        case 6: p.sched_table[1].speed_min = 3; break;
+        case 7: std::swap(p.sched_table[0], p.sched_table[1]); break;
+        }
+        ASSERT_TRUE(control_params_update_crc(&p));
+        ASSERT_TRUE(control_params_verify_crc(&p));
+        EXPECT_FALSE(control_params_validate_range(&p));
+        FakeEeprom eeprom{std::vector<uint8_t>(4096), 1000};
+        param_store_t store;
+        param_store_init(&store, fakeRead, fakeWrite, fakeClock, &eeprom);
+        EXPECT_FALSE(param_store_save(&store, &p));
+        EXPECT_EQ(eeprom.writes, 0u);
+    }
 }

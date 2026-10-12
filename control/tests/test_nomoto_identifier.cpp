@@ -48,6 +48,8 @@ TEST(NomotoIdentifier, SelfDecimatesAtAnyCallRate) {
     nomoto_identifier_init_params(&id, &p);
     const double K = 0.2, T = 8.0, dt = 0.02;
     double r = 0.0;
+    // 明确 t=0 的有效锚点；后续每 50 拍与输入保持段同相。
+    EXPECT_FALSE(nomoto_identifier_update(&id, 0.0, r, dt));
     int hold[2] = {8, 3}; double dval[2] = {25.0, -25.0};
     int phase = 0, cnt = 0;
     for (int k = 0; k < 400 * 50; ++k) {
@@ -160,4 +162,58 @@ TEST(PolePlacement, ProducesTargetZetaWn) {
     const double zeta = (1.0 + Kd * K) / (2.0 * std::sqrt(T * Kp * K));
     EXPECT_NEAR(wn, 0.25, 1e-6);
     EXPECT_NEAR(zeta, 0.85, 1e-3);
+}
+
+TEST(NomotoIdentifier, RejectedMeasurementStillCountsRealTime) {
+    nomoto_identifier_t id, reference;
+    nomoto_identifier_init(&id);
+    nomoto_identifier_init(&reference);
+    ASSERT_FALSE(nomoto_identifier_update(&id, 10, 1, 1));
+    ASSERT_FALSE(nomoto_identifier_update(&reference, 10, 1, 1));
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_FALSE(nomoto_identifier_update(&id, nan, nan, 3));
+    EXPECT_DOUBLE_EQ(id.elapsed, 3);
+    EXPECT_DOUBLE_EQ(id.prev_r, 1);
+    EXPECT_TRUE(nomoto_identifier_update(&id, 10, 2, 1));
+    EXPECT_TRUE(nomoto_identifier_update(&reference, 10, 2, 4));
+    for (int i = 0; i < 2; ++i) {
+        EXPECT_DOUBLE_EQ(id.theta[i], reference.theta[i]);
+        for (int j = 0; j < 2; ++j) EXPECT_DOUBLE_EQ(id.P[i][j], reference.P[i][j]);
+    }
+}
+
+TEST(NomotoIdentifier, PauseReseedsFirstValidSampleWithoutChangingModel) {
+    nomoto_identifier_t id;
+    nomoto_identifier_init(&id);
+    nomoto_identifier_update(&id, 10, 1, 1);
+    nomoto_identifier_update(&id, 10, 2, 1);
+    const auto before = id;
+    nomoto_identifier_suspend(&id);
+    EXPECT_TRUE(id.first);
+    EXPECT_FALSE(id.excited);
+    EXPECT_DOUBLE_EQ(id.elapsed, 0);
+    EXPECT_FALSE(nomoto_identifier_update(&id, -25, -5, 101));
+    EXPECT_FALSE(id.first);
+    EXPECT_DOUBLE_EQ(id.prev_r, -5);
+    EXPECT_DOUBLE_EQ(id.elapsed, 0);
+    for (int i = 0; i < 2; ++i) {
+        EXPECT_DOUBLE_EQ(id.theta[i], before.theta[i]);
+        for (int j = 0; j < 2; ++j) EXPECT_DOUBLE_EQ(id.P[i][j], before.P[i][j]);
+    }
+}
+
+TEST(NomotoIdentifier, UntrustedPeriodInvalidatesTimeAnchor) {
+    for (double dt : {0.0, -1.0, std::numeric_limits<double>::infinity(),
+                       std::numeric_limits<double>::quiet_NaN()}) {
+        nomoto_identifier_t id;
+        nomoto_identifier_init(&id);
+        nomoto_identifier_update(&id, 10, 1, 1);
+        nomoto_identifier_update(&id, 10, 2, 1);
+        const auto before = id;
+        EXPECT_FALSE(nomoto_identifier_update(&id, 10, 20, dt));
+        EXPECT_TRUE(id.first);
+        EXPECT_FALSE(nomoto_identifier_update(&id, 10, 3, 1));
+        EXPECT_DOUBLE_EQ(id.prev_r, 3);
+        for (int i = 0; i < 2; ++i) EXPECT_DOUBLE_EQ(id.theta[i], before.theta[i]);
+    }
 }

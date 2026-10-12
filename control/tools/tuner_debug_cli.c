@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <inttypes.h>
 #ifdef _WIN32
   #include <io.h>
   #define AR_ISATTY _isatty
@@ -27,8 +28,7 @@
 static const double K_SHIP_DEFAULT = 0.2;
 static const double T_SHIP_DEFAULT = 8.0;
 
-static void print_help(void) {
-    fputs(
+static const char help_text[] =
         "实船调试命令（每条命令=一个功能，可任意顺序单独调用）\n"
         "---- 观测 ----\n"
         "  status                              全量快照（增益/基线/ESC/窗口/振荡）\n"
@@ -69,19 +69,40 @@ static void print_help(void) {
         "  forceenabled <0|1>                  直接置速度门控标志（单环节调试前置）\n"
         "---- 其他 ----\n"
         "  help                                本说明\n"
-        "  quit                                退出\n",
-        stdout);
+        "  help_machine                        单行帮助（换行转义为 \\n）\n"
+        "  quit                                退出\n";
+
+static void print_help(void) {
+    fputs(help_text, stdout);
+}
+
+/* 监控器协议：整条帮助只占一行，避免后续 status 读到帮助的残余行。 */
+static void print_help_machine(void) {
+    const char* p;
+    fputs("OK help=", stdout);
+    for (p = help_text; *p; ++p) {
+        if (*p == '\n') fputs("\\n", stdout);
+        else if (*p == '\\') fputs("\\\\", stdout);
+        else putchar(*p);
+    }
+    putchar('\n');
 }
 
 static void print_snapshot(const tuner_debug_snapshot_t* s, double currentJ) {
     printf("OK curKp=%.6f curKd=%.6f baseKp=%.6f baseKd=%.6f baseK=%.4f baseT=%.4f "
            "established=%d enabled=%d phase=%.4f gradKp=%.10g gradKd=%.10g lastJ=%.10g "
            "hpfY=%.10g demodKp=%.4f demodKd=%.4f demodN=%u win=%u samples=%zu "
-           "refAge=%.1f osc=%.4f currentJ=%.10g\n",
+           "refAge=%.1f osc=%.4f currentJ=%.10g "
+           "elapsedSec=%.10g sampleCount=%" PRIu64 " lastWindowSec=%.10g lastWindowSamples=%" PRIu64 " "
+           "settledWindows=%" PRIu64 " acceptedWindows=%" PRIu64 " revertedWindows=%" PRIu64 " "
+           "escActive=%d freezeReason=%d\n",
            s->curKp, s->curKd, s->baselineKp, s->baselineKd, s->baseK, s->baseT,
            s->baselineEstablished, s->enabled, s->escPhase, s->gradKp, s->gradKd,
            s->lastJ, s->hpfY, s->demodKpSum, s->demodKdSum, s->demodCount,
-           s->winCounter, s->windowSamples, s->refAgeSec, s->oscAmplitude, currentJ);
+           s->winCounter, s->windowSamples, s->refAgeSec, s->oscAmplitude, currentJ,
+           s->elapsedSec, s->sampleCount, s->lastWindowSec, s->lastWindowSamples,
+           s->settledWindows, s->acceptedWindows, s->revertedWindows,
+           s->escActive, s->freezeReason);
 }
 
 static void print_params(const auto_tuner_params_t* p) {
@@ -147,6 +168,7 @@ int main(void) {
 
         if (strcmp(cmd, "quit") == 0 || strcmp(cmd, "exit") == 0) break;
         if (strcmp(cmd, "help") == 0) { print_help(); continue; }
+        if (strcmp(cmd, "help_machine") == 0) { print_help_machine(); continue; }
 
         /* ---- 观测 ---- */
         if (strcmp(cmd, "status") == 0) {

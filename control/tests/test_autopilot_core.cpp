@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 TEST(AutopilotCore, DefaultModeIsManual) {
     autopilot_core_t ap;
@@ -295,7 +296,7 @@ TEST(AutopilotCore, IdentUpdatesDoNotOverwriteEscGains) {
 // 时序：基线收敛后先注入与 Kp 载波负相关的成本（e 恒正，不触发振荡检测），
 //   ESC 更新被接受、Kp 上移；再改注零均值振荡误差（峰-峰 12° > oscMax 5°），
 //   窗口结算被稳定门拒绝 → revert 回基线。
-TEST(AutopilotCore, EscFallbackRestoresBaselineOnOscillation) {
+TEST(AutopilotCore, UnsafeOscillationHoldsLastCommand) {
     autopilot_core_t ap;
     autopilot_core_init(&ap);
     auto_tuner_params_t tp = *auto_tuner_params(autopilot_core_tuner(&ap));
@@ -357,17 +358,23 @@ TEST(AutopilotCore, EscFallbackRestoresBaselineOnOscillation) {
     gainCenter(KpUp, KdUp);
     EXPECT_GT(KpUp, KpB * 1.04) << "ESC 未能在稳定门放行时上调 Kp";
 
-    // 阶段3：改注 e = 6·sin(载波相位)（零均值过零振荡，峰-峰 12° > oscMax 5°），
-    //        窗口结算被稳定门拒绝 → revert 回极点配置基线
-    for (int sec = 0; sec < 25; ++sec) {
-        run1s([](long k, int base) {
-            return 6.0 * std::sin(2.0 * M_PI * static_cast<double>(k - base) / 50.0);
-        });
+    // 峰-峰超门时旧基线也不能通过同一检查：明确报错并保持上拍舵令。
+    bool rejected = false;
+    for (int k = 0; k < 250 && !rejected; ++k) {
+        s.headingDeg = -6.0 * std::sin(2.0 * M_PI * k / 50.0);
+        const double previous = ap.last_rudder_cmd_;
+        const auto out = autopilot_core_step_checked(&ap, &s, 0.02);
+        if (out.status == AP_CONTROL_TUNER_ERROR) {
+            rejected = true;
+            EXPECT_DOUBLE_EQ(out.rudderCmdDeg, previous);
+            EXPECT_TRUE(out.valid);
+            EXPECT_EQ(ap.tuner_.freeze_reason_, ESC_FROZEN_UNSAFE_CENTER);
+            EXPECT_FALSE(ap.tuner_.esc_active_);
+            EXPECT_EQ(ap.tuner_.window_sample_count_, 0u);
+        }
     }
-    double KpR, KdR;
-    gainCenter(KpR, KdR);
-    EXPECT_NEAR(KpR, KpB, 0.03) << "回退未恢复 Kp 基线";
-    EXPECT_NEAR(KdR, KdB, 0.20) << "回退未恢复 Kd 基线";
+    EXPECT_TRUE(rejected);
+
 }
 
 // P12 整改回归：振荡检测在参考机动期间不喂入（测量无效），参考稳定后恢复
@@ -449,4 +456,272 @@ TEST(AutopilotCore, IdentTrialIdentifiesAndAppliesGains) {
     EXPECT_NEAR(pd_controller_params(autopilot_core_pd(&ap))->Kp, 1.6, 0.8);
     EXPECT_NEAR(pd_controller_params(autopilot_core_pd(&ap))->Kd, 8.6, 4.0);
     EXPECT_EQ(autopilot_core_mode(&ap), AP_MODE_AUTO_HEADING);
+}
+
+TEST(AutopilotCore, ManeuverEntryUsesActualRudderForBothLegTypes) {
+    for (auto legMode : {MANEUVER_LEG_MODE_RUDDER, MANEUVER_LEG_MODE_HEADING}) {
+        for (double actual : {-20.03, 20.03}) {
+            for (bool fromHold : {false, true}) {
+                autopilot_core_t ap;
+                autopilot_core_init(&ap);
+                sensor_input_t s = {0, 0, actual, 10, 0};
+                autopilot_core_step(&ap, &s, .02);
+                if (fromHold) autopilot_core_set_mode(&ap, AP_MODE_HOLD);
+                maneuver_leg_t leg = maneuver_leg_default();
+                leg.mode = legMode;
+                leg.target = -25.0;
+                autopilot_core_start_maneuver(&ap, &leg, 1);
+                auto out = autopilot_core_step_checked(&ap, &s, .02);
+                ASSERT_TRUE(out.valid);
+                EXPECT_EQ(out.status, AP_CONTROL_OK);
+                EXPECT_LE(std::abs(out.rudderCmdDeg - actual), .2 + 1e-12);
+                EXPECT_NEAR(out.rudderCmdDeg / .1, std::round(out.rudderCmdDeg / .1), 1e-10);
+                EXPECT_FALSE(ap.pending_baseline_);
+            }
+        }
+    }
+}
+
+TEST(AutopilotCore, IdentifyAndExplicitModeEntryUseActualRudder) {
+    for (bool explicitMode : {false, true}) {
+        autopilot_core_t ap;
+        autopilot_core_init(&ap);
+        sensor_input_t s = {0, 0, -20, 10, 0};
+        autopilot_core_start_identify_trial(&ap, 20, 20, 4);
+        if (explicitMode) {
+            autopilot_core_set_mode(&ap, AP_MODE_MANUAL);
+            autopilot_core_set_mode(&ap, AP_MODE_AUTO_MANEUVER);
+        }
+        const auto out = autopilot_core_step_checked(&ap, &s, .02);
+        ASSERT_TRUE(out.valid);
+        EXPECT_EQ(out.status, AP_CONTROL_OK);
+        EXPECT_NEAR(out.rudderCmdDeg, -19.8, 1e-12);
+        if (!explicitMode) { EXPECT_EQ(ap.ident_trial_, IDENT_TRIAL_RUNNING); }
+    }
+}
+
+TEST(AutopilotCore, InvalidAutomaticSamplesHoldOutputAndRecover) {
+    const double badValues[] = {std::numeric_limits<double>::quiet_NaN(),
+        std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
+    double sensor_input_t::* fields[] = {&sensor_input_t::headingDeg, &sensor_input_t::rateDegS,
+                                        &sensor_input_t::rudderDeg, &sensor_input_t::speedKn};
+    for (auto field : fields) {
+        for (double bad : badValues) {
+            autopilot_core_t ap;
+            autopilot_core_init(&ap);
+            autopilot_core_set_mode(&ap, AP_MODE_AUTO_HEADING);
+            autopilot_core_set_heading_ref(&ap, 30);
+            sensor_input_t s = {0, 0, 0, 10, 0};
+            auto good = autopilot_core_step_checked(&ap, &s, .02);
+            const auto count = ap.tuner_.win_counter_;
+            const double elapsed = ap.identifier_.elapsed;
+            const double saved = s.*field;
+            s.*field = bad;
+            auto out = autopilot_core_step_checked(&ap, &s, .02);
+            EXPECT_TRUE(out.valid);
+            EXPECT_EQ(out.status, AP_CONTROL_INVALID_INPUT);
+            EXPECT_DOUBLE_EQ(out.rudderCmdDeg, good.rudderCmdDeg);
+            EXPECT_EQ(ap.tuner_.win_counter_, count);
+            EXPECT_DOUBLE_EQ(ap.identifier_.elapsed, elapsed);
+            s.*field = saved;
+            double previous = out.rudderCmdDeg;
+            for (int k = 0; k < 1000; ++k) {
+                out = autopilot_core_step_checked(&ap, &s, .02);
+                ASSERT_EQ(out.status, AP_CONTROL_OK);
+                ASSERT_TRUE(std::isfinite(out.rudderCmdDeg));
+                ASSERT_LE(std::abs(out.rudderCmdDeg - previous), .2 + 1e-12);
+                previous = out.rudderCmdDeg;
+            }
+            EXPECT_TRUE(std::isfinite(ap.identifier_.theta[0]));
+            EXPECT_TRUE(std::isfinite(ap.tuner_.cur_kp_));
+            EXPECT_DOUBLE_EQ(ap.pd_.prev_deriv_, 0.0);
+        }
+    }
+}
+
+TEST(AutopilotCore, StartupInvalidOutputIsNotUsable) {
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
+    EXPECT_FALSE(autopilot_core_output(&ap).valid);
+    EXPECT_EQ(autopilot_core_output(&ap).status, AP_CONTROL_NOT_READY);
+    sensor_input_t s = {0, 0, std::numeric_limits<double>::quiet_NaN(), 10, 0};
+    auto out = autopilot_core_step_checked(&ap, &s, .02);
+    EXPECT_FALSE(out.valid);
+    EXPECT_EQ(out.status, AP_CONTROL_INVALID_INPUT);
+    EXPECT_TRUE(std::isfinite(out.rudderCmdDeg));
+    autopilot_core_set_mode(&ap, AP_MODE_HOLD);
+    EXPECT_FALSE(autopilot_core_step_checked(&ap, nullptr, .02).valid);
+    autopilot_core_set_mode(&ap, AP_MODE_AUTO_HEADING);
+    s.rudderDeg = 20;
+    out = autopilot_core_step_checked(&ap, &s, .02);
+    EXPECT_TRUE(out.valid);
+    EXPECT_EQ(out.status, AP_CONTROL_OK);
+    EXPECT_NEAR(out.rudderCmdDeg, 19.8, 1e-12);
+}
+
+TEST(AutopilotCore, InvalidReferenceAndPeriodDoNotAdvanceControl) {
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
+    autopilot_core_set_mode(&ap, AP_MODE_AUTO_HEADING);
+    autopilot_core_set_heading_ref(&ap, 30);
+    sensor_input_t s = {0, 0, 0, 10, 0};
+    const double previous = autopilot_core_step(&ap, &s, .02);
+    const auto count = ap.tuner_.win_counter_;
+    const double elapsed = ap.identifier_.elapsed;
+    for (double dt : {0.0, -.02, .005, std::numeric_limits<double>::infinity(),
+                      std::numeric_limits<double>::quiet_NaN()}) {
+        auto out = autopilot_core_step_checked(&ap, &s, dt);
+        EXPECT_NE(out.status, AP_CONTROL_OK);
+        EXPECT_DOUBLE_EQ(out.rudderCmdDeg, previous);
+        EXPECT_DOUBLE_EQ(ap.pd_.p_.dt, .02);
+        EXPECT_EQ(ap.tuner_.win_counter_, count);
+        EXPECT_DOUBLE_EQ(ap.identifier_.elapsed, elapsed);
+    }
+    autopilot_core_set_heading_ref(&ap, std::numeric_limits<double>::infinity());
+    EXPECT_EQ(autopilot_core_step_checked(&ap, &s, .02).status, AP_CONTROL_INVALID_INPUT);
+    EXPECT_EQ(ap.tuner_.win_counter_, count);
+    autopilot_core_set_heading_ref(&ap, 30);
+    EXPECT_EQ(autopilot_core_step_checked(&ap, &s, .02).status, AP_CONTROL_OK);
+}
+
+TEST(AutopilotCore, InvalidManeuverObservationAbortsWithoutAdvancing) {
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
+    autopilot_core_start_identify_trial(&ap, 20, 20, 4);
+    sensor_input_t s = {0, 0, 15, 10, 0};
+    const double previous = autopilot_core_step(&ap, &s, .02);
+    const double elapsed = ap.sequencer_.leg_elapsed;
+    const double heading = ap.sequencer_.cum_heading;
+    s.headingDeg = std::numeric_limits<double>::infinity();
+    auto out = autopilot_core_step_checked(&ap, &s, .02);
+    EXPECT_EQ(out.status, AP_CONTROL_INVALID_INPUT);
+    EXPECT_DOUBLE_EQ(out.rudderCmdDeg, previous);
+    EXPECT_EQ(ap.mode_, AP_MODE_HOLD);
+    EXPECT_EQ(ap.ident_trial_, IDENT_TRIAL_FAILED);
+    EXPECT_DOUBLE_EQ(ap.sequencer_.leg_elapsed, elapsed);
+    EXPECT_DOUBLE_EQ(ap.sequencer_.cum_heading, heading);
+    EXPECT_TRUE(maneuver_sequencer_done(&ap.sequencer_));
+    s.headingDeg = 0;
+    out = autopilot_core_step_checked(&ap, &s, .02);
+    EXPECT_EQ(out.status, AP_CONTROL_INVALID_INPUT);
+    EXPECT_EQ(ap.mode_, AP_MODE_HOLD);
+    EXPECT_DOUBLE_EQ(out.rudderCmdDeg, previous);
+    // 仅切模式不能重新启用故障前的航向累计和旧航段。
+    autopilot_core_set_mode(&ap, AP_MODE_AUTO_MANEUVER);
+    s.headingDeg = 30;
+    EXPECT_EQ(autopilot_core_step_checked(&ap, &s, .02).status, AP_CONTROL_OK);
+    EXPECT_EQ(ap.mode_, AP_MODE_AUTO_HEADING);
+    autopilot_core_start_identify_trial(&ap, 20, 20, 4);
+    EXPECT_EQ(autopilot_core_step_checked(&ap, &s, .02).status, AP_CONTROL_OK);
+    EXPECT_EQ(ap.ident_trial_, IDENT_TRIAL_RUNNING);
+}
+
+TEST(AutopilotCore, ManualOnlyRequiresRudderAndRejectsInvalidRudder) {
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    sensor_input_t s = {nan, nan, 12.5, nan, 0};
+    auto out = autopilot_core_step_checked(&ap, &s, 0);
+    EXPECT_EQ(out.status, AP_CONTROL_OK);
+    EXPECT_DOUBLE_EQ(out.rudderCmdDeg, 12.5);
+    s.rudderDeg = nan;
+    out = autopilot_core_step_checked(&ap, &s, .02);
+    EXPECT_TRUE(out.valid);
+    EXPECT_EQ(out.status, AP_CONTROL_INVALID_INPUT);
+    EXPECT_DOUBLE_EQ(out.rudderCmdDeg, 12.5);
+}
+
+TEST(AutopilotCore, HugeFiniteHeadingsAndOutOfRangeBaseline) {
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
+    autopilot_core_set_mode(&ap, AP_MODE_AUTO_HEADING);
+    autopilot_core_set_heading_ref(&ap, std::numeric_limits<double>::max());
+    sensor_input_t s = {-std::numeric_limits<double>::max(), 0, 36, 10, 0};
+    EXPECT_EQ(autopilot_core_step_checked(&ap, &s, .02).status, AP_CONTROL_INVALID_INPUT);
+    EXPECT_TRUE(ap.pending_baseline_);
+    s.rudderDeg = 0;
+    auto out = autopilot_core_step_checked(&ap, &s, .02);
+    EXPECT_EQ(out.status, AP_CONTROL_OK);
+    EXPECT_TRUE(std::isfinite(out.rudderCmdDeg));
+    EXPECT_TRUE(std::isfinite(ap.tuner_.cur_kp_));
+}
+
+TEST(AutopilotCore, RejectedFirstAutomaticOutputRetainsActualBaseline) {
+    for (bool priorManualCommand : {false, true}) {
+        autopilot_core_t ap;
+        autopilot_core_init(&ap);
+        sensor_input_t s = {0, 0, -10, 10, 0};
+        if (priorManualCommand) autopilot_core_step(&ap, &s, .02);
+        s.rudderDeg = 20;
+        const gain_point_t badTable[] = {{0, 100, 0, -1, .5}};
+        // 故障注入明确绕过已校验的公开接口，验证下游保护。
+        ap.schedule_.table[0] = badTable[0];
+        ap.schedule_.count = 1;
+        autopilot_core_set_mode(&ap, AP_MODE_AUTO_HEADING);
+        autopilot_core_set_heading_ref(&ap, 30);
+        auto out = autopilot_core_step_checked(&ap, &s, .02);
+        EXPECT_EQ(out.status, AP_CONTROL_TUNER_ERROR);
+        EXPECT_EQ(out.valid, priorManualCommand);
+        EXPECT_TRUE(ap.pending_baseline_);
+        const gain_point_t goodTable[] = {{0, 100, 0, 1, .5}};
+        gain_schedule_set_table(autopilot_core_schedule_mut(&ap), goodTable, 1);
+        out = autopilot_core_step_checked(&ap, &s, .02);
+        EXPECT_EQ(out.status, AP_CONTROL_OK);
+        EXPECT_TRUE(out.valid);
+        EXPECT_NEAR(out.rudderCmdDeg, 20.2, 1e-12);
+        EXPECT_FALSE(ap.pending_baseline_);
+    }
+}
+
+TEST(AutopilotCore, ManualPausePreservesModelAndReseedsMeasurementTime) {
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
+    autopilot_core_set_mode(&ap, AP_MODE_AUTO_HEADING);
+    // 为生命周期测试注入已收敛模型及旧锚点，检查模式转换不再跨暂停差分。
+    ap.identifier_.theta[0] = .2 * ap.identifier_.params.d_scale;
+    ap.identifier_.theta[1] = 8 * ap.identifier_.params.dr_scale;
+    ap.identifier_.first = false;
+    ap.identifier_.prev_r = 1;
+    ap.identifier_.elapsed = .5;
+    ap.identifier_.excited = true;
+    const auto before = ap.identifier_;
+    autopilot_core_set_mode(&ap, AP_MODE_MANUAL);
+    sensor_input_t s = {0, -5, 20, 10, 0};
+    for (int i = 0; i < 100; ++i) autopilot_core_step(&ap, &s, 1);
+    autopilot_core_set_mode(&ap, AP_MODE_AUTO_HEADING);
+    const auto out = autopilot_core_step_checked(&ap, &s, .02);
+    EXPECT_EQ(out.status, AP_CONTROL_OK);
+    EXPECT_DOUBLE_EQ(ap.identifier_.prev_r, -5);
+    EXPECT_DOUBLE_EQ(ap.identifier_.elapsed, 0);
+    EXPECT_FALSE(ap.identifier_.excited);
+    for (int i = 0; i < 2; ++i) {
+        EXPECT_DOUBLE_EQ(ap.identifier_.theta[i], before.theta[i]);
+        for (int j = 0; j < 2; ++j) EXPECT_DOUBLE_EQ(ap.identifier_.P[i][j], before.P[i][j]);
+    }
+}
+
+TEST(AutopilotCore, ManeuverEntryDiscardsEscWindowAndMeasurementHistory) {
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
+    autopilot_core_set_mode(&ap, AP_MODE_AUTO_HEADING);
+    ap.identifier_.theta[0] = .2 * ap.identifier_.params.d_scale;
+    ap.identifier_.theta[1] = 8 * ap.identifier_.params.dr_scale;
+    const id_snapshot_t snap = {true, true, .2, 8};
+    ASSERT_TRUE(auto_tuner_establish_baseline(&ap.tuner_, &snap));
+    sensor_input_t s = {0, 0, 0, 10, 0};
+    for (int i = 0; i < 100; ++i) autopilot_core_step(&ap, &s, .02);
+    ASSERT_GT(ap.tuner_.window_sample_count_, 0u);
+    const auto before = ap.identifier_;
+    maneuver_leg_t leg = maneuver_leg_default();
+    leg.mode = MANEUVER_LEG_MODE_RUDDER;
+    leg.target = 20;
+    autopilot_core_start_maneuver(&ap, &leg, 1);
+    EXPECT_EQ(ap.tuner_.window_sample_count_, 0u);
+    EXPECT_EQ(ap.tuner_.demod_count_, 0u);
+    EXPECT_FALSE(ap.tuner_.esc_active_);
+    EXPECT_DOUBLE_EQ(ap.tuner_.ref_age_sec_, 0);
+    EXPECT_TRUE(ap.identifier_.first);
+    EXPECT_FALSE(ap.identifier_.excited);
+    EXPECT_TRUE(ap.tuner_.baseline_established_);
+    for (int i = 0; i < 2; ++i) EXPECT_DOUBLE_EQ(ap.identifier_.theta[i], before.theta[i]);
 }

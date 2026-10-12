@@ -217,6 +217,29 @@ TEST(ManeuverSequencer, SearchTurnsUseRudder) {
     }
 }
 
+TEST(ManeuverSequencer, SearchTargetsFollowSignedTurnsAcrossAngleBoundary) {
+    for (double start : {0.0, 40.0, -170.0, 170.0}) {
+        for (double rudder : {-20.0, 20.0}) {
+            maneuver_leg_t legs[8];
+            ASSERT_EQ(maneuver_sequencer_search(legs, 8, start, 1, 1, 4, rudder), 8u);
+            double heading = start;
+            for (int i = 0; i < 4; ++i) {
+                EXPECT_NEAR(ar_angle_diff_deg(legs[2*i].target, heading), 0, 1e-12);
+                EXPECT_DOUBLE_EQ(legs[2*i+1].threshold, rudder > 0 ? 90.0 : -90.0);
+                heading = ar_normalize_angle_deg(heading + legs[2*i+1].threshold);
+            }
+            EXPECT_NEAR(ar_angle_diff_deg(heading, start), 0, 1e-12);
+        }
+    }
+}
+
+TEST(ManeuverSequencer, SearchRejectsNoTurnOrIncompleteSequence) {
+    maneuver_leg_t legs[8];
+    EXPECT_EQ(maneuver_sequencer_search(legs, 8, 0, 1, 1, 4, 0), 0u);
+    EXPECT_EQ(maneuver_sequencer_search(legs, 7, 0, 1, 1, 4, 20), 0u);
+    EXPECT_EQ(maneuver_sequencer_search(legs, 8, 0, 1, 1, 4, NAN), 0u);
+}
+
 TEST(ManeuverSequencer, CirclesStructure) {
     maneuver_leg_t legs[MANEUVER_SEQUENCER_MAX_LEGS];
     const size_t n = maneuver_sequencer_circles(legs, MANEUVER_SEQUENCER_MAX_LEGS, 15.0, 360.0);

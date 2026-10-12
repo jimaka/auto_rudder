@@ -74,29 +74,24 @@
 1. ECU 端实现 WebSocket 服务端（默认 `ws://localhost:8080`）
 2. 顶栏输入 ECU 地址，点击 **"连接 ECU"**
 3. 连接成功后状态灯变绿
-4. ECU 按 JSON 协议上报传感器数据，UI 下发指令
+4. ECU 按 JSON 协议上报传感器数据，UI 刷新状态与曲线；控制周期由 ECU 自行执行
+
+点击连接时会立即停止离线仿真，连接中和监控期间不能启动本地控制循环。断开后保持停止，点击“启动”才重新从零航向、零舵角开始离线仿真，并清除上一阶段曲线与控制历史。
+
+| 顶栏来源状态 | 数据与操作 |
+|---|---|
+| 离线仿真已停止 | 无周期计算；可显式启动仿真或连接 ECU |
+| 离线仿真运行中 | 本地船模产生数据，不发送周期舵令 |
+| 正在连接 ECU | 仿真已停止，等待连接成功 |
+| ECU 遥测监控 | 仅消费设备遥测；参数编辑仍可主动下发 |
 
 ---
 
 ## 4. WebSocket 协议
 
-### 4.1 UI → ECU（指令）
+### 4.1 UI → ECU（主动配置）
 
-```json
-{
-  "type": "cmd",
-  "rudder": 3.2,
-  "mode": "AUTO_HEADING",
-  "headingRef": 128.5
-}
-```
-
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| type | string | "cmd" |
-| rudder | double | 目标舵角 (deg) |
-| mode | string | MANUAL / AUTO_HEADING / AUTO_MANEUVER / HOLD |
-| headingRef | double | 目标航向 (deg) |
+UI 通过第 4.3 节的 `set_params` 下发用户主动配置。本地仿真不发送 `type=cmd` 周期舵令，连接 ECU 也不会运行浏览器控制算法。
 
 ### 4.2 ECU → UI（传感器上报）
 
@@ -145,6 +140,8 @@ ECU 收到参数后回复确认：
 ```json
 { "type": "params_ack", "scope": "pd", "version": 13, "accepted": true }
 ```
+
+`accepted=false` 显示为拒绝；不带 `accepted` 的旧版 ACK 继续按确认处理。已关闭连接的迟到 ACK、遥测及断连通知不会改变当前连接。
 
 ### 4.5 ECU → UI（故障上报）
 
@@ -200,6 +197,7 @@ $$
 - 舵角一阶滞后跟随（时间常数 0.5 s）
 - 注入小幅噪声模拟传感器抖动
 - 仿真周期 = PD 控制周期 `dt`
+- 初始舵令 `deltaCmd=0`；每次重新启动同时初始化船模、PD/辨识历史与 ESC 窗口
 
 可修改 `State.sim.K`、`State.sim.T` 调整船舶动态。
 
@@ -292,11 +290,13 @@ index,heading,headingRef,rudder,rudderCmd,error,rate
 - 算法参数回归验证
 - 故障事后回溯
 
+ECU 的既有 `sensor` 消息未提供目标舵角，监控曲线不补造命令：CSV 的 `rudderCmd` 留空，JSON 对应值为 `null`。JSON 元信息中的 `source` 标明导出时的数据来源。连接与重新启动仿真都会清空旧曲线，避免混合两种来源。
+
 ---
 
 ## 9. 注意事项
 
-- **纯算法层**：UI 中的算法实现与 C 头文件一一对应，仅用于调试可视化，**不可直接用于实船控制**。实船必须使用 ECU 端的 C 算法实现。
+- **独立演示模型**：UI 的 JavaScript 算法用于离线演示，不等同于 C 核心的完整实现及回归结果。实船使用 ECU 端 C 算法，浏览器仅监控与配置。
 - **WebSocket 可选**：未连接 ECU 时使用内置仿真器；连接后仿真器自动旁路，UI 仅显示 ECU 上报数据。
 - **参数持久化**：UI 的"保存/加载"仅在内存中；真实持久化由 ECU 端 `param_store_t`（`param_store.h`）完成。
 - **浏览器兼容**：需支持 Canvas、WebSocket、ES6（Chrome/Firefox/Edge 最新版均可）。
@@ -307,10 +307,9 @@ index,heading,headingRef,rudder,rudderCmd,error,rate
 
 ```
 control/ui/
-├── debug_ui.html       # 调试界面（单文件，1096 行）
-└── README.md           # 本说明文档
+├── debug_ui.html       # 调试界面（单文件）
+├── README.md           # 本说明文档
+└── tests/test_debug_ui.cjs  # Mock DOM/WebSocket 回归
 ```
 
----
-
-— 文档结束 —
+运行回归：`node --test control/ui/tests/test_debug_ui.cjs`。测试覆盖默认运行 1000 拍、重新启动、仿真中连接 ECU、断连重连、迟到定时器与旧连接事件、主动参数消息和 ACK。

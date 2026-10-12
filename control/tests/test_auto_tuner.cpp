@@ -10,6 +10,8 @@
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include "tuner_debug_api.h"
 
 // ---- tick 驱动的测试夹具 ----
 
@@ -163,7 +165,7 @@ TEST(AutoTuner, EscDitherModulatesGains) {
     // 完整载波周期内，输出增益应覆盖 ±escAmp 相对调制
     double mn = 1e9, mx = -1e9;
     for (int k = 0; k < 100; ++k) {  // 2 s = 2 个整周期
-        g = tickv(&t, mkInput(0, 0, 0, 10, 0.0, 0.0, neutralSnap()));  // 基线已建立，调度值不被使用
+        g = tickv(&t, mkInput(0, 0, 0, 10, 0.0, 0.0, makeSnap(0.2, 8.0)));  // 基线已建立，使用有效适用模型检查完整载波
         mn = std::min(mn, g.Kp); mx = std::max(mx, g.Kp);
         EXPECT_NEAR(g.Kd, 8.6, p.escAmp * 8.6 + 1e-9);  // Kd 同样在 ±escAmp 内
     }
@@ -307,12 +309,15 @@ TEST(AutoTuner, SettleAcceptsUpdateWhenEstimateHealthy) {
     const id_snapshot_t snap = makeSnap(0.2, 8.0);
     ASSERT_TRUE(establishBaselineV(&t, snap));  // 基线 (1.6, 8.6)
     // 同样的激励但快照健康 → 结算被接受：Kd 按 ESC 梯度上移（有界）
+    tickv(&t, mkInput(0, 0, 0, 10, 0, 0, snap));  // 首拍施加载波，不计响应
     for (int k = 0; k < 500; ++k) {
         const double phase = std::fmod(k * p.escFreq * p.dt, 2.0 * M_PI);
         const double e = 5.0 - 3.0 * std::cos(phase);
         tickv(&t, mkInput(0.0, -e, 0.0, 10.0, 0.0, 0.0, snap));
     }
     const gain_command_t cg = auto_tuner_current_gains(&t);
+    EXPECT_EQ(t.settled_windows_, 1u);
+    EXPECT_EQ(t.accepted_windows_, 1u);
     EXPECT_GT(cg.Kd, 8.6);  // cos 负相关成本 → Kd 上移
     EXPECT_LE(cg.Kd, 8.6 + std::max(8.6 * p.maxUpdateFrac, p.absMinUpdate) + 1e-12);
     EXPECT_TRUE(std::isfinite(cg.Kp));
@@ -344,4 +349,194 @@ TEST(AutoTuner, RebaselineClearsIntegratorState) {
     const gain_command_t cg = auto_tuner_current_gains(&t);
     EXPECT_DOUBLE_EQ(cg.Kp, KpB);
     EXPECT_DOUBLE_EQ(cg.Kd, KdB);
+}
+
+TEST(AutoTuner, FirstBaselineCannotUsePreCarrierMeasurements) {
+    auto_tuner_t t;
+    auto_tuner_init(&t);
+    for (int i = 0; i < 2999; ++i)
+        tickv(&t, mkInput(0, -10, 0, 10, 1, .5, neutralSnap()));
+    EXPECT_EQ(t.window_sample_count_, 0u);
+    EXPECT_EQ(t.demod_count_, 0u);
+    const auto g = tickv(&t, mkInput(0, -10, 0, 10, 1, .5, makeSnap(.2, 8)));
+    ASSERT_TRUE(g.valid);
+    EXPECT_NEAR(t.cur_kp_, 1.6, 1e-12);
+    EXPECT_NEAR(t.cur_kd_, 8.6, 1e-12);
+    EXPECT_EQ(t.settled_windows_, 0u);
+    EXPECT_EQ(t.window_sample_count_, 0u);
+    EXPECT_DOUBLE_EQ(t.grad_kp_, 0.0);
+    EXPECT_DOUBLE_EQ(t.grad_kd_, 0.0);
+    EXPECT_TRUE(t.carrier_applied_);
+}
+
+TEST(AutoTuner, DemodulationUsesActuallyAppliedPreviousPhase) {
+    auto_tuner_params_t p = auto_tuner_default_params();
+    p.escFreq = 25.0;
+    auto_tuner_t t;
+    auto_tuner_init_params(&t, &p);
+    const auto snap = makeSnap(.2, 8);
+    ASSERT_TRUE(establishBaselineV(&t, snap));
+    tickv(&t, mkInput(0, 0, 0, 10, 1, .5, snap));
+    EXPECT_NEAR(t.esc_phase_, .5, 1e-12);
+    EXPECT_DOUBLE_EQ(t.applied_phase_, 0.0);
+    tickv(&t, mkInput(0, -1, 2, 10, 1, .5, snap));
+    // 第二拍测量来自 phase=0 的输出区间，不能错用下一拍 phase=.5。
+    EXPECT_EQ(t.demod_count_, 1u);
+    EXPECT_DOUBLE_EQ(t.demod_kp_sum_, 0.0);
+    EXPECT_GT(t.demod_kd_sum_, 0.0);
+}
+
+TEST(AutoTuner, Full128SecondWindowKeepsAll6400Samples) {
+    auto_tuner_params_t p = auto_tuner_default_params();
+    p.windowSec = 128;
+    auto_tuner_t t;
+    auto_tuner_init_params(&t, &p);
+    const auto snap = makeSnap(.2, 8);
+    ASSERT_TRUE(establishBaselineV(&t, snap));
+    tickv(&t, mkInput(0, -1, 0, 10, 1, .5, snap));
+    for (int i = 0; i < 6399; ++i) tickv(&t, mkInput(0, -1, 0, 10, 1, .5, snap));
+    EXPECT_EQ(t.window_sample_count_, 6399u);
+    EXPECT_EQ(t.window_err_.size_, 3000u);
+    EXPECT_EQ(t.settled_windows_, 0u);
+    tickv(&t, mkInput(0, -1, 0, 10, 1, .5, snap));
+    EXPECT_EQ(t.settled_windows_, 1u);
+    EXPECT_EQ(t.accepted_windows_ + t.reverted_windows_, 1u);
+    EXPECT_EQ(t.last_window_samples_, 6400u);
+    EXPECT_NEAR(t.last_window_sec_, 128, 1e-8);
+    EXPECT_NEAR(t.last_j_, 8190.72, 1e-6);
+    EXPECT_EQ(t.window_sample_count_, 0u);
+    EXPECT_DOUBLE_EQ(auto_tuner_compute_j(&t), 0.0);
+}
+
+TEST(AutoTuner, VariablePeriodsUseElapsedWindowTimeAndCost) {
+    auto_tuner_params_t p = auto_tuner_default_params();
+    p.windowSec = .95;
+    auto_tuner_t t;
+    auto_tuner_init_params(&t, &p);
+    const auto snap = makeSnap(.2, 8);
+    auto in = mkInput(0, -1, 0, 10, 1, .5, snap);
+    ASSERT_TRUE(establishBaselineV(&t, snap));
+    tickv(&t, in);
+    double time = 0, expected = 0;
+    for (double dt : {.13, .27, .17, .44}) {
+        in.dt = dt;
+        expected += time * dt;
+        time += dt;
+        ASSERT_TRUE(tickv(&t, in).valid);
+    }
+    EXPECT_EQ(t.settled_windows_, 1u);
+    EXPECT_EQ(t.last_window_samples_, 4u);
+    EXPECT_NEAR(t.last_window_sec_, 1.01, 1e-12);
+    EXPECT_NEAR(t.last_j_, expected, 1e-12);
+    EXPECT_DOUBLE_EQ(t.window_elapsed_sec_, 0.0);
+}
+
+TEST(AutoTuner, FullCarrierEnvelopeFreezesAtBandwidthAndDampingBoundaries) {
+    for (bool bandwidth : {false, true}) {
+        auto_tuner_params_t p = auto_tuner_default_params();
+        p.escFreq = 2 * M_PI;
+        if (bandwidth) p.wn = p.wnMax;
+        else { p.zeta = .61; p.escAmp = .2; }
+        auto_tuner_t t;
+        auto_tuner_init_params(&t, &p);
+        const auto snap = makeSnap(.2, 8);
+        ASSERT_TRUE(establishBaselineV(&t, snap));
+        const auto center = auto_tuner_current_gains(&t);
+        for (int i = 0; i < 200; ++i) {
+            const auto g = tickv(&t, mkInput(0, 0, 0, 10, 1, .5, snap));
+            EXPECT_TRUE(g.valid);
+            EXPECT_TRUE(auto_tuner_stability_check(&t, .2, 8, g.Kp, g.Kd, 0));
+            EXPECT_DOUBLE_EQ(g.Kp, center.Kp);
+            EXPECT_DOUBLE_EQ(g.Kd, center.Kd);
+            EXPECT_FALSE(t.esc_active_);
+            EXPECT_EQ(t.freeze_reason_, ESC_FROZEN_ENVELOPE);
+        }
+        EXPECT_EQ(t.settled_windows_, 0u);
+        EXPECT_EQ(t.demod_count_, 0u);
+    }
+}
+
+TEST(AutoTuner, AcceptedEnvelopeProtectsEntireCarrierPeriod) {
+    auto_tuner_params_t p = auto_tuner_default_params();
+    p.escFreq = 2 * M_PI;
+    auto_tuner_t t;
+    auto_tuner_init_params(&t, &p);
+    const auto snap = makeSnap(.2, 8);
+    ASSERT_TRUE(establishBaselineV(&t, snap));
+    for (int i = 0; i < 200; ++i) {
+        const auto g = tickv(&t, mkInput(0, 0, 0, 10, 1, .5, snap));
+        EXPECT_TRUE(g.valid);
+        EXPECT_TRUE(t.esc_active_);
+        EXPECT_TRUE(auto_tuner_stability_check(&t, .2, 8, g.Kp, g.Kd, 0));
+    }
+}
+
+TEST(AutoTuner, HighSpeedDiscardsOldWindowAndResumesFresh) {
+    auto_tuner_t t;
+    auto_tuner_init(&t);
+    const auto snap = makeSnap(.2, 8);
+    ASSERT_TRUE(establishBaselineV(&t, snap));
+    for (int i = 0; i < 3000; ++i) tickv(&t, mkInput(0, -1, 0, 10, 1, .5, snap));
+    ASSERT_EQ(t.window_sample_count_, 2999u);
+    const auto center = auto_tuner_current_gains(&t);
+    const double phase = t.esc_phase_;
+    for (int i = 0; i < 3000; ++i) tickv(&t, mkInput(0, -10, 0, 20, 1, .5, snap));
+    EXPECT_DOUBLE_EQ(t.esc_phase_, phase);
+    EXPECT_EQ(t.window_sample_count_, 0u);
+    EXPECT_EQ(t.demod_count_, 0u);
+    EXPECT_EQ(t.settled_windows_, 0u);
+    EXPECT_EQ(t.freeze_reason_, ESC_FROZEN_HIGH_SPEED);
+    tickv(&t, mkInput(0, 0, 0, 10, 1, .5, snap));
+    EXPECT_EQ(t.settled_windows_, 0u);
+    EXPECT_EQ(t.window_sample_count_, 0u);
+    EXPECT_DOUBLE_EQ(t.cur_kp_, center.Kp);
+    EXPECT_DOUBLE_EQ(t.cur_kd_, center.Kd);
+}
+
+TEST(AutoTuner, SuspendAndReferenceChangeClearOscillationHistory) {
+    auto_tuner_t t;
+    auto_tuner_init(&t);
+    for (int i = 0; i < 2000; ++i)
+        tickv(&t, mkInput(0, -10 * std::sin(i * .1), 0, 10, 1, .5, neutralSnap()));
+    ASSERT_GT(oscillation_detector_amplitude(&t.osc_detector_), 15.0);
+    tickv(&t, mkInput(30, 30, 0, 10, 1, .5, neutralSnap()));
+    EXPECT_DOUBLE_EQ(oscillation_detector_amplitude(&t.osc_detector_), 0.0);
+    EXPECT_DOUBLE_EQ(t.ref_age_sec_, 0.0);
+    for (int i = 0; i < 2000; ++i)
+        tickv(&t, mkInput(30, 30 - 10 * std::sin(i * .1), 0, 10, 1, .5, neutralSnap()));
+    ASSERT_GT(oscillation_detector_amplitude(&t.osc_detector_), 15.0);
+    auto_tuner_suspend(&t);
+    EXPECT_DOUBLE_EQ(oscillation_detector_amplitude(&t.osc_detector_), 0.0);
+    EXPECT_DOUBLE_EQ(t.ref_age_sec_, 0.0);
+    EXPECT_EQ(t.freeze_reason_, ESC_FROZEN_SUSPENDED);
+    // 挂起后零误差，不应再被旧峰挡住首次有效基线。
+    const auto g = tickv(&t, mkInput(30, 30, 0, 10, 1, .5, makeSnap(.2, 8)));
+    EXPECT_TRUE(g.valid);
+    EXPECT_TRUE(t.baseline_established_);
+}
+
+TEST(AutoTuner, InvalidCurrentModelCannotCertifyOldBaseline) {
+    auto_tuner_t t;
+    auto_tuner_init(&t);
+    ASSERT_TRUE(establishBaselineV(&t, makeSnap(.2, 8)));
+    auto changed = makeSnap(2.0, 1.0);
+    changed.excited = false;  // 暂不重建基线，验证最终保护而非极点配置
+    const auto g = tickv(&t, mkInput(0, 0, 0, 10, 100, 0, changed));
+    EXPECT_FALSE(g.valid);
+    EXPECT_EQ(t.freeze_reason_, ESC_FROZEN_UNSAFE_CENTER);
+    EXPECT_EQ(t.window_sample_count_, 0u);
+}
+
+TEST(AutoTuner, DisabledTuningDoesNotOverrideCalibratedScheduleUsingTransientEstimate) {
+    auto_tuner_params_t p = auto_tuner_default_params();
+    p.highSpeedDeactivateKn = -1;
+    auto_tuner_t t;
+    auto_tuner_init_params(&t, &p);
+    const auto g = tickv(&t, mkInput(0, 0, 0, 10, 7, 30, makeSnap(2.0, 1.0)));
+    EXPECT_TRUE(g.valid);
+    EXPECT_DOUBLE_EQ(g.Kp, 7);
+    EXPECT_DOUBLE_EQ(g.Kd, 30);
+    EXPECT_FALSE(t.enabled_);
+    EXPECT_FALSE(t.esc_active_);
+    EXPECT_EQ(t.freeze_reason_, ESC_FROZEN_HIGH_SPEED);
 }

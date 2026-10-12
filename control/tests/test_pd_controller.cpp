@@ -2,6 +2,7 @@
 #include "pd_controller.h"
 #include <gtest/gtest.h>
 #include <cmath>
+#include <limits>
 
 static pd_controller_params_t defaultParams() {
     pd_controller_params_t p;
@@ -18,6 +19,39 @@ TEST(PdController, CrossZeroError) {
     // ref=1, act=359 → e=+2，输出应为正（右舵）
     double out = pd_controller_update(&pd, 1.0, 359.0);
     EXPECT_GT(out, 0.0);
+}
+
+TEST(PdController, DeadzoneDecaysDerivativeHistoryBeforeExit) {
+    pd_controller_t pd;
+    pd_controller_init(&pd);
+    pd_controller_update(&pd, 10, 0);
+    pd_controller_update(&pd, 20, 0);
+    ASSERT_GT(pd.prev_deriv_, 1.0);
+    for (int i = 0; i < 3000; ++i) pd_controller_update(&pd, 0, 0);
+    EXPECT_NEAR(pd.prev_deriv_, 0, 1e-20);
+    EXPECT_FALSE(pd.first_);
+    pd_controller_update(&pd, .4, 0);
+    EXPECT_NEAR(pd.prev_deriv_, (.4 / .02) * (.02 / .22), 1e-12);
+}
+
+TEST(PdController, ErrorBranchCrossingUsesShortestAngularDerivative) {
+    for (double sign : {-1.0, 1.0}) {
+        pd_controller_t pd;
+        pd_controller_init(&pd);
+        pd_controller_update(&pd, 0, sign * -179.9);
+        pd_controller_update(&pd, 0, sign * 179.9);
+        EXPECT_NEAR(pd.prev_deriv_, sign * 10.0 * (.02 / .22), 1e-10);
+        EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_OK);
+    }
+}
+
+TEST(PdController, FirstValidDeadzoneSampleSeedsDerivative) {
+    pd_controller_t pd;
+    pd_controller_init(&pd);
+    pd_controller_update(&pd, .1, 0);
+    ASSERT_FALSE(pd.first_);
+    pd_controller_update(&pd, .4, 0);
+    EXPECT_NEAR(pd.prev_deriv_, (.3 / .02) * (.02 / .22), 1e-12);
 }
 
 TEST(PdController, DeadzoneOutputsZero) {
@@ -170,4 +204,352 @@ TEST(PdController, SetParamsClampsInvalidDtQuant) {
     EXPECT_GT(pd_controller_params(&pd)->quant, 0.0);
     double out = pd_controller_update(&pd, 30.0, 0.0);
     EXPECT_TRUE(std::isfinite(out));
+}
+
+TEST(PdController, RejectsQuantizationThatCannotMoveWithinOneBeat) {
+    pd_controller_t pd;
+    pd_controller_init(&pd);
+    pd_controller_update(&pd, 30.0, 0.0);
+    const pd_controller_t before = pd;
+    pd_controller_params_t rejected = defaultParams();
+    rejected.ddMax = 1.0;  // 0.02°/拍无法推进一个 0.1° 格点
+    EXPECT_FALSE(pd_controller_try_set_params(&pd, &rejected));
+    EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_INFEASIBLE_LIMITS);
+    EXPECT_DOUBLE_EQ(pd.p_.ddMax, before.p_.ddMax);
+    EXPECT_DOUBLE_EQ(pd.prev_out_, before.prev_out_);
+    EXPECT_DOUBLE_EQ(pd.prev_err_, before.prev_err_);
+    EXPECT_DOUBLE_EQ(pd.prev_deriv_, before.prev_deriv_);
+    EXPECT_EQ(pd.first_, before.first_);
+
+    // void 兼容入口也不得装入已知会永久不动的配置。
+    pd_controller_set_params(&pd, &rejected);
+    EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_INFEASIBLE_LIMITS);
+    EXPECT_DOUBLE_EQ(pd.p_.ddMax, before.p_.ddMax);
+    EXPECT_DOUBLE_EQ(pd.prev_out_, before.prev_out_);
+}
+
+TEST(PdController, SmallValidQuantizationMakesProgressAtLowRate) {
+    pd_controller_params_t p = defaultParams();
+    p.ddMax = 1.0;
+    p.quant = 0.01;
+    pd_controller_t pd;
+    pd_controller_init_params(&pd, &p);
+    double previous = 0.0;
+    for (int i = 0; i < 1000; ++i) {
+        const double out = pd_controller_update(&pd, 30.0, 0.0);
+        EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_OK);
+        EXPECT_LE(std::abs(out - previous), p.ddMax * p.dt + 1e-12);
+        previous = out;
+    }
+    EXPECT_NEAR(previous, 20.0, 1e-10);
+}
+
+TEST(PdController, QuantizationRespectsFractionalRateLimitInBothPaths) {
+    for (bool use_update : {false, true}) {
+        for (double sign : {-1.0, 1.0}) {
+            pd_controller_params_t p = defaultParams();
+            p.ddMax = 8.0;  // 0.16°/拍，原实现舍入成 0.2°/拍
+            pd_controller_t pd;
+            pd_controller_init_params(&pd, &p);
+            double previous = 0.0;
+            for (int i = 0; i < 100; ++i) {
+                const double out = use_update ? pd_controller_update(&pd, sign * 30.0, 0.0)
+                                              : pd_controller_saturate(&pd, sign * 30.0);
+                EXPECT_LE(std::abs(out - previous), 0.16 + 1e-12);
+                EXPECT_NEAR(out, sign * (i + 1) * 0.1, 1e-10);
+                previous = out;
+            }
+        }
+    }
+}
+
+TEST(PdController, DefaultRateDoesNotLoseStepsAtFloatingPointBoundaries) {
+    for (double sign : {-1.0, 1.0}) {
+        pd_controller_t pd;
+        pd_controller_init(&pd);
+        for (int i = 0; i < 175; ++i) {
+            const double out = pd_controller_saturate(&pd, sign * 35.0);
+            EXPECT_NEAR(out, sign * (i + 1) * 0.2, 1e-12) << "beat " << i;
+        }
+        for (int i = 0; i < 350; ++i) {
+            const double out = pd_controller_saturate(&pd, -sign * 35.0);
+            EXPECT_NEAR(out, sign * (35.0 - (i + 1) * 0.2), 1e-12) << "reverse beat " << i;
+        }
+    }
+}
+
+TEST(PdController, NonGridAmplitudeLimitRoundsInward) {
+    for (bool use_update : {false, true}) {
+        for (double sign : {-1.0, 1.0}) {
+            pd_controller_params_t p = defaultParams();
+            p.dMax = 0.26;
+            pd_controller_t pd;
+            pd_controller_init_params(&pd, &p);
+            for (int i = 0; i < 10; ++i) {
+                const double out = use_update ? pd_controller_update(&pd, sign * 30.0, 0.0)
+                                              : pd_controller_saturate(&pd, sign * 30.0);
+                EXPECT_LE(std::abs(out), p.dMax);
+                EXPECT_NEAR(out, sign * 0.2, 1e-12);
+            }
+        }
+    }
+}
+
+TEST(PdController, NonGridMeasuredBaselineRespectsFirstBeatRate) {
+    for (double baseline : {-34.99, -20.03, -0.07, 0.07, 20.03, 34.99}) {
+        for (double request : {-35.0, 0.0, 35.0}) {
+            pd_controller_t pd;
+            pd_controller_init(&pd);
+            pd_controller_init_baseline(&pd, baseline);
+            const double out = pd_controller_saturate(&pd, request);
+            EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_OK);
+            EXPECT_LE(std::abs(out - baseline), 0.2 + 1e-12);
+            EXPECT_LE(std::abs(out), 35.0 + 1e-12);
+            EXPECT_NEAR(out, std::round(out / 0.1) * 0.1, 1e-12);
+        }
+    }
+}
+
+TEST(PdController, InfeasibleOutputIntervalIsReportedWithoutChangingHistory) {
+    pd_controller_t pd;
+    pd_controller_init(&pd);
+    pd_controller_init_baseline(&pd, 40.0);  // 超出幅值限制，单拍无法回到有效区间
+    const pd_controller_t before = pd;
+    EXPECT_DOUBLE_EQ(pd_controller_update(&pd, 30.0, 0.0), 40.0);
+    EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_INFEASIBLE_LIMITS);
+    EXPECT_DOUBLE_EQ(pd.prev_out_, before.prev_out_);
+    EXPECT_DOUBLE_EQ(pd.prev_err_, before.prev_err_);
+    EXPECT_DOUBLE_EQ(pd.prev_deriv_, before.prev_deriv_);
+    EXPECT_EQ(pd.first_, before.first_);
+}
+
+TEST(PdController, DynamicPeriodRejectsInfeasibleLimitAndPreservesState) {
+    pd_controller_t pd;
+    pd_controller_init(&pd);
+    pd_controller_update(&pd, 10.0, 0.0);
+    pd_controller_update(&pd, 11.0, 0.0);
+    const pd_controller_t before = pd;
+    EXPECT_FALSE(pd_controller_try_set_dt(&pd, 0.005));
+    EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_INFEASIBLE_LIMITS);
+    EXPECT_DOUBLE_EQ(pd.p_.dt, before.p_.dt);
+    EXPECT_DOUBLE_EQ(pd.prev_out_, before.prev_out_);
+    EXPECT_DOUBLE_EQ(pd.prev_err_, before.prev_err_);
+    EXPECT_DOUBLE_EQ(pd.prev_deriv_, before.prev_deriv_);
+    EXPECT_EQ(pd.first_, before.first_);
+    EXPECT_TRUE(pd_controller_try_set_dt(&pd, 0.01));
+    EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_OK);
+    const double out = pd_controller_update(&pd, 11.0, 0.0);
+    EXPECT_LE(std::abs(out - before.prev_out_), 0.1 + 1e-12);
+}
+
+TEST(PdController, StrictParameterApiRejectsInvalidNumbersWithoutResetting) {
+    pd_controller_t pd;
+    pd_controller_init(&pd);
+    pd_controller_update(&pd, 10.0, 0.0);
+    const pd_controller_t before = pd;
+    for (double invalid : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN(),
+                           std::numeric_limits<double>::infinity()}) {
+        pd_controller_params_t p = defaultParams();
+        p.quant = invalid;
+        EXPECT_FALSE(pd_controller_try_set_params(&pd, &p));
+        EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_INVALID_PARAMS);
+        EXPECT_DOUBLE_EQ(pd.p_.quant, before.p_.quant);
+        EXPECT_DOUBLE_EQ(pd.prev_out_, before.prev_out_);
+        EXPECT_FALSE(pd_controller_try_set_dt(&pd, invalid));
+        EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_INVALID_PARAMS);
+        EXPECT_DOUBLE_EQ(pd.p_.dt, before.p_.dt);
+        EXPECT_DOUBLE_EQ(pd.prev_out_, before.prev_out_);
+    }
+}
+
+TEST(PdController, InvalidConstructionFallsBackToInitializedDefaults) {
+    pd_controller_params_t p = defaultParams();
+    p.quant = std::numeric_limits<double>::quiet_NaN();
+    pd_controller_t pd;
+    pd_controller_init_params(&pd, &p);
+    EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_INVALID_PARAMS);
+    EXPECT_DOUBLE_EQ(pd.p_.quant, defaultParams().quant);
+    EXPECT_DOUBLE_EQ(pd.prev_out_, 0.0);
+    EXPECT_TRUE(pd.first_);
+    EXPECT_NEAR(pd_controller_update(&pd, 30.0, 0.0), 0.2, 1e-12);
+
+    p = defaultParams();
+    p.ddMax = 1.0;
+    pd_controller_init_params(&pd, &p);
+    EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_INFEASIBLE_LIMITS);
+    EXPECT_DOUBLE_EQ(pd.p_.ddMax, defaultParams().ddMax);
+    EXPECT_NEAR(pd_controller_update(&pd, 30.0, 0.0), 0.2, 1e-12);
+}
+
+TEST(PdController, LegacySettersCannotClampNegativeInfinityIntoValidParameters) {
+    pd_controller_t pd;
+    pd_controller_init(&pd);
+    const double previous = pd_controller_update(&pd, 30.0, 0.0);
+    pd_controller_params_t p = defaultParams();
+    p.dt = -std::numeric_limits<double>::infinity();
+    p.quant = -std::numeric_limits<double>::infinity();
+    pd_controller_set_params(&pd, &p);
+    EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_INVALID_PARAMS);
+    EXPECT_DOUBLE_EQ(pd.prev_out_, previous);
+    EXPECT_DOUBLE_EQ(pd.p_.dt, defaultParams().dt);
+    EXPECT_DOUBLE_EQ(pd.p_.quant, defaultParams().quant);
+    pd_controller_init_params(&pd, &p);
+    EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_INVALID_PARAMS);
+    EXPECT_DOUBLE_EQ(pd.prev_out_, 0.0);
+    EXPECT_DOUBLE_EQ(pd.p_.dt, defaultParams().dt);
+    EXPECT_DOUBLE_EQ(pd.p_.quant, defaultParams().quant);
+}
+
+TEST(PdController, NonFiniteHeadingHoldsOutputAndRecoversWithoutDerivativeKick) {
+    for (double invalid : {std::numeric_limits<double>::quiet_NaN(),
+                           std::numeric_limits<double>::infinity(),
+                           -std::numeric_limits<double>::infinity()}) {
+        for (bool invalid_reference : {false, true}) {
+            pd_controller_params_t p = defaultParams();
+            p.Kd = 2.0;
+            p.ddMax = 1e6;
+            pd_controller_t pd;
+            pd_controller_init_params(&pd, &p);
+            pd_controller_update(&pd, 10.0, 0.0);
+            const double previous = pd_controller_update(&pd, 11.0, 0.0);
+            const double out = invalid_reference ? pd_controller_update(&pd, invalid, 0.0)
+                                                 : pd_controller_update(&pd, 11.0, invalid);
+            EXPECT_DOUBLE_EQ(out, previous);
+            EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_INVALID_INPUT);
+            // 恢复后只产生比例项，不跨坏样本差分，也不残留旧滤波微分。
+            EXPECT_NEAR(pd_controller_update(&pd, -10.0, 0.0), -10.0, 1e-12);
+            EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_OK);
+            for (int i = 0; i < 1000; ++i) {
+                EXPECT_TRUE(std::isfinite(pd_controller_update(&pd, -10.0, 0.0)));
+            }
+        }
+    }
+}
+
+TEST(PdController, NonFiniteBaselineAndOutputRequestCannotPoisonState) {
+    pd_controller_t pd;
+    pd_controller_init(&pd);
+    const double previous = pd_controller_update(&pd, 30.0, 0.0);
+    for (double invalid : {std::numeric_limits<double>::quiet_NaN(),
+                           std::numeric_limits<double>::infinity(),
+                           -std::numeric_limits<double>::infinity()}) {
+        pd_controller_init_baseline(&pd, invalid);
+        EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_INVALID_INPUT);
+        EXPECT_DOUBLE_EQ(pd.prev_out_, previous);
+        EXPECT_DOUBLE_EQ(pd_controller_saturate(&pd, invalid), previous);
+        EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_INVALID_INPUT);
+        EXPECT_TRUE(std::isfinite(pd.prev_err_));
+        EXPECT_TRUE(std::isfinite(pd.prev_deriv_));
+    }
+    EXPECT_NEAR(pd_controller_update(&pd, 30.0, 0.0), 0.4, 1e-12);
+}
+
+TEST(PdController, InvalidGainUpdatePreservesLastValidGains) {
+    pd_controller_t pd;
+    pd_controller_init(&pd);
+    pd_controller_set_gains(&pd, std::numeric_limits<double>::quiet_NaN(), 0.5);
+    EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_INVALID_PARAMS);
+    EXPECT_DOUBLE_EQ(pd.p_.Kp, 1.0);
+    EXPECT_DOUBLE_EQ(pd.p_.Kd, 0.5);
+    pd_controller_set_gains(&pd, 1.0, std::numeric_limits<double>::infinity());
+    EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_INVALID_PARAMS);
+    EXPECT_DOUBLE_EQ(pd.p_.Kd, 0.5);
+    EXPECT_TRUE(std::isfinite(pd_controller_update(&pd, 10.0, 0.0)));
+}
+
+TEST(PdController, RejectsGridIndicesBeyondReliableIntegerPrecision) {
+    pd_controller_t pd;
+    pd_controller_init(&pd);
+    const double previous = pd_controller_update(&pd, 10.0, 0.0);
+    pd_controller_params_t p = defaultParams();
+    p.dMax = std::numeric_limits<double>::max();
+    p.quant = 1.0;
+    p.dt = 1.0;
+    EXPECT_FALSE(pd_controller_try_set_params(&pd, &p));
+    EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_INFEASIBLE_LIMITS);
+    EXPECT_DOUBLE_EQ(pd.prev_out_, previous);
+    EXPECT_DOUBLE_EQ(pd.p_.dMax, defaultParams().dMax);
+
+    p.dMax = 1e-280;
+    p.quant = 1e-300;
+    p.ddMax = 1.6e-300;
+    EXPECT_FALSE(pd_controller_try_set_params(&pd, &p));
+    EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_INFEASIBLE_LIMITS);
+    EXPECT_DOUBLE_EQ(pd.prev_out_, previous);
+}
+
+TEST(PdController, LargeNonGridBaselineCannotEnlargeRateTolerance) {
+    pd_controller_params_t p = defaultParams();
+    p.dMax = 1e15;
+    p.quant = 1.0;
+    p.dt = 1.0;
+    p.ddMax = 1.1;
+    for (double sign : {-1.0, 1.0}) {
+        pd_controller_t pd;
+        pd_controller_init(&pd);
+        ASSERT_TRUE(pd_controller_try_set_params(&pd, &p));
+        const double previous = sign * (5e14 + 0.5);
+        pd_controller_init_baseline(&pd, previous);
+        const double out = pd_controller_saturate(&pd, sign * p.dMax);
+        EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_OK);
+        EXPECT_LE(std::abs(out - previous), p.ddMax);
+        EXPECT_GT(sign * (out - previous), 0.0);
+    }
+}
+
+TEST(PdController, ExtremeFiniteScaleRemainsFiniteAndWithinLimits) {
+    pd_controller_params_t p = defaultParams();
+    p.dMax = std::numeric_limits<double>::max();
+    p.quant = p.dMax / 16.0;
+    p.ddMax = p.dMax / 8.0;
+    p.dt = 1.0;
+    pd_controller_t pd;
+    pd_controller_init(&pd);
+    ASSERT_TRUE(pd_controller_try_set_params(&pd, &p));
+    double previous = 0.0;
+    for (double request : {p.dMax, -p.dMax}) {
+        for (int i = 0; i < 32; ++i) {
+            const double out = pd_controller_saturate(&pd, request);
+            EXPECT_TRUE(std::isfinite(out));
+            EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_OK);
+            EXPECT_LE(std::abs(out), p.dMax);
+            EXPECT_LE(std::abs(out - previous), p.ddMax * (1.0 + 1e-12));
+            previous = out;
+        }
+    }
+}
+
+TEST(PdController, NumericallyUnrepresentableRateStepIsDiagnosed) {
+    pd_controller_params_t p = defaultParams();
+    p.dMax = 1e14;
+    p.quant = 0.1;
+    p.ddMax = 0.1;
+    p.dt = 1.0;
+    pd_controller_t pd;
+    pd_controller_init(&pd);
+    ASSERT_TRUE(pd_controller_try_set_params(&pd, &p));
+    pd_controller_init_baseline(&pd, 5e13);
+    EXPECT_DOUBLE_EQ(pd_controller_saturate(&pd, p.dMax), 5e13);
+    EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_INFEASIBLE_LIMITS);
+}
+
+TEST(PdController, SubnormalQuantizationRemainsFiniteAndMakesProgress) {
+    pd_controller_params_t p = defaultParams();
+    p.quant = std::numeric_limits<double>::denorm_min();
+    p.dMax = 16.0 * p.quant;
+    p.ddMax = 4.0 * p.quant;
+    p.dt = 1.0;
+    pd_controller_t pd;
+    pd_controller_init(&pd);
+    ASSERT_TRUE(pd_controller_try_set_params(&pd, &p));
+    double previous = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        const double out = pd_controller_saturate(&pd, p.dMax);
+        EXPECT_TRUE(std::isfinite(out));
+        EXPECT_EQ(pd_controller_status(&pd), PD_CONTROLLER_OK);
+        EXPECT_LE(std::abs(out - previous), p.ddMax);
+        EXPECT_GT(out, previous);
+        previous = out;
+    }
+    EXPECT_DOUBLE_EQ(previous, p.dMax);
 }

@@ -53,6 +53,22 @@ typedef enum {
     IDENT_TRIAL_FAILED
 } ident_trial_state_t;
 
+/* valid 表示存在可用的有限舵令；非 OK 状态下只能保持该历史舵令。
+ * 上电尚无有效输入时 valid=false，rudderCmdDeg=0 仅为占位值。 */
+typedef enum {
+    AP_CONTROL_OK = 0,
+    AP_CONTROL_NOT_READY,
+    AP_CONTROL_INVALID_INPUT,
+    AP_CONTROL_PD_ERROR,
+    AP_CONTROL_TUNER_ERROR
+} ap_control_status_t;
+
+typedef struct {
+    double rudderCmdDeg;
+    bool valid;
+    ap_control_status_t status;
+} autopilot_output_t;
+
 /* 自动舵核心（原 class AutopilotCore） */
 typedef struct {
     pd_controller_t       pd_;
@@ -66,6 +82,9 @@ typedef struct {
     double                hold_rudder_;       /* P9: HOLD 模式冻结舵角 */
     double                last_rudder_cmd_;   /* P9: 上一拍舵角指令 */
     ident_trial_state_t   ident_trial_;       /* P14: Z 形辨识试验状态 */
+    bool                  output_valid_;
+    bool                  recovery_pending_;
+    ap_control_status_t   status_;
 } autopilot_core_t;
 
 /* 原默认构造：各子模块默认初始化，mode=MANUAL */
@@ -81,6 +100,9 @@ static inline void autopilot_core_init(autopilot_core_t* self) {
     self->hold_rudder_       = 0.0;
     self->last_rudder_cmd_   = 0.0;
     self->ident_trial_       = IDENT_TRIAL_NONE;
+    self->output_valid_      = false;
+    self->recovery_pending_  = false;
+    self->status_            = AP_CONTROL_NOT_READY;
 }
 
 /* AUTO_HEADING 每拍闭环（P11 整改：从 step() 抽取，供机动完成拍复用）
@@ -93,12 +115,6 @@ static inline double autopilot_core_heading_control_step_(autopilot_core_t* self
     double Kp, Kd;
     tuner_input_t in;
     gain_command_t g;
-
-    /* P11 整改：切入 AUTO_HEADING 的首拍以实际舵角作为舵速限幅基准 */
-    if (self->pending_baseline_) {
-        self->pending_baseline_ = false;
-        pd_controller_init_baseline(&self->pd_, s->rudderDeg);
-    }
 
     /* §3.6 增益调度 */
     gain_schedule_query(&self->schedule_, s->speedKn, s->seaState, &Kp, &Kd);
@@ -125,10 +141,15 @@ static inline double autopilot_core_heading_control_step_(autopilot_core_t* self
         in.id        = snap;
     }
     g = auto_tuner_tick(&self->tuner_, &in);
+    if (!g.valid) {
+        self->status_ = AP_CONTROL_TUNER_ERROR;
+        return self->last_rudder_cmd_;
+    }
 
     /* P1 整改：用 set_gains/set_dt 替代 set_params，避免每周期 reset 清空状态 */
-    pd_controller_set_dt(&self->pd_, dt);
     pd_controller_set_gains(&self->pd_, g.Kp, g.Kd);
+    if (pd_controller_status(&self->pd_) != PD_CONTROLLER_OK)
+        return self->last_rudder_cmd_;
     return pd_controller_update(&self->pd_, self->heading_ref_, s->headingDeg);
 }
 
@@ -155,14 +176,15 @@ static inline void autopilot_core_set_mode(autopilot_core_t* self, ap_mode_t m) 
     pd_controller_reset(&self->pd_);
     self->ident_trial_ = IDENT_TRIAL_NONE;  /* P14：切模式取消进行中的辨识试验 */
     /* 切出 AUTO_HEADING/AUTO_MANEUVER 时挂起自动优化（R1：suspend 清测量状态、留基线） */
-    if (m == AP_MODE_MANUAL || m == AP_MODE_HOLD) auto_tuner_suspend(&self->tuner_);
+    auto_tuner_suspend(&self->tuner_);
+    nomoto_identifier_suspend(&self->identifier_);
     /* HOLD 模式：冻结当前舵角作为保持指令 */
     if (m == AP_MODE_HOLD) {
         self->hold_rudder_ = pd_controller_params(&self->pd_)->dt > 0 ? self->last_rudder_cmd_ : 0.0;
     }
-    /* P11 整改：切入 AUTO_HEADING 时，首拍以实际舵角初始化舵速限幅基准，
+    /* 切入两种自动模式时，首拍以实际舵角初始化舵速限幅基准，
      *           避免舵令从 0° 爬升（真实舵面并不在 0°） */
-    if (m == AP_MODE_AUTO_HEADING) self->pending_baseline_ = true;
+    self->pending_baseline_ = (m == AP_MODE_AUTO_HEADING || m == AP_MODE_AUTO_MANEUVER);
     self->mode_ = m;
 }
 
@@ -178,9 +200,12 @@ static inline void autopilot_core_set_heading_ref(autopilot_core_t* self, double
 /* 启动机动 */
 static inline void autopilot_core_start_maneuver(autopilot_core_t* self,
                                                  const maneuver_leg_t* legs, size_t n) {
+    autopilot_core_set_mode(self, AP_MODE_AUTO_MANEUVER);
+    /* 同模式机动抢占也创建新的测量阶段。 */
+    auto_tuner_suspend(&self->tuner_);
+    nomoto_identifier_suspend(&self->identifier_);
     self->ident_trial_ = IDENT_TRIAL_NONE;  /* P14：普通机动抢占进行中的辨识试验 */
     maneuver_sequencer_set_legs(&self->sequencer_, legs, n);
-    self->mode_ = AP_MODE_AUTO_MANEUVER;
 }
 
 /* P14：自动 Z 形辨识试验——执行 dz/phiz 的 Z 形机动，期间喂辨识器（自降频）；
@@ -193,24 +218,78 @@ static inline void autopilot_core_start_identify_trial(autopilot_core_t* self,
     maneuver_leg_t legs[MANEUVER_SEQUENCER_MAX_LEGS];
     const size_t n = maneuver_sequencer_zigzag(legs, MANEUVER_SEQUENCER_MAX_LEGS,
                                                0.0, dz, phiz, cycles, false);
+    autopilot_core_set_mode(self, AP_MODE_AUTO_MANEUVER);
+    auto_tuner_suspend(&self->tuner_);
     nomoto_identifier_reset(&self->identifier_);   /* 重新辨识，不被历史数据污染 */
     maneuver_sequencer_set_legs(&self->sequencer_, legs, n);
     self->ident_trial_ = IDENT_TRIAL_RUNNING;
-    self->mode_ = AP_MODE_AUTO_MANEUVER;
 }
 
 static inline ident_trial_state_t autopilot_core_ident_trial_state(const autopilot_core_t* self) {
     return self->ident_trial_;
 }
 
-/* 主循环：50 Hz 调用
- * 输出：目标舵角 (deg) */
-static inline double autopilot_core_step(autopilot_core_t* self,
-                                         const sensor_input_t* s, double dt) {
+static inline autopilot_output_t autopilot_core_output(const autopilot_core_t* self) {
+    autopilot_output_t out;
+    out.rudderCmdDeg = self->last_rudder_cmd_;
+    out.valid = self->output_valid_;
+    out.status = self->status_;
+    return out;
+}
+
+/* 不把异常帧喂入辨识/调参/机动。机动失去观测后无法可靠判断越阈，
+ * 中止并 HOLD；辨识试验标失败，需由调用方显式重新发起。 */
+static inline autopilot_output_t autopilot_core_reject_(autopilot_core_t* self,
+                                                       ap_control_status_t status) {
+    self->recovery_pending_ = true;
+    if (self->mode_ == AP_MODE_AUTO_MANEUVER) {
+        const bool identifying = self->ident_trial_ == IDENT_TRIAL_RUNNING;
+        self->mode_ = AP_MODE_HOLD;
+        self->hold_rudder_ = self->last_rudder_cmd_;
+        self->pending_baseline_ = false;
+        self->sequencer_.done = true;
+        if (identifying) self->ident_trial_ = IDENT_TRIAL_FAILED;
+    }
+    self->status_ = status;
+    return autopilot_core_output(self);
+}
+
+/* 主循环：推荐 IO 层检查 valid/status 后再使用舵令。 */
+static inline autopilot_output_t autopilot_core_step_checked(autopilot_core_t* self,
+                                                            const sensor_input_t* s, double dt) {
     double rudder_cmd = 0.0;
+    const bool automatic = self->mode_ == AP_MODE_AUTO_HEADING ||
+                           self->mode_ == AP_MODE_AUTO_MANEUVER;
+
+    if (automatic) {
+        if (!s || !isfinite(s->headingDeg) || !isfinite(s->rateDegS) ||
+            !isfinite(s->rudderDeg) || !isfinite(s->speedKn) ||
+            fabs(s->rudderDeg) > pd_controller_params(&self->pd_)->dMax ||
+            !isfinite(dt) || dt <= 0.0 ||
+            (self->mode_ == AP_MODE_AUTO_HEADING && !isfinite(self->heading_ref_)))
+            return autopilot_core_reject_(self, AP_CONTROL_INVALID_INPUT);
+        /* 周期变化也必须满足量化/舵速约束；失败不能沿用旧 dt 继续推进。 */
+        if (!pd_controller_try_set_dt(&self->pd_, dt))
+            return autopilot_core_reject_(self, AP_CONTROL_PD_ERROR);
+        if (self->recovery_pending_) {
+            pd_controller_reset(&self->pd_);
+            pd_controller_init_baseline(&self->pd_, self->last_rudder_cmd_);
+            /* 保留辨识模型与调参基线，丢弃跨故障间隔的采样/微分历史。 */
+            nomoto_identifier_suspend(&self->identifier_);
+            auto_tuner_suspend(&self->tuner_);
+            self->recovery_pending_ = false;
+        }
+        /* 两种自动模式共用入口，HEADING/RUDDER 航段及辨识首拍均覆盖。 */
+        if (self->pending_baseline_) {
+            pd_controller_init_baseline(&self->pd_, s->rudderDeg);
+        }
+        self->status_ = AP_CONTROL_OK;
+    }
 
     switch (self->mode_) {
         case AP_MODE_MANUAL:
+            if (!s || !isfinite(s->rudderDeg))
+                return autopilot_core_reject_(self, AP_CONTROL_INVALID_INPUT);
             rudder_cmd = s->rudderDeg;  /* 透传 */
             break;
 
@@ -229,6 +308,7 @@ static inline double autopilot_core_step(autopilot_core_t* self,
                  *           立即转入航向保持并闭环运行本拍 */
                 self->mode_ = AP_MODE_AUTO_HEADING;
                 self->heading_ref_ = s->headingDeg;  /* 保持当前航向 */
+                nomoto_identifier_suspend(&self->identifier_);
                 rudder_cmd = autopilot_core_heading_control_step_(self, s, dt);
                 break;
             }
@@ -244,24 +324,49 @@ static inline double autopilot_core_step(autopilot_core_t* self,
                  *           慢船直航段目标航向丢失）；辨识/ESC 在机动中仍保持挂起。 */
                 gain_schedule_query(&self->schedule_, s->speedKn, s->seaState, &Kp, &Kd);
                 pd_controller_set_gains(&self->pd_, Kp, Kd);
-                /* P1 整改：用 set_dt 替代 set_params，避免切段 reset 清状态 */
-                pd_controller_set_dt(&self->pd_, dt);
+                if (pd_controller_status(&self->pd_) != PD_CONTROLLER_OK)
+                    return autopilot_core_reject_(self, AP_CONTROL_PD_ERROR);
                 rudder_cmd = pd_controller_update(&self->pd_, self->heading_ref_, s->headingDeg);
             } else {
                 /* P7 整改：RUDDER 段经 PD 的 saturate() 施加幅值/舵速限幅 */
-                pd_controller_set_dt(&self->pd_, dt);
                 rudder_cmd = pd_controller_saturate(&self->pd_, cmd.rudder);
+                /* 下一 HEADING 段不能跨 RUDDER 段沿用旧航向微分。 */
+                self->pd_.first_ = true;
+                self->pd_.prev_deriv_ = 0.0;
             }
             break;
         }
 
         case AP_MODE_HOLD:
+            if (!self->output_valid_) {
+                self->status_ = AP_CONTROL_NOT_READY;
+                return autopilot_core_output(self);
+            }
+            if (self->recovery_pending_) return autopilot_core_output(self);
             /* P9 整改：HOLD 保持上一拍舵角指令（冻结），而非输出 0 */
             rudder_cmd = self->hold_rudder_;
             break;
+        default:
+            return autopilot_core_reject_(self, AP_CONTROL_INVALID_INPUT);
     }
+    if (automatic && self->status_ == AP_CONTROL_TUNER_ERROR)
+        return autopilot_core_reject_(self, AP_CONTROL_TUNER_ERROR);
+    if (!isfinite(rudder_cmd))
+        return autopilot_core_reject_(self, AP_CONTROL_INVALID_INPUT);
+    if (automatic && pd_controller_status(&self->pd_) != PD_CONTROLLER_OK)
+        return autopilot_core_reject_(self, AP_CONTROL_PD_ERROR);
     self->last_rudder_cmd_ = rudder_cmd;  /* P9: 记录用于 HOLD 冻结 */
-    return rudder_cmd;
+    if (automatic) self->pending_baseline_ = false;
+    self->output_valid_ = true;
+    self->status_ = AP_CONTROL_OK;
+    return autopilot_core_output(self);
+}
+
+/* 兼容旧接口：仅返回有限值；上电占位与故障原因需读取 output()，
+ * 新 IO 接入应使用 step_checked()，不可把 valid=false 的占位值当有效舵令。 */
+static inline double autopilot_core_step(autopilot_core_t* self,
+                                         const sensor_input_t* s, double dt) {
+    return autopilot_core_step_checked(self, s, dt).rudderCmdDeg;
 }
 
 static inline const pd_controller_t* autopilot_core_pd(const autopilot_core_t* self) {

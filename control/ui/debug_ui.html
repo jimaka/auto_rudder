@@ -278,6 +278,7 @@
 
 // ============ 全局状态 ============
 const State = {
+  source: 'OFFLINE_STOPPED',
   mode: 'AUTO_HEADING',
   headingRef: 0,
   simRunning: false,
@@ -315,7 +316,7 @@ const State = {
   // PD 内部状态
   pdState: { prevErr:0, prevDeriv:0, prevOut:0, first:true },
   // 船舶仿真
-  sim: { psi:0, r:0, delta:0, K:0.18, T:8.5 },
+  sim: { psi:0, r:0, delta:0, deltaCmd:0, K:0.18, T:8.5 },
 };
 
 // ============ 工具函数 ============
@@ -345,7 +346,7 @@ log('点击"启动"开始内置仿真器，或"连接 ECU"对接真实后端', '
 // ============ 参数下发协议（UI → ECU）============
 // 将当前参数集打包为 JSON 并通过 WebSocket 下发
 function sendParamsToEcu(scope){
-  if (!State.ws || State.ws.readyState !== 1){
+  if (State.source !== 'ECU_MONITOR' || !State.ws || State.ws.readyState !== 1){
     log('参数下发失败：ECU 未连接', 'warn');
     return false;
   }
@@ -389,7 +390,7 @@ function buildCsv(){
   for (let i=0;i<n;i++){
     csv += [i,
       h.heading[i].toFixed(3), h.headingRef[i].toFixed(3),
-      h.rudder[i].toFixed(3), h.rudderCmd[i].toFixed(3),
+      h.rudder[i].toFixed(3), Number.isFinite(h.rudderCmd[i]) ? h.rudderCmd[i].toFixed(3) : '',
       h.error[i].toFixed(3), h.rate[i].toFixed(3)
     ].join(',') + '\n';
   }
@@ -398,7 +399,7 @@ function buildCsv(){
 function buildJson(){
   return JSON.stringify({
     meta: { exportedAt: new Date().toISOString(), sampleCount: State.hist.heading.length,
-            dt: State.pd.dt, mode: State.mode },
+            dt: State.pd.dt, mode: State.mode, source: State.source },
     params: { pd: State.pd, id:{lambda:State.id.lambda,K:State.id.K,T:State.id.T},
                tuner:{zeta:State.at.zeta,wn:State.at.wn,enabled:State.at.enabled} },
     data: State.hist
@@ -639,6 +640,8 @@ let simTimer = null;
 let escAccum = 0;
 
 function controlStep(){
+  // 数据来源是控制循环的入口条件；迟到的定时器回调也不得覆盖 ECU 遥测。
+  if (State.source !== 'OFFLINE_RUNNING') return;
   const dt = State.pd.dt;
   const s = State.sensor;
 
@@ -692,12 +695,15 @@ function controlStep(){
       break;
   }
 
-  // 输出到仿真器（或通过 WS 发给 ECU）
+  // 浏览器算法仅驱动本地船模；ECU 的控制循环在设备端运行。
   State.sim.deltaCmd = rudderCmd;
-  if (State.ws && State.ws.readyState === 1){
-    State.ws.send(JSON.stringify({type:'cmd', rudder:rudderCmd, mode:State.mode, headingRef:State.headingRef}));
-  }
+  recordHistory(rudderCmd);
+  updateStatusUI();
+  drawPlots();
+}
 
+function recordHistory(rudderCmd){
+  const s = State.sensor;
   // 记录历史
   const h = State.hist;
   h.heading.push(s.headingDeg); h.headingRef.push(State.headingRef);
@@ -708,9 +714,48 @@ function controlStep(){
     h.rudderCmd.shift(); h.error.shift(); h.rate.shift();
   }
 
-  // 更新 UI
-  updateStatusUI();
-  drawPlots();
+}
+
+function clearHistory(){
+  for (const value of Object.values(State.hist)) if (Array.isArray(value)) value.length = 0;
+}
+
+function stopSimulation(){
+  if (simTimer !== null) clearInterval(simTimer);
+  simTimer = null;
+  State.simRunning = false;
+}
+
+function setSource(source){
+  State.source = source;
+  const connected = source === 'ECU_MONITOR' || source === 'ECU_CONNECTING';
+  $('simStartBtn').disabled = connected;
+  $('simStopBtn').disabled = source !== 'OFFLINE_RUNNING';
+  $('sl_spd').disabled = connected;
+  $('sl_sea').disabled = connected;
+  const labels = {OFFLINE_STOPPED:'离线仿真已停止', OFFLINE_RUNNING:'离线仿真运行中',
+                  ECU_CONNECTING:'正在连接 ECU', ECU_MONITOR:'ECU 遥测监控'};
+  setStatus(labels[source], source === 'OFFLINE_RUNNING' || source === 'ECU_MONITOR' ? 'on' : 'warn');
+  $('connLed').className = source === 'ECU_MONITOR' ? 'led on' : source === 'ECU_CONNECTING' ? 'led warn' : 'led';
+  $('wsConnBtn').textContent = connected ? '断开 ECU' : '连接 ECU';
+}
+
+function resetOfflineSimulation(){
+  Object.assign(State.sim, {psi:0, r:0, delta:0, deltaCmd:0});
+  State.sensor = {headingDeg:0, rateDegS:0, rudderDeg:0,
+                  speedKn: Number($('sl_spd').value), seaState:Number($('sl_sea').value)};
+  Object.assign(State.pdState, {prevErr:0, prevDeriv:0, prevOut:0, first:true});
+  Object.assign(State.id, {K:0, T:0, prevR:0, first:true, excited:false,
+                          P:[[State.id.p0,0],[0,State.id.p0]]});
+  Object.assign(State.at, {enabled:false, escPhase:0, J:0, prevDelta:0,
+                          winE:[], winD:[], winDD:[]});
+  escAccum = 0;
+  mvSetLegs([]);
+  if (State.mode === 'AUTO_MANEUVER') {
+    State.mode = 'AUTO_HEADING';
+    $('modeSel').value = State.mode;
+  }
+  clearHistory();
 }
 
 // ============ UI 更新 ============
@@ -782,10 +827,13 @@ function drawSeries(ctx, canvas, series, opts){
   // 曲线
   for (const s of series){
     ctx.strokeStyle = s.color; ctx.lineWidth = 1.5; ctx.beginPath();
+    let connected = false;
     for (let i=0;i<s.data.length;i++){
-      const x = i/(s.data.length-1)*W;
+      if (!Number.isFinite(s.data[i])) { connected = false; continue; }
+      const x = s.data.length > 1 ? i/(s.data.length-1)*W : 0;
       const y = H - (s.data[i]-lo)/(hi-lo)*H;
-      if (i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+      if (!connected) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+      connected = true;
     }
     ctx.stroke();
   }
@@ -837,16 +885,17 @@ $('applyHeadingBtn').onclick = () => {
 
 // 仿真启停
 $('simStartBtn').onclick = () => {
-  if (simTimer) return;
+  if (State.source !== 'OFFLINE_STOPPED') return;
+  resetOfflineSimulation();
   State.simRunning = true;
+  setSource('OFFLINE_RUNNING');
   simTimer = setInterval(controlStep, State.pd.dt * 1000);
-  setStatus('仿真运行中', 'on');
   log('仿真启动 @ ' + (State.pd.dt*1000) + 'ms', 'ok');
 };
 $('simStopBtn').onclick = () => {
-  if (simTimer){ clearInterval(simTimer); simTimer = null; }
-  State.simRunning = false;
-  setStatus('已停止', 'warn');
+  if (State.source !== 'OFFLINE_RUNNING') return;
+  stopSimulation();
+  setSource('OFFLINE_STOPPED');
   log('仿真停止', 'warn');
 };
 
@@ -1010,33 +1059,61 @@ $('psLoadBtn').onclick = () => {
 // WebSocket 连接
 $('wsConnBtn').onclick = () => {
   if (State.ws){
-    State.ws.close(); State.ws = null; return;
+    const old = State.ws;
+    State.ws = null;
+    old.close();
+    setSource('OFFLINE_STOPPED');
+    log('ECU 连接已断开；离线仿真保持停止', 'warn');
+    return;
   }
+  stopSimulation();
+  setSource('ECU_CONNECTING');
+  clearHistory();
   try {
-    State.ws = new WebSocket($('wsUrl').value);
-    State.ws.onopen = () => {
-      $('connLed').className = 'led on';
+    const ws = new WebSocket($('wsUrl').value);
+    State.ws = ws;
+    ws.onopen = () => {
+      if (State.ws !== ws) return;
+      setSource('ECU_MONITOR');
       log('ECU 已连接', 'ok');
     };
-    State.ws.onclose = () => {
-      $('connLed').className = 'led';
+    ws.onclose = () => {
+      if (State.ws !== ws) return;
       State.ws = null;
+      setSource('OFFLINE_STOPPED');
       log('ECU 连接断开', 'warn');
     };
-    State.ws.onmessage = ev => {
+    ws.onmessage = ev => {
+      if (State.ws !== ws || State.source !== 'ECU_MONITOR') return;
       try {
         const m = JSON.parse(ev.data);
-        if (m.type === 'sensor'){
-          State.sensor = Object.assign(State.sensor, m.sensor);
+        if (m.type === 'sensor' && m.sensor && typeof m.sensor === 'object'){
+          const next = Object.assign({}, State.sensor);
+          for (const key of Object.keys(next)) {
+            if (Object.prototype.hasOwnProperty.call(m.sensor, key)) next[key] = m.sensor[key];
+            if (!Number.isFinite(next[key])) return;
+          }
+          State.sensor = next;
+          // 既有 sensor 协议不含目标舵角，缺失值留空，不由本地算法补造。
+          recordHistory(null);
+          updateStatusUI();
+          drawPlots();
         } else if (m.type === 'params_ack'){
-          log(`ECU 确认参数 [${m.scope}] v${m.version||'?'}`, 'ok');
+          const accepted = m.accepted !== false;
+          log(`ECU ${accepted ? '确认' : '拒绝'}参数 [${m.scope}] v${m.version ?? '?'}`, accepted ? 'ok' : 'err');
         } else if (m.type === 'status'){
           if (m.faults && m.faults.length) log('ECU 故障: ' + m.faults.join(','), 'err');
         }
       } catch(e){}
     };
-    State.ws.onerror = () => { log('WebSocket 错误', 'err'); };
-  } catch(e){ log('连接失败: ' + e.message, 'err'); }
+    ws.onerror = () => {
+      if (State.ws !== ws) return;
+      State.ws = null;
+      ws.close();
+      setSource('OFFLINE_STOPPED');
+      log('WebSocket 错误', 'err');
+    };
+  } catch(e){ State.ws = null; setSource('OFFLINE_STOPPED'); log('连接失败: ' + e.message, 'err'); }
 };
 
 // ============ 实时调节滑块 ============
@@ -1062,9 +1139,11 @@ bindSlider('sl_hdg', 'sl_hdg_v', v=>v.toFixed(0)+'°', v => {
   if (State.ws && State.ws.readyState===1) sendParamsToEcu('mode');
 });
 bindSlider('sl_spd', 'sl_spd_v', v=>v.toFixed(1)+' kn', v => {
+  if (State.source === 'ECU_MONITOR' || State.source === 'ECU_CONNECTING') return;
   State.sensor.speedKn = v;
 });
 bindSlider('sl_sea', 'sl_sea_v', v=>v.toFixed(0), v => {
+  if (State.source === 'ECU_MONITOR' || State.source === 'ECU_CONNECTING') return;
   State.sensor.seaState = v;
 });
 
@@ -1080,14 +1159,13 @@ $('exportJsonBtn').onclick = () => {
   downloadFile(`autopilot_${ts}.json`, buildJson(), 'application/json');
 };
 $('clearHistBtn').onclick = () => {
-  State.hist.heading.length = 0; State.hist.headingRef.length = 0;
-  State.hist.rudder.length = 0; State.hist.rudderCmd.length = 0;
-  State.hist.error.length = 0; State.hist.rate.length = 0;
+  clearHistory();
   drawPlots();
   log('历史数据已清空', 'warn');
 };
 
 // 初始化
+setSource('OFFLINE_STOPPED');
 updateStatusUI();
 drawPlots();
 log('界面初始化完成，可点击"启动"开始', 'info');

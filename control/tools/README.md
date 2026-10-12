@@ -95,7 +95,7 @@ t,currentJ,lastJ,gradKp,gradKd,curKp,curKd,enabled,established,hpfY
 以上是格式示例，不是实测结果。STM32/RH850 等设备可由现有上位机接收程序把实际遥测落盘，
 再用 `--follow` 读取；本次未实现串口/CAN/网络协议或 MCU 端采集驱动。
 快照必须由控制线程在一致的周期边界采集，再交给非实时线程输出，不能并发无锁读取正在更新的调参器。
-不要在控制实时线程中执行 CSV 文件写入；`currentJ` 的计算还会遍历窗口缓冲，应评估采样频率和耗时。
+不要在控制实时线程中执行 CSV 文件写入；`currentJ` 为完整窗口的在线累计值，读取不再遍历诊断缓冲。
 
 兼容字段如下：
 
@@ -120,6 +120,13 @@ t,currentJ,lastJ,gradKp,gradKd,curKp,curKd,enabled,established,hpfY
 归一化代价或单变量 `q` 梯度，也不声称等于物理增益坐标下精确的偏导数。
 梯度为零可能是尚未结算、没有有效解调、冻结或重锚；`enabled=1` 只反映现有速度门，
 不表示所有安全条件成立。应在相近参考激励、窗口设置和工况下比较代价，图表不自动判定收敛或触发回退。
+
+`status` 与监控日志兼容保留原有字段，并追加 `elapsedSec/sampleCount`（完整当前窗时间/样本数）、
+`lastWindowSec/lastWindowSamples`（最近结算窗口）以及 `settledWindows/acceptedWindows/revertedWindows`
+（复位后累计结算/接受/回退次数）。旧 `samples` 仍表示诊断环形缓冲内样本数，不代表完整窗口长度。
+`escActive` 表示扰动实际生效，`freezeReason` 数值为：0 无冻结、1 无基线、2 高速、3 挂起、
+4 无有效模型、5 扰动包络不合格、6 中心增益不安全、7 无效输入、8 配置关闭扰动。
+新增列后监控器会拒绝向旧表头日志追加，请为新采集指定新的 CSV 文件。
 
 实时模式支持不完整行等待、文件替换及观察到的文件截短；更换日志会清空上一会话的曲线。
 同一路径在两次刷新间被截短又快速长回原尺寸时可能无法识别，建议轮换文件而不是原地覆写。
@@ -359,7 +366,7 @@ python3 tools/tuner_debug_accept.py     # 全绿输出 "49 PASS / 0 FAIL"，退�
 窗口代价 J、实测振荡与载波相位，共 4 个子图滚动显示。
 
 ```bash
-# 交互监控（监控期间可直接在终端输入调试命令，原样转发、回显打印）
+# 交互监控（监控期间可直接输入调试命令；help 自动映射到单行机器接口）
 python3 tools/tuner_debug_monitor.py
 
 # 内置激励演示：建基线 → 喂 ±2° 方波误差 → 每 6 s 一次 settle，无实船即可看到各参数动起来
@@ -376,6 +383,7 @@ PLOT_SIM_AGG=1 python3 tools/tuner_debug_monitor.py --demo --duration 15 --out o
 |---|---|---|
 | `--exe PATH` | `ar_tuner_debug` 可执行文件路径 | `../build/tools/ar_tuner_debug` |
 | `--interval S` | `status` 轮询周期 (s) | 0.1 |
+| `--timeout S` | 请求响应/等待通道的超时 (s)，超时响应作废整个通道 | 2 |
 | `--window S` | 曲线滚动时间窗 (s) | 60 |
 | `--demo` | 内置激励序列 | 关 |
 | `--log CSV` | status 快照追加写入 CSV | 关 |
@@ -384,3 +392,11 @@ PLOT_SIM_AGG=1 python3 tools/tuner_debug_monitor.py --demo --duration 15 --out o
 说明：监控器与被调试的调参器是同一进程内实例（经管道请求-响应），在船上使用时
 `--exe` 指向船上命令通道的封装即可；`--log` 落盘的 CSV 与调试文档 §6 的行协议字段一致。
 详细命令语义见 `docs/实船调试接口调用文档.md`。
+
+CLI 的 `help` 保持多行说明；`help_machine` 输出一行 `OK help=...`，其中换行编码为 `\n`，
+反斜线编码为 `\\`。监控器自动映射 `help`，因此帮助不会残留在后续 `status` 响应中。
+请求与轮询串行配对，EOF、半行断链和超时均返回错误；超时后关闭子进程，迟到响应不能用于下一请求。
+退出不会等待响应锁无限阻塞，`quit` 的 EOF 也不会被当成需要等待的响应行。
+
+协议回归：`python3 -m unittest discover -s control/tools/tests -p test_debug_protocol.py -v`，
+覆盖真实 CLI 帮助/轮询并发和模拟进程的超时、EOF、半行及退出；可用 `AR_TUNER_DEBUG_EXE` 指定其他构建。

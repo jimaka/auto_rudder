@@ -29,6 +29,6 @@ foreach(t ${AR_TEST_SOURCES})
     target_link_libraries(${t} PRIVATE ar_headers GTest::gtest_main)
     target_compile_options(${t} PRIVATE
         $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall -Wextra -Wpedantic>)
-    gtest_discover_tests(${t} PROPERTIES ENVIRONMENT
+    gtest_discover_tests(${t} PROPERTIES TIMEOUT 5 ENVIRONMENT
         "ASAN_OPTIONS=detect_leaks=0:abort_on_error=0;LSAN_OPTIONS=detect_leaks=0")
 endforeach()

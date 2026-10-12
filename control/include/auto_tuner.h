@@ -87,7 +87,20 @@ typedef struct {
 typedef struct {
     double Kp;
     double Kd;
+    bool valid;  /* 最终增益有限且通过适用模型的检查；false 时调用方保持旧舵令 */
 } gain_command_t;
+
+typedef enum {
+    ESC_FREEZE_NONE = 0,
+    ESC_FROZEN_NO_BASELINE,
+    ESC_FROZEN_HIGH_SPEED,
+    ESC_FROZEN_SUSPENDED,
+    ESC_FROZEN_NO_MODEL,
+    ESC_FROZEN_ENVELOPE,
+    ESC_FROZEN_UNSAFE_CENTER,
+    ESC_FROZEN_INVALID_INPUT,
+    ESC_FROZEN_DISABLED
+} esc_freeze_reason_t;
 
 /* P2 整改：固定容量环形数组（无堆分配）（原 RingBuffer<double, 3000>） */
 typedef struct {
@@ -153,6 +166,14 @@ typedef struct {
     double   demod_kd_sum_;
     uint32_t demod_count_;
     uint32_t win_counter_;       /* ESC 窗口节拍计数（原 escCounter_） */
+    double window_elapsed_sec_, window_j_;
+    uint64_t window_sample_count_;
+    double last_window_sec_;
+    uint64_t last_window_samples_;
+    uint64_t settled_windows_, accepted_windows_, reverted_windows_;
+    bool esc_active_, carrier_applied_;
+    esc_freeze_reason_t freeze_reason_;
+    double applied_phase_, applied_kp_, applied_kd_;
     /* P2 整改：固定容量环形数组（60 s / 0.02 s = 3000 点） */
     auto_tuner_ring_buffer_t window_err_;
     auto_tuner_ring_buffer_t window_delta_;
@@ -283,6 +304,14 @@ static inline void auto_tuner_reset(auto_tuner_t* self) {
     self->win_counter_ = 0;
     self->prev_ref_ = 0.0;
     self->ref_age_sec_ = 0.0;
+    self->window_elapsed_sec_ = self->window_j_ = 0.0;
+    self->window_sample_count_ = 0;
+    self->last_window_sec_ = 0.0;
+    self->last_window_samples_ = 0;
+    self->settled_windows_ = self->accepted_windows_ = self->reverted_windows_ = 0;
+    self->esc_active_ = self->carrier_applied_ = false;
+    self->freeze_reason_ = ESC_FROZEN_NO_BASELINE;
+    self->applied_phase_ = self->applied_kp_ = self->applied_kd_ = 0.0;
 }
 
 /* 构造：默认参数（对应原默认构造函数） */
@@ -324,6 +353,7 @@ static inline gain_command_t auto_tuner_current_gains(const auto_tuner_t* self) 
     gain_command_t g;
     g.Kp = self->cur_kp_;
     g.Kd = self->cur_kd_;
+    g.valid = isfinite(g.Kp) && isfinite(g.Kd) && g.Kp > 0.0 && g.Kd >= 0.0;
     return g;
 }
 
@@ -336,12 +366,12 @@ static inline bool auto_tuner_pole_placement(double K, double T,
                                              double zeta, double wn,
                                              double* Kp, double* Kd) {
     double kdRaw;
-    if (!isfinite(K) || !isfinite(T)) return false;
-    if (fabs(K) < 1e-6 || fabs(T) < 1e-6) return false;
+    if (!isfinite(K) || !isfinite(T) || !isfinite(zeta) || !isfinite(wn)) return false;
+    if (K < 1e-6 || T < 1e-6 || zeta <= 0.0 || wn <= 0.0) return false;
     *Kp = wn * wn * T / K;
     kdRaw = (2.0 * zeta * wn * T - 1.0) / K;
     *Kd = kdRaw < 0.0 ? 0.0 : kdRaw;  /* 负 Kd 会反向放大振荡，clamp */
-    return true;
+    return isfinite(*Kp) && isfinite(*Kd);
 }
 
 /* §3.10.7 稳定性监控：四条件全满足才接受
@@ -352,9 +382,10 @@ static inline bool auto_tuner_stability_check(const auto_tuner_t* self,
                                               double Kp, double Kd,
                                               double osc_amp) {
     double wn, zeta;
-    if (!isfinite(K) || !isfinite(T)) return false;
-    if (fabs(K) < 1e-6 || fabs(T) < 1e-6) return false;
-    if (Kp <= 0.0) return false;
+    if (!isfinite(K) || !isfinite(T) || !isfinite(Kp) || !isfinite(Kd) ||
+        !isfinite(osc_amp) || !isfinite(self->p_.wnMax) || !isfinite(self->p_.zetaMin) ||
+        !isfinite(self->p_.oscMax)) return false;
+    if (K < 1e-6 || T < 1e-6 || Kp <= 0.0 || Kd < 0.0 || osc_amp < 0.0) return false;
     wn = sqrt(Kp * K / T);
     zeta = (1.0 + Kd * K) / (2.0 * sqrt(T * Kp * K));
     if (!isfinite(wn) || !isfinite(zeta)) return false;
@@ -369,17 +400,7 @@ static inline bool auto_tuner_stability_check(const auto_tuner_t* self,
 
 /* 内部：计算 ITAE 性能指标 J = ∫(t|e| + wU|δ| + wDu|dδ|)dt */
 static inline double auto_tuner_compute_j(const auto_tuner_t* self) {
-    double J = 0.0;
-    double t = 0.0;
-    size_t i, n;
-    n = auto_tuner_ring_buffer_size(&self->window_err_);
-    if (n == 0) return 0.0;
-    for (i = 0; i < n; ++i, t += self->p_.dt) {
-        J += (t * auto_tuner_ring_buffer_at(&self->window_err_, i)
-            + self->p_.wU  * auto_tuner_ring_buffer_at(&self->window_delta_, i)
-            + self->p_.wDu * auto_tuner_ring_buffer_at(&self->window_d_delta_, i)) * self->p_.dt;
-    }
-    return J;
+    return self->window_j_;
 }
 
 /* 内部：设置基线增益（来自极点配置或人工标定） */
@@ -407,116 +428,121 @@ static inline void auto_tuner_revert(const auto_tuner_t* self, double* Kp, doubl
     *Kd = self->baseline_kd_;
 }
 
-/* 内部：P12 整改——显式重基线（K/T 估计漂移超阈值）时触发：ESC 积分/解调/
- *   窗口样本清零重锚。旧梯度与旧窗口成本是围绕旧增益、旧模型测得的，重锚后
- *   继续积分会把陈旧梯度施加到新基线上。载波相位 esc_phase_ 不清：相位连续
- *   可避免重锚拍载波突跳。 */
-static inline void auto_tuner_rebase_esc(auto_tuner_t* self) {
-    self->grad_kp_ = 0.0;
-    self->grad_kd_ = 0.0;
-    self->hpf_c_prev_ = 0.0;
-    self->hpf_y_ = 0.0;
-    self->demod_kp_sum_ = 0.0;
-    self->demod_kd_sum_ = 0.0;
+/* 独立窗口统计是真实窗口来源；环形数组仅供诊断查看最近样本。 */
+static inline void auto_tuner_clear_window_(auto_tuner_t* self) {
+    self->window_elapsed_sec_ = self->window_j_ = 0.0;
+    self->window_sample_count_ = 0;
+    self->win_counter_ = 0;
+    self->hpf_c_prev_ = self->hpf_y_ = 0.0;
+    self->demod_kp_sum_ = self->demod_kd_sum_ = 0.0;
     self->demod_count_ = 0;
     auto_tuner_ring_buffer_clear(&self->window_err_);
     auto_tuner_ring_buffer_clear(&self->window_delta_);
     auto_tuner_ring_buffer_clear(&self->window_d_delta_);
-    self->prev_delta_ = 0.0;
 }
 
-/* 内部：累积性能指标样本（每控制周期由 auto_tuner_tick() 调用）
- * 输入：航向误差 e (deg)、舵角 δ (deg)
- * P11 整改：启用 ESC 时同步做因果解调累积——每拍计算成本增量 c_k，
- *           经按控制周期 dt 设计的一阶 HPF 去直流后乘以当前扰动载波 sin/cos，
- *           窗末由 auto_tuner_esc_step() 归一化为梯度估计
- * P12 整改：osc_eligible=false 时跳过振荡检测喂入（参考机动期间误差摆动是
- *           指令响应而非闭环振荡）；成本累积与 ESC 解调不受影响。 */
-static inline void auto_tuner_accumulate(auto_tuner_t* self, double e, double delta,
-                                         bool osc_eligible) {
+/* 初次/重新建立基线以及阶段切换均丢弃旧梯度和载波因果关系。 */
+static inline void auto_tuner_rebase_esc(auto_tuner_t* self) {
+    auto_tuner_clear_window_(self);
+    self->grad_kp_ = self->grad_kd_ = 0.0;
+    self->prev_delta_ = 0.0;
+    self->carrier_applied_ = false;
+}
+
+/* 同一成本定义、真实 dt；phase 必须来自已经施加的上一控制区间。 */
+static inline void auto_tuner_accumulate_dt_(auto_tuner_t* self, double e, double delta,
+                                              bool osc_eligible, double dt,
+                                              bool demodulate, double phase) {
     const double ddelta = delta - self->prev_delta_;
-    /* 本拍在窗口内的时刻（ITAE 时间权重） */
-    const double t = (double)auto_tuner_ring_buffer_size(&self->window_err_) * self->p_.dt;
-    double c, alphaH;
+    const double c = (self->window_elapsed_sec_ * fabs(e) + self->p_.wU * fabs(delta)
+                    + self->p_.wDu * fabs(ddelta)) * dt;
+    double alphaH;
+    if (!isfinite(e) || !isfinite(delta) || !isfinite(dt) || dt <= 0.0 ||
+        !isfinite(c) || !isfinite(self->window_j_ + c) ||
+        !isfinite(self->window_elapsed_sec_ + dt)) return;
     auto_tuner_ring_buffer_push(&self->window_err_, fabs(e));
     auto_tuner_ring_buffer_push(&self->window_delta_, fabs(delta));
     auto_tuner_ring_buffer_push(&self->window_d_delta_, fabs(ddelta));
     self->prev_delta_ = delta;
-    /* P4：振荡检测器同步累积原始误差（带符号） */
-    if (osc_eligible) oscillation_detector_update(&self->osc_detector_, e, self->p_.dt);
-
-    if (!self->enabled_) return;
-    /* 本拍成本增量（与 auto_tuner_compute_j 的被积函数一致） */
-    c = (t * fabs(e) + self->p_.wU * fabs(delta)
-       + self->p_.wDu * fabs(ddelta)) * self->p_.dt;
-    /* 一阶高通（后向欧拉离散，α 按真实采样周期 dt 计算）去除直流/慢漂 */
-    alphaH = self->p_.escHPFtau / (self->p_.escHPFtau + self->p_.dt);
+    self->window_j_ += c;
+    self->window_elapsed_sec_ += dt;
+    ++self->window_sample_count_;
+    if (self->win_counter_ < UINT32_MAX) ++self->win_counter_;
+    if (osc_eligible) oscillation_detector_update(&self->osc_detector_, e, dt);
+    if (!demodulate) return;
+    alphaH = self->p_.escHPFtau / (self->p_.escHPFtau + dt);
     self->hpf_y_ = alphaH * (self->hpf_y_ + c - self->hpf_c_prev_);
     self->hpf_c_prev_ = c;
-    /* 因果解调：与 auto_tuner_esc_dither() 本拍施加的载波同相相关 */
-    self->demod_kp_sum_ += self->hpf_y_ * sin(self->esc_phase_);
-    self->demod_kd_sum_ += self->hpf_y_ * cos(self->esc_phase_);
-    ++self->demod_count_;
+    self->demod_kp_sum_ += self->hpf_y_ * sin(phase);
+    self->demod_kd_sum_ += self->hpf_y_ * cos(phase);
+    if (self->demod_count_ < UINT32_MAX) ++self->demod_count_;
 }
 
-/* 内部：层3 ESC 扰动注入（每控制周期一次）—— P11 整改新增
- *   经典摄动 ESC 要求在测量窗口内把 a·sin(ωt) 叠加到被调参数上，
- *   否则增益恒定，窗末"梯度"没有因果来源。
- *   Kp 用 sin 载波、Kd 用 cos 载波（正交，便于双参数同时解调）。 */
+/* 调试兼容原语：可单独激励，使用名义周期及显式当前相位。
+ * 正常 tick 通过上面的共享实现传真实 dt 与实际已施加载波相位。 */
+static inline void auto_tuner_accumulate(auto_tuner_t* self, double e, double delta,
+                                         bool osc_eligible) {
+    auto_tuner_accumulate_dt_(self, e, delta, osc_eligible, self->p_.dt,
+                              self->enabled_, self->esc_phase_);
+}
+
+static inline void auto_tuner_esc_dither_dt_(auto_tuner_t* self, double* Kp, double* Kd,
+                                             double dt) {
+    if (!self->enabled_) return;
+    self->applied_phase_ = self->esc_phase_;
+    *Kp *= 1.0 + self->p_.escAmp * sin(self->applied_phase_);
+    *Kd *= 1.0 + self->p_.escAmp * cos(self->applied_phase_);
+    self->applied_kp_ = *Kp; self->applied_kd_ = *Kd;
+    self->carrier_applied_ = true;
+    self->esc_phase_ = fmod(self->esc_phase_ + self->p_.escFreq * dt, 2.0 * AR_PI);
+}
+
 static inline void auto_tuner_esc_dither(auto_tuner_t* self, double* Kp, double* Kd) {
-    if (!self->enabled_) return;
-    *Kp *= 1.0 + self->p_.escAmp * sin(self->esc_phase_);
-    *Kd *= 1.0 + self->p_.escAmp * cos(self->esc_phase_);
-    self->esc_phase_ += self->p_.escFreq * self->p_.dt;  /* 载波相位按控制周期推进 */
-    if (self->esc_phase_ > 2.0 * AR_PI) self->esc_phase_ -= 2.0 * AR_PI;
+    auto_tuner_esc_dither_dt_(self, Kp, Kd, self->p_.dt);
 }
 
-/* 内部：层3 ESC 窗口结算（每评估窗口一次）
- *   每拍解调累积量 → 归一化梯度 → LPF（按窗口周期取系数）→ 积分器 + 幅值约束
- *   P2 整改：用标准 ESC 替代朴素 dJ·sin 相关
- *   P11 整改：梯度改为来自 auto_tuner_accumulate() 的每拍因果解调；旧实现把按 dt 设计的
- *            HPF/LPF 用在每 windowSec 才来一个的样本上，梯度被衰减 2~3 个量级 */
+/* 正常路径仅结算完整有效窗；调试原语允许显式结算当前的部分窗口。 */
 static inline void auto_tuner_esc_step(auto_tuner_t* self, double* Kp, double* Kd) {
-    double gKp = 0.0, gKd = 0.0;
-    double alphaL, newKp, newKd;
+    double gKp = 0.0, gKd = 0.0, alphaL, newKp, newKd;
+    const double duration = self->window_elapsed_sec_ > 0.0
+                          ? self->window_elapsed_sec_ : self->p_.windowSec;
     if (!self->enabled_) return;
-
     self->last_j_ = auto_tuner_compute_j(self);
-    /* 解调累积量归一化：ĝ = 2·Σ(y·载波)/(a·N) ≈ ∂J/∂(增益相对摄动) */
+    self->last_window_sec_ = self->window_elapsed_sec_;
+    self->last_window_samples_ = self->window_sample_count_;
     if (self->demod_count_ > 0 && self->p_.escAmp > 0.0) {
-        const double norm = 2.0 / (self->p_.escAmp * (double)self->demod_count_);
+        /* 固定 dt 时等于旧的 2/(a*N)；变周期时以真实窗口时长归一化。 */
+        const double norm = 2.0 * self->p_.dt / (self->p_.escAmp * duration);
         gKp = self->demod_kp_sum_ * norm;
         gKd = self->demod_kd_sum_ * norm;
     }
-    /* LPF 平滑梯度估计：输入每 windowSec 到达一次，系数按 windowSec 计算 */
-    alphaL = self->p_.windowSec / (self->p_.escLPFtau + self->p_.windowSec);
+    alphaL = duration / (self->p_.escLPFtau + duration);
     self->grad_kp_ = (1.0 - alphaL) * self->grad_kp_ + alphaL * gKp;
     self->grad_kd_ = (1.0 - alphaL) * self->grad_kd_ + alphaL * gKd;
-    /* 梯度下降（积分器）+ 更新幅值约束；增益不为负 */
-    newKp = *Kp - self->p_.escStep * self->grad_kp_;
-    newKd = *Kd - self->p_.escStep * self->grad_kd_;
-    newKp = auto_tuner_clamp_update(self, newKp, *Kp);
-    newKd = auto_tuner_clamp_update(self, newKd, *Kd);
+    newKp = auto_tuner_clamp_update(self, *Kp - self->p_.escStep * self->grad_kp_, *Kp);
+    newKd = auto_tuner_clamp_update(self, *Kd - self->p_.escStep * self->grad_kd_, *Kd);
     *Kp = newKp > 0.0 ? newKp : 0.0;
     *Kd = newKd > 0.0 ? newKd : 0.0;
-    /* 窗口结算：清空本窗样本与解调累积，下一窗从零开始（非重叠窗） */
-    auto_tuner_ring_buffer_clear(&self->window_err_);
-    auto_tuner_ring_buffer_clear(&self->window_delta_);
-    auto_tuner_ring_buffer_clear(&self->window_d_delta_);
-    self->hpf_c_prev_ = 0.0;
-    self->hpf_y_ = 0.0;
-    self->demod_kp_sum_ = 0.0;
-    self->demod_kd_sum_ = 0.0;
-    self->demod_count_ = 0;
+    auto_tuner_clear_window_(self);
+}
+
+/* 矩形包络保守覆盖整个 sin/cos 周期，不能只检查中心后任意加扰动。 */
+static inline bool auto_tuner_envelope_check(const auto_tuner_t* self,
+                                              double K, double T, double Kp, double Kd,
+                                              double osc_amp) {
+    const double a = self->p_.escAmp;
+    return isfinite(a) && a >= 0.0 && a < 1.0 &&
+        auto_tuner_stability_check(self, K, T, Kp, Kd, osc_amp) &&
+        auto_tuner_stability_check(self, K, T, Kp * (1.0 + a), Kd * (1.0 - a), osc_amp);
 }
 
 /* 内部：R1 评估并应用辨识估计——tick 周期路径与 establish_baseline 一次性路径的共享实现
  * drift_gate=true 时执行 P12 漂移检查（漂移在阈值内交给 ESC 连续调参，不动基线）
- * force_rebase=true 时恒重锚；否则仅在"重基线"（已有旧基线）时重锚 */
+ * 初次与后续基线都必须重锚；force_rebase 形参保留源接口兼容 */
 static inline bool auto_tuner_apply_estimate(auto_tuner_t* self, double K, double T,
                                              double osc_amp, bool drift_gate, bool force_rebase) {
     double Kp2, Kd2;
-    bool rebaseline;
+    (void)force_rebase;  /* 初次与后续基线现在都必须重锚。 */
     if (drift_gate && self->baseline_established_) {
         const double absBaseK = fabs(self->base_k_);
         const double absBaseT = fabs(self->base_t_);
@@ -533,86 +559,161 @@ static inline bool auto_tuner_apply_estimate(auto_tuner_t* self, double K, doubl
         return false;  /* P6 */
     if (!auto_tuner_stability_check(self, K, T, Kp2, Kd2, osc_amp))
         return false;  /* P4/§3.10.7 */
-    rebaseline = self->baseline_established_;
     auto_tuner_set_baseline(self, Kp2, Kd2);
     self->baseline_established_ = true;
     self->cur_kp_ = Kp2; self->cur_kd_ = Kd2;
     self->base_k_ = K; self->base_t_ = T;  /* P12：记录本次基线对应的 K/T 估计（漂移判据基准） */
-    if (force_rebase || rebaseline) {
-        /* P12：显式重基线——ESC 积分器清零重锚（旧梯度围绕旧增益旧模型测得，
-         *      不得施加到新基线），窗口节拍重对齐 */
-        auto_tuner_rebase_esc(self);
-        self->win_counter_ = 0;
-    }
+    auto_tuner_rebase_esc(self);
     return true;
 }
 
 /* 内部：ESC 窗口结算（原 autopilot_core 的 escTrigger，R1 内收）：
  * 仅在启用且基线已建立时执行；稳定性检查不通过则回退基线 */
 static inline void auto_tuner_settle_window(auto_tuner_t* self, const id_snapshot_t* id) {
-    double Kp, Kd, Khat, That;
-    if (!self->enabled_ || !self->baseline_established_) return;
+    double Kp, Kd;
+    if (!self->enabled_ || !self->baseline_established_ || self->window_sample_count_ == 0) return;
     Kp = self->cur_kp_; Kd = self->cur_kd_;
     auto_tuner_esc_step(self, &Kp, &Kd);
-    Khat = id->valid ? id->K : 0.0;
-    That = id->valid ? id->T : 0.0;
-    if (Khat > 0.0 && That > 0.0 &&
-        auto_tuner_stability_check(self, Khat, That, Kp, Kd,
-                                   oscillation_detector_amplitude(&self->osc_detector_))) {
-        self->cur_kp_ = Kp; self->cur_kd_ = Kd;  /* 接受 ESC 更新（P11：持久化） */
+    ++self->settled_windows_;
+    if (id->valid && auto_tuner_envelope_check(self, id->K, id->T, Kp, Kd,
+                                              oscillation_detector_amplitude(&self->osc_detector_))) {
+        self->cur_kp_ = Kp; self->cur_kd_ = Kd;
+        ++self->accepted_windows_;
         return;
     }
-    auto_tuner_revert(self, &self->cur_kp_, &self->cur_kd_);  /* 回退基线 */
+    ++self->reverted_windows_;
+    auto_tuner_revert(self, &self->cur_kp_, &self->cur_kd_);
+    auto_tuner_rebase_esc(self);
+    /* 回退基线只是候选值；最终输出仍须按本拍模型检查，不能假定旧基线安全。 */
 }
 
-/* ==================== 对外动作接口（R1 深化后仅 3 个） ==================== */
+static inline void auto_tuner_freeze_(auto_tuner_t* self, esc_freeze_reason_t reason) {
+    if (self->esc_active_ || self->carrier_applied_ || self->window_sample_count_ > 0 ||
+        self->grad_kp_ != 0.0 || self->grad_kd_ != 0.0) auto_tuner_rebase_esc(self);
+    self->esc_active_ = false;
+    self->freeze_reason_ = reason;
+}
 
-/* 每拍：给出本拍应施加的增益。内部依次完成：
- *   速度门控 → 基线未建立时跟随调度值 → 辨识评估（漂移检查+极点配置+稳定门）
- *   → 性能样本累积（含振荡检测门控与 ESC 因果解调）→ ESC 窗口结算（稳定门+回退）
- *   → ESC 扰动注入 → 返回增益 */
+/* 暂停保留模型/中心/累计结算统计，清除整个测量阶段。 */
+static inline void auto_tuner_suspend(auto_tuner_t* self) {
+    self->enabled_ = false;
+    auto_tuner_rebase_esc(self);
+    self->esc_active_ = false;
+    self->freeze_reason_ = ESC_FROZEN_SUSPENDED;
+    oscillation_detector_reset(&self->osc_detector_);
+    self->ref_age_sec_ = 0.0;
+    self->prev_ref_ = NAN;
+}
+
+/* 验证中心并决定整个载波周期是否可以工作；未知模型明确冻结 ESC。 */
+static inline bool auto_tuner_prepare_output_(auto_tuner_t* self, const tuner_input_t* in) {
+    /* 标定调度表与显式停用模式不归 ESC 接管，瞬态辨识不能否决其增益。
+     * 已启用且已建立自主基线后，最新有效模型才是最终稳定门的适用模型。 */
+    const bool known = self->enabled_ && self->baseline_established_ &&
+                       in->id.valid && isfinite(in->id.K) && isfinite(in->id.T) &&
+                       in->id.K > 0.0 && in->id.T > 0.0;
+    const double osc = oscillation_detector_amplitude(&self->osc_detector_);
+    bool finite_center = isfinite(self->cur_kp_) && isfinite(self->cur_kd_) &&
+                         self->cur_kp_ > 0.0 && self->cur_kd_ >= 0.0;
+    if (!finite_center || (known && !auto_tuner_stability_check(self, in->id.K, in->id.T,
+                                                               self->cur_kp_, self->cur_kd_, osc))) {
+        if (known && self->baseline_established_ &&
+            auto_tuner_stability_check(self, in->id.K, in->id.T,
+                                       self->baseline_kp_, self->baseline_kd_, osc)) {
+            self->cur_kp_ = self->baseline_kp_; self->cur_kd_ = self->baseline_kd_;
+        } else if (known && auto_tuner_stability_check(self, in->id.K, in->id.T,
+                                                      in->schedKp, in->schedKd, osc)) {
+            self->cur_kp_ = in->schedKp; self->cur_kd_ = in->schedKd;
+        } else {
+            auto_tuner_freeze_(self, ESC_FROZEN_UNSAFE_CENTER);
+            return false;
+        }
+        auto_tuner_rebase_esc(self);
+    }
+    if (!self->enabled_) auto_tuner_freeze_(self, ESC_FROZEN_HIGH_SPEED);
+    else if (!self->baseline_established_) auto_tuner_freeze_(self, ESC_FROZEN_NO_BASELINE);
+    else if (!known) auto_tuner_freeze_(self, ESC_FROZEN_NO_MODEL);
+    else if (self->p_.escAmp == 0.0 || self->p_.escFreq == 0.0)
+        auto_tuner_freeze_(self, ESC_FROZEN_DISABLED);
+    else if (!auto_tuner_envelope_check(self, in->id.K, in->id.T,
+                                        self->cur_kp_, self->cur_kd_, osc))
+        auto_tuner_freeze_(self, ESC_FROZEN_ENVELOPE);
+    else {
+        self->esc_active_ = true;
+        self->freeze_reason_ = ESC_FREEZE_NONE;
+    }
+    return true;
+}
+
+/* 测量上一控制区间 → 因果解调 → 真实时间完整窗结算 → 产生下一拍载波。 */
 static inline gain_command_t auto_tuner_tick(auto_tuner_t* self, const tuner_input_t* in) {
-    double e, Kp, Kd;
-    uint32_t winBeats;
-    gain_command_t cmd;
-
-    /* 速度门控（§3.10.6，R1 内收：门控阈值是 Params，判定不再依赖调用方） */
-    self->enabled_ = (in->speedKn <= self->p_.highSpeedDeactivateKn);
-
-    /* 基线未建立：当前增益跟随调度名义值（P11：否则 ESC 增益每拍被调度表覆盖） */
-    if (!self->baseline_established_) { self->cur_kp_ = in->schedKp; self->cur_kd_ = in->schedKd; }
-
-    /* 周期辨识评估（P6：仅物理合理才配置；P12：漂移超阈值才显式重基线） */
-    if (self->enabled_ && in->id.excited && in->id.valid) {
-        auto_tuner_apply_estimate(self, in->id.K, in->id.T,
-                                  oscillation_detector_amplitude(&self->osc_detector_),
-                                  true /*driftGate*/, false /*forceRebase*/);
+    gain_command_t cmd = auto_tuner_current_gains(self);
+    double e;
+    const bool was_enabled = self->enabled_;
+    if (!in || !isfinite(in->headingRefDeg) || !isfinite(in->headingDeg) ||
+        !isfinite(in->rudderDeg) || !isfinite(in->speedKn) || !isfinite(in->dt) || in->dt <= 0.0 ||
+        !isfinite(self->p_.windowSec) || self->p_.windowSec <= 0.0 ||
+        !isfinite(self->p_.dt) || self->p_.dt <= 0.0 ||
+        !isfinite(self->p_.escAmp) || self->p_.escAmp < 0.0 || self->p_.escAmp >= 1.0 ||
+        !isfinite(self->p_.escFreq) || self->p_.escFreq < 0.0 ||
+        !isfinite(self->p_.escFreq * in->dt) ||
+        !isfinite(self->p_.escHPFtau) || self->p_.escHPFtau < 0.0 ||
+        !isfinite(self->p_.escLPFtau) || self->p_.escLPFtau < 0.0) {
+        auto_tuner_freeze_(self, ESC_FROZEN_INVALID_INPUT);
+        cmd.valid = false;
+        return cmd;
     }
-
-    /* P12 振荡检测门控（R1 随迁）：参考稳定满 AUTO_TUNER_OSC_REF_SETTLE_SEC 才喂入——
-     * 参考机动期间误差摆动是指令响应而非闭环振荡 */
-    if (in->headingRefDeg != self->prev_ref_) { self->prev_ref_ = in->headingRefDeg; self->ref_age_sec_ = 0.0; }
-    else                                      { self->ref_age_sec_ += in->dt; }
+    self->enabled_ = in->speedKn <= self->p_.highSpeedDeactivateKn;
+    if (was_enabled && !self->enabled_) {
+        auto_tuner_suspend(self);
+        self->freeze_reason_ = ESC_FROZEN_HIGH_SPEED;
+    }
+    if (!self->baseline_established_) {
+        self->cur_kp_ = in->schedKp; self->cur_kd_ = in->schedKd;
+    }
     e = ar_angle_diff_deg(in->headingRefDeg, in->headingDeg);
-    auto_tuner_accumulate(self, e, in->rudderDeg,
-                          self->ref_age_sec_ >= AUTO_TUNER_OSC_REF_SETTLE_SEC);
-
-    /* ESC 窗口结算（R1 内收：窗口拍数按 windowSec/dt 换算，计数器自维护） */
-    if (self->p_.dt > 0.0) {
-        const double wb = self->p_.windowSec / self->p_.dt + 0.5;
-        winBeats = (uint32_t)(1.0 > wb ? 1.0 : wb);
-    } else {
-        winBeats = 3000u;
+    if (self->enabled_) {
+        if (in->headingRefDeg != self->prev_ref_) {
+            self->prev_ref_ = in->headingRefDeg;
+            self->ref_age_sec_ = 0.0;
+            oscillation_detector_reset(&self->osc_detector_);
+        } else self->ref_age_sec_ += in->dt;
+        if (self->ref_age_sec_ >= AUTO_TUNER_OSC_REF_SETTLE_SEC)
+            oscillation_detector_update(&self->osc_detector_, e, in->dt);
+        if (in->id.excited && in->id.valid)
+            auto_tuner_apply_estimate(self, in->id.K, in->id.T,
+                                      oscillation_detector_amplitude(&self->osc_detector_), true, false);
     }
-    if (++self->win_counter_ >= winBeats) {
-        self->win_counter_ = 0;
-        auto_tuner_settle_window(self, &in->id);
+    if (!auto_tuner_prepare_output_(self, in)) {
+        cmd = auto_tuner_current_gains(self);
+        cmd.valid = false;
+        return cmd;
     }
-
-    /* ESC 扰动注入（P11：窗口运行期间实际施加到增益的载波；不持久化） */
-    Kp = self->cur_kp_; Kd = self->cur_kd_;
-    if (self->baseline_established_) auto_tuner_esc_dither(self, &Kp, &Kd);
-    cmd.Kp = Kp; cmd.Kd = Kd;
+    /* 初次载波之前的样本、暂停期间样本不具有本窗因果关系。 */
+    if (self->esc_active_ && self->carrier_applied_) {
+        const uint64_t before = self->window_sample_count_;
+        auto_tuner_accumulate_dt_(self, e, in->rudderDeg, false, in->dt, true, self->applied_phase_);
+        if (self->window_sample_count_ == before) {
+            auto_tuner_freeze_(self, ESC_FROZEN_INVALID_INPUT);
+            cmd.valid = false;
+            return cmd;
+        }
+        /* 仅容忍累计浮点误差；不整除窗口以跨界拍的实际时长结算。 */
+        if (self->window_elapsed_sec_ + 1e-10 * self->p_.windowSec >= self->p_.windowSec)
+            auto_tuner_settle_window(self, &in->id);
+    } else self->prev_delta_ = in->rudderDeg;
+    cmd = auto_tuner_current_gains(self);
+    if (!auto_tuner_prepare_output_(self, in)) {
+        cmd.valid = false;
+        return cmd;
+    }
+    cmd = auto_tuner_current_gains(self);
+    if (self->esc_active_) auto_tuner_esc_dither_dt_(self, &cmd.Kp, &cmd.Kd, in->dt);
+    cmd.valid = isfinite(cmd.Kp) && isfinite(cmd.Kd) && cmd.Kp > 0.0 && cmd.Kd >= 0.0;
+    if (self->enabled_ && self->baseline_established_ && in->id.valid)
+        cmd.valid = cmd.valid && auto_tuner_stability_check(self, in->id.K, in->id.T,
+                          cmd.Kp, cmd.Kd, oscillation_detector_amplitude(&self->osc_detector_));
+    if (!cmd.valid) auto_tuner_freeze_(self, ESC_FROZEN_UNSAFE_CENTER);
     return cmd;
 }
 
@@ -625,15 +726,6 @@ static inline bool auto_tuner_establish_baseline(auto_tuner_t* self, const id_sn
     if (!snap->excited || !snap->valid) return false;
     return auto_tuner_apply_estimate(self, snap->K, snap->T, 0.0,
                                      false /*driftGate*/, true /*forceRebase*/);
-}
-
-/* 模式生命周期钩子（P9 的完整版）：切出自动模式时调用——停用并清空测量状态
- * （窗口/解调累积/HPF/梯度），保留基线增益与基线估计。旧 disable() 只翻标志位，
- * 手动操舵期间的旧测量会混进下一窗口，此处根治。 */
-static inline void auto_tuner_suspend(auto_tuner_t* self) {
-    self->enabled_ = false;
-    auto_tuner_rebase_esc(self);  /* 清测量状态（保留 baseline_kp_/baseline_kd_） */
-    self->win_counter_ = 0;
 }
 
 #ifdef __cplusplus

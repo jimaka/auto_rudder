@@ -11,6 +11,16 @@ target_compile_options(ar_sim PRIVATE
 
 # ar_sim 冒烟测试（依赖修复后的退出码语义：任一 FAIL → 非零退出）
 if(AR_BUILD_TESTS)
+    add_executable(ar_sim_metrics_fixture test_simulation_metrics.c)
+    target_link_libraries(ar_sim_metrics_fixture PRIVATE ar_headers)
+    if(AR_HAVE_LIB_M)
+        target_link_libraries(ar_sim_metrics_fixture PRIVATE m)
+    endif()
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_test(NAME sim_validation_regressions
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/tests/test_simulation_validation.py
+                --sim $<TARGET_FILE:ar_sim> --fixture $<TARGET_FILE:ar_sim_metrics_fixture>)
+    set_tests_properties(sim_validation_regressions PROPERTIES TIMEOUT 120 ENVIRONMENT "MPLBACKEND=Agg")
     add_test(NAME sim_all           COMMAND ar_sim --all)
     add_test(NAME sim_validate      COMMAND ar_sim --validate)
     add_test(NAME sim_ident         COMMAND ar_sim --ident)

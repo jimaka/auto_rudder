@@ -56,6 +56,13 @@ typedef struct {
     double   refAgeSec;              /* 航向参考未变累计时长 */
     /* 实测振荡 */
     double oscAmplitude;             /* 峰-峰幅值估计 (deg) */
+    double elapsedSec, currentJ;      /* 完整当前窗统计，不受诊断缓存容量限制 */
+    uint64_t sampleCount;
+    double lastWindowSec;
+    uint64_t lastWindowSamples;
+    uint64_t settledWindows, acceptedWindows, revertedWindows;
+    bool escActive;                  /* enabled 仅表示速度门；此字段表示实际扰动有效 */
+    esc_freeze_reason_t freezeReason;
 } tuner_debug_snapshot_t;
 
 typedef struct {
@@ -88,6 +95,14 @@ static inline tuner_debug_snapshot_t tuner_debug_api_snapshot_of(const auto_tune
     s.windowSamples = auto_tuner_ring_buffer_size(&tuner->window_err_);
     s.refAgeSec = tuner->ref_age_sec_;
     s.oscAmplitude = oscillation_detector_amplitude(&tuner->osc_detector_);
+    s.elapsedSec = tuner->window_elapsed_sec_; s.currentJ = tuner->window_j_;
+    s.sampleCount = tuner->window_sample_count_;
+    s.lastWindowSec = tuner->last_window_sec_;
+    s.lastWindowSamples = tuner->last_window_samples_;
+    s.settledWindows = tuner->settled_windows_;
+    s.acceptedWindows = tuner->accepted_windows_;
+    s.revertedWindows = tuner->reverted_windows_;
+    s.escActive = tuner->esc_active_; s.freezeReason = tuner->freeze_reason_;
     return s;
 }
 /* 全量快照：一次调用取全部内部状态（遥测打包用） */

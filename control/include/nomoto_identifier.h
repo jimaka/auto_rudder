@@ -94,6 +94,13 @@ static inline const nomoto_identifier_params_t* nomoto_identifier_params(
     return &self->params;
 }
 
+/* 暂停/时钟不可信时保留模型与协方差，恢复首个有效样本只播种时间锚。 */
+static inline void nomoto_identifier_suspend(nomoto_identifier_t* self) {
+    self->first = true;
+    self->elapsed = 0.0;
+    self->excited = false;
+}
+
 /* 输入：舵角 δ (deg)、转向率 r (deg/s)、距上次调用的真实间隔 dtNow (s)
  * 可以任意频率调用；内部累计满 beat_sec 才做一次 RLS 拍（点采样：取拍时刻的样本）
  * 输出：是否本拍 RLS 更新被接受（满足激励条件）；未到期/被拒一律 false */
@@ -102,21 +109,32 @@ static inline bool nomoto_identifier_update(nomoto_identifier_t* self,
     /* P6 整改：入口范围校验，超限丢弃该拍（不污染 θ）
      * P11 整改：被拒绝的拍不再写入 prev_r——否则 NaN/毛刺会成为下一拍差分锚点，
      *           dr=(r-prev_r)/Δt 被污染后经激励门控进入 φ，永久毒化 θ/P */
-    if (!isfinite(delta) || !isfinite(r)) return false;
-    if (fabs(delta) > 35.0 || fabs(r) > 30.0) return false;
-    if (!(dtNow > 0.0)) return false;  /* 非法采样周期丢弃（防除零/时间倒流） */
+    if (!isfinite(dtNow) || dtNow <= 0.0 || !isfinite(self->elapsed + dtNow)) {
+        nomoto_identifier_suspend(self);
+        return false;
+    }
+    /* 坏测量仍经历真实时间，不能把缺失区间压缩成一个正常采样周期。 */
+    self->elapsed += dtNow;
+    if (!isfinite(delta) || !isfinite(r) || fabs(delta) > 35.0 || fabs(r) > 30.0) {
+        self->excited = false;
+        return false;
+    }
+    if (self->first) {
+        self->prev_r = r;
+        self->elapsed = 0.0;
+        self->first = false;
+        self->excited = false;
+        return false;
+    }
 
     /* 自降频：未满一个 RLS 拍间隔只累计时间，不做递推 */
-    self->elapsed += dtNow;
     if (self->elapsed < self->params.beat_sec) return false;
     const double beatDt = self->elapsed;  /* 自测拍长（≈beat_sec，消除调用频率假设） */
     self->elapsed = 0.0;
 
     /* §3.10.3 激励条件：舵角足够大，且转向率或转向加速度足够大
      * （保留 r 过零附近的高 dr 瞬态，否则 T 欠定） */
-    double dr = 0.0;
-    if (self->first) { self->first = false; }
-    else             { dr = (r - self->prev_r) / beatDt; }
+    const double dr = (r - self->prev_r) / beatDt;
     self->excited = (fabs(delta) > self->params.delta_min &&
                      (fabs(r) > self->params.r_min || fabs(dr) > self->params.dr_min));
     if (!self->excited) {

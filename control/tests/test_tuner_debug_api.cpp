@@ -271,4 +271,34 @@ TEST(TunerDebugApi, TickThroughApiMatchesDirectTick) {
     EXPECT_TRUE(tuner_debug_api_snapshot(&api).baselineEstablished);
 }
 
+TEST(TunerDebugApi, CompleteWindowStatisticsAreIndependentOfDiagnosticRing) {
+    auto_tuner_t t;
+    auto_tuner_init(&t);
+    tuner_debug_api_t api;
+    tuner_debug_api_init(&api, &t);
+    ASSERT_TRUE(tuner_debug_api_establish_baseline(&api, K_SHIP, T_SHIP));
+    tuner_debug_api_force_enabled(&api, true);
+    for (int i = 0; i < 6400; ++i) tuner_debug_api_accumulate_once(&api, 1, 0, false);
+    auto s = tuner_debug_api_snapshot(&api);
+    EXPECT_EQ(s.windowSamples, 3000u);
+    EXPECT_EQ(s.sampleCount, 6400u);
+    EXPECT_NEAR(s.elapsedSec, 128, 1e-8);
+    EXPECT_NEAR(s.currentJ, 8190.72, 1e-6);
+    EXPECT_EQ(s.settledWindows, 0u);
+    tuner_debug_api_settle_window_once(&api, true, K_SHIP, T_SHIP);
+    s = tuner_debug_api_snapshot(&api);
+    EXPECT_EQ(s.sampleCount, 0u);
+    EXPECT_DOUBLE_EQ(s.currentJ, 0);
+    EXPECT_EQ(s.lastWindowSamples, 6400u);
+    EXPECT_NEAR(s.lastWindowSec, 128, 1e-8);
+    EXPECT_NEAR(s.lastJ, 8190.72, 1e-6);
+    EXPECT_EQ(s.settledWindows, 1u);
+    EXPECT_EQ(s.acceptedWindows + s.revertedWindows, 1u);
+    tuner_debug_api_suspend(&api);
+    const auto paused = tuner_debug_api_snapshot(&api);
+    EXPECT_EQ(paused.settledWindows, s.settledWindows);
+    EXPECT_FALSE(paused.escActive);
+    EXPECT_EQ(paused.freezeReason, ESC_FROZEN_SUSPENDED);
+}
+
 } // namespace

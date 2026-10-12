@@ -4,6 +4,8 @@
 
 #include <stddef.h>
 #include <string.h>
+#include <stdbool.h>
+#include <math.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -24,6 +26,29 @@ typedef struct {
     gain_point_t table[GAIN_SCHEDULE_MAX_POINTS];
     size_t       count;
 } gain_schedule_t;
+
+/* 同海况按速度严格有序，区间不重叠；允许空表、缺失海况和间隙。 */
+static inline bool gain_schedule_validate_table(const gain_point_t* table, size_t count) {
+    double last_max[4] = {0.0, 0.0, 0.0, 0.0};
+    double last_mid[4] = {0.0, 0.0, 0.0, 0.0};
+    bool seen[4] = {false, false, false, false};
+    if (count > GAIN_SCHEDULE_MAX_POINTS || (count && !table)) return false;
+    for (size_t i = 0; i < count; ++i) {
+        const gain_point_t* p = &table[i];
+        double mid;
+        int sea = p->sea_state;
+        if (!isfinite(p->speed_min) || !isfinite(p->speed_max) ||
+            p->speed_min < 0.0 || p->speed_min >= p->speed_max || sea < 0 || sea > 3 ||
+            !isfinite(p->kp) || p->kp <= 0.0 || !isfinite(p->kd) || p->kd < 0.0)
+            return false;
+        mid = p->speed_min + 0.5 * (p->speed_max - p->speed_min);
+        if (seen[sea] && (p->speed_min < last_max[sea] || mid <= last_mid[sea])) return false;
+        last_max[sea] = p->speed_max;
+        last_mid[sea] = mid;
+        seen[sea] = true;
+    }
+    return true;
+}
 
 // 显式初始化：填入默认分段表
 static inline void gain_schedule_init(gain_schedule_t* self) {
@@ -65,7 +90,7 @@ static inline void gain_schedule_query(const gain_schedule_t* self,
     for (size_t i = 0; i < self->count; ++i) {
         const gain_point_t* pt = &self->table[i];
         if (pt->sea_state != sea_state) continue;
-        const double mid = 0.5 * (pt->speed_min + pt->speed_max);
+        const double mid = pt->speed_min + 0.5 * (pt->speed_max - pt->speed_min);
 
         // 低于最低段中点 → 取首段名义值
         if (prev == NULL) {
@@ -102,14 +127,13 @@ static inline size_t gain_schedule_table_count(const gain_schedule_t* self) {
 }
 
 // P5 配套：允许标定结果或仿真场景替换整表（开发文档 §4.4）
-// n 超过 GAIN_SCHEDULE_MAX_POINTS 时截断（仅保留前 GAIN_SCHEDULE_MAX_POINTS 项）；
-// t 为 NULL 时等效于设置空表（原 C++ vector 接口无此情形，属定长数组 API 的防御约定）。
-static inline void gain_schedule_set_table(gain_schedule_t* self,
+// 非法表返回 false，完整保留旧表；t=NULL,n=0 明确设置空表。
+static inline bool gain_schedule_set_table(gain_schedule_t* self,
                                            const gain_point_t* t, size_t n) {
-    if (t == NULL) { self->count = 0; return; }
-    if (n > GAIN_SCHEDULE_MAX_POINTS) n = GAIN_SCHEDULE_MAX_POINTS;
-    memcpy(self->table, t, n * sizeof(gain_point_t));
+    if (!gain_schedule_validate_table(t, n)) return false;
+    if (n) memmove(self->table, t, n * sizeof(gain_point_t));
     self->count = n;
+    return true;
 }
 
 #ifdef __cplusplus
