@@ -46,9 +46,15 @@ COLS = ["index", "t", "psi", "psiRef", "rudderCmd", "rudderAct", "rate", "error"
 def load_csv(path):
     samples, settles = [], []
     with open(path, newline="") as f:
-        for row in csv.DictReader(f):
-            d = {c: (float(row[c]) if c != "settle" and c != "winIndex" else int(row[c]))
-                 for c in COLS if c in row}
+        reader = csv.DictReader(f)
+        if not reader.fieldnames or any(c not in reader.fieldnames for c in COLS):
+            raise ValueError(f"{path}: 缺少必要的 CSV 列")
+        for number, row in enumerate(reader, 2):
+            try:
+                d = {c: (int(row[c]) if c in ("settle", "winIndex") else float(row[c]))
+                     for c in COLS}
+            except (ValueError, TypeError) as exc:
+                raise ValueError(f"{path}:{number}: 无效的采样行") from exc
             (settles if d["settle"] else samples).append(d)
     return samples, settles
 
@@ -177,13 +183,24 @@ def main():
     ap.add_argument("--trueT", nargs="+", type=float, help="真值 T 列表（与 CSV 一一对应）")
     args = ap.parse_args()
 
+    if (args.trueK is None) != (args.trueT is None):
+        ap.error("--trueK 与 --trueT 必须成对给出")
+    if args.trueK is not None:
+        if len(args.trueK) != len(args.trueT):
+            ap.error("--trueK 与 --trueT 数量必须一致")
+        if len(args.trueK) < len(args.csv):
+            ap.error(f"--trueK/--trueT 数量（{len(args.trueK)}）少于 CSV 文件数（{len(args.csv)}）")
+
     outdir = Path(args.outdir)
     outdir.mkdir(parents=True, exist_ok=True)
     for i, path in enumerate(args.csv):
         p = Path(path)
         if not p.exists():
             sys.exit(f"CSV 不存在: {p}")
-        samples, settles = load_csv(p)
+        try:
+            samples, settles = load_csv(p)
+        except ValueError as exc:
+            sys.exit(f"INVALID: {exc}")
         kt, tt = true_from_name(p, args.trueK, args.trueT, i)
         label = p.stem.replace("tune_convergence_", "")
         stem = p.stem

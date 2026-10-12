@@ -158,7 +158,7 @@
 | 默认构造（填默认表） | `gain_schedule_init(&g)` | |
 | `query(speed, sea, Kp&, Kd&)` | `gain_schedule_query(&g, speed, sea, &kp, &kd)` | 引用出参改指针 |
 | `table()` | `gain_schedule_table(&g)` + `gain_schedule_table_count(&g)` | |
-| `setTable(vector)` | `gain_schedule_set_table(&g, pts, n)` | 超出 32 项截断 |
+| `setTable(vector)` | `gain_schedule_set_table(&g, pts, n)` | 非法表（含超出 32 项）拒绝并返回 false，保留旧表 |
 
 ### 4.4 nomoto_identifier
 

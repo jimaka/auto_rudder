@@ -175,7 +175,7 @@ static inline double pd_controller_reject_input_(pd_controller_t* self) {
     return self->prev_out_;
 }
 
-/* 用实际舵角初始化舵速限幅基准（上电/切模式时调用，避免从 0 爬升产生跳变） */
+/* 用实际舵角初始化舵速限幅基准（上电/切模式/故障恢复时调用，避免从 0 爬升产生跳变） */
 static inline void pd_controller_init_baseline(pd_controller_t* self, double rudder_act) {
     if (!isfinite(rudder_act)) {
         (void)pd_controller_reject_input_(self);

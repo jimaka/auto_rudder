@@ -218,3 +218,35 @@ TEST(GainSchedule, NonFiniteSpeedsReturnFiniteGains) {
     EXPECT_TRUE(std::isfinite(Kp));
     EXPECT_TRUE(std::isfinite(Kd));
 }
+
+TEST(GainSchedule, TinySpanTableStillInterpolates) {
+    // validate 不设最小间距，span=1e-10 的合法微跨度表也必须按中点锚定插值，
+    // 不得被除零防御吞成阶跃（回归：阈值曾误用 1e-9，使 v=1e-10 处 f=0 → Kp=2.0）
+    gain_schedule_t sched;
+    gain_schedule_init(&sched);
+    const gain_point_t t[] = {
+        {0.0,   1e-10, 0, 2.0, 0.8},
+        {1e-10, 2e-10, 0, 1.0, 0.4},
+    };
+    ASSERT_TRUE(gain_schedule_set_table(&sched, t, 2));
+    double Kp, Kd;
+    gain_schedule_query(&sched, 1e-10, 0, &Kp, &Kd);  // 两中点正中 → f=0.5
+    EXPECT_NEAR(Kp, 1.5, 1e-12);
+    EXPECT_NEAR(Kd, 0.6, 1e-12);
+    gain_schedule_query(&sched, 1.6e-10, 0, &Kp, &Kd);  // 过第二中点 → 末段名义值
+    EXPECT_DOUBLE_EQ(Kp, 1.0);
+    EXPECT_DOUBLE_EQ(Kd, 0.4);
+}
+
+TEST(GainSchedule, TableAccessorsExposeLiveTable) {
+    gain_schedule_t sched;
+    gain_schedule_init(&sched);
+    EXPECT_EQ(gain_schedule_table(&sched), sched.table);
+    EXPECT_EQ(gain_schedule_table_count(&sched), sched.count);
+    EXPECT_EQ(gain_schedule_table_count(&sched), 14u);
+
+    const gain_point_t t[] = {{0.0, 10.0, 0, 4.0, 2.0}};
+    ASSERT_TRUE(gain_schedule_set_table(&sched, t, 1));
+    EXPECT_EQ(gain_schedule_table_count(&sched), 1u);
+    EXPECT_DOUBLE_EQ(gain_schedule_table(&sched)[0].kp, 4.0);
+}

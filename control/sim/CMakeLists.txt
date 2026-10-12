@@ -16,6 +16,13 @@ if(AR_BUILD_TESTS)
     if(AR_HAVE_LIB_M)
         target_link_libraries(ar_sim_metrics_fixture PRIVATE m)
     endif()
+    add_executable(ar_sim_regressions test_simulator_regressions.c)
+    target_link_libraries(ar_sim_regressions PRIVATE ar_headers)
+    if(AR_HAVE_LIB_M)
+        target_link_libraries(ar_sim_regressions PRIVATE m)
+    endif()
+    add_test(NAME sim_regressions COMMAND ar_sim_regressions)
+    set_tests_properties(sim_regressions PROPERTIES TIMEOUT 120)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
     add_test(NAME sim_validation_regressions
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/tests/test_simulation_validation.py

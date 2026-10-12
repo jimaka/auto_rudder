@@ -12,7 +12,8 @@
  *   1. 本接口只用于调试/标定，不得接入正常航行控制回路——force_gains /
  *      force_baseline 旁路稳定门，正常路径的安全保证全部失效；
  *   2. 除 force_* 系列外，其余方法与其在 tick() 内部的行为逐字一致
- *      （同一内部函数、同一参数），观测结果可代表在线行为；
+ *      （同一内部函数、同一参数；每拍原语的解调相位与在线同因果——取实际
+ *      施加的载波相位，仅时基用名义 p_.dt），观测结果可代表在线行为；
  *   3. 所有方法均无堆分配、无 IO，可在 ECU 上经串行/以太网命令通道驱动。
  *
  * C 移植说明：原 C++ 类 ar::TunerDebugApi → tuner_debug_api_t；
@@ -151,28 +152,47 @@ static inline bool tuner_debug_api_evaluate_estimate(tuner_debug_api_t* self,
 
 /* ==================== ESC 各环节（每拍/窗末原语，单功能） ==================== */
 
-/* 只打一拍载波：对给定增益叠加 sin/cos 摄动并推进相位（等价 escDither） */
-static inline void tuner_debug_api_dither_once(tuner_debug_api_t* self,
+/* 只打一拍载波：对给定增益叠加 sin/cos 摄动并推进相位（等价 escDither）。
+ * 返回是否真正施加：enabled_ 为假时不动作（与在线门控一致），调用方可据此
+ * 区分"执行了"与"被拒绝"。 */
+static inline bool tuner_debug_api_dither_once(tuner_debug_api_t* self,
                                                double* Kp, double* Kd) {
+    if (!self->t->enabled_) return false;
     auto_tuner_esc_dither(self->t, Kp, Kd);
+    return true;
 }
-/* 只喂一拍样本：成本累积 + 振荡检测（门控可选）+ 因果解调（等价 accumulate） */
-static inline void tuner_debug_api_accumulate_once(tuner_debug_api_t* self,
+/* 只喂一拍样本：成本累积 + 振荡检测（门控可选）+ 因果解调（等价 accumulate）。
+ * 解调相位与 tick 同因果：已施加载波后取上一控制区间实际施加的相位
+ * （applied_phase_），否则用当前 esc_phase_；时基用名义 p_.dt。
+ * 返回样本是否入窗（输入非有限或 dt 非法时被丢弃，返回 false）。 */
+static inline bool tuner_debug_api_accumulate_once(tuner_debug_api_t* self,
                                                    double e, double delta, bool oscEligible) {
-    auto_tuner_accumulate(self->t, e, delta, oscEligible);
+    const uint64_t before = self->t->window_sample_count_;
+    auto_tuner_accumulate_dt_(self->t, e, delta, oscEligible, self->t->p_.dt,
+                              self->t->enabled_,
+                              self->t->carrier_applied_ ? self->t->applied_phase_
+                                                        : self->t->esc_phase_);
+    return self->t->window_sample_count_ != before;
 }
-/* 只做一次窗末梯度结算：归一化 → LPF → 梯度下降 → 限幅 → 清窗（等价 escStep） */
-static inline void tuner_debug_api_esc_step_once(tuner_debug_api_t* self,
+/* 只做一次窗末梯度结算：归一化 → LPF → 梯度下降 → 限幅 → 清窗（等价 escStep）。
+ * 返回是否真正执行（enabled_ 为假时不动作）。 */
+static inline bool tuner_debug_api_esc_step_once(tuner_debug_api_t* self,
                                                  double* Kp, double* Kd) {
+    if (!self->t->enabled_) return false;
     auto_tuner_esc_step(self->t, Kp, Kd);
+    return true;
 }
 /* 只做一次窗末裁决：escStep → 稳定门 → 接受/回退（等价 settleWindow_，
- * 即 tick() 每 3000 拍自动执行的那一步；辨识估计由调用方给，便于注入测试值） */
-static inline void tuner_debug_api_settle_window_once(tuner_debug_api_t* self,
+ * 即 tick() 每 3000 拍自动执行的那一步；辨识估计由调用方给，便于注入测试值）。
+ * 返回裁决是否执行（未启用 / 无基线 / 空窗口时不动作，返回 false）；
+ * 接受还是回退由快照的 acceptedWindows/revertedWindows 增量区分。 */
+static inline bool tuner_debug_api_settle_window_once(tuner_debug_api_t* self,
                                                       bool idValid, double K, double T) {
     id_snapshot_t id;
+    const uint64_t before = self->t->settled_windows_;
     id.excited = idValid; id.valid = idValid; id.K = K; id.T = T;
     auto_tuner_settle_window(self->t, &id);
+    return self->t->settled_windows_ != before;
 }
 /* 只算一次更新限幅（无状态） */
 static inline double tuner_debug_api_clamp_update(const tuner_debug_api_t* self,
@@ -230,13 +250,16 @@ static inline void tuner_debug_api_force_gains(tuner_debug_api_t* self, double K
     self->t->cur_kp_ = Kp; self->t->cur_kd_ = Kd;
 }
 /* 直接改写基线并置基线标志——旁路极点配置与稳定门，仅人工标定注入用。
- * 注意：不记录 base_k_/base_t_（保持 0），此后 driftGate=true 的漂移判据会
- * 把任何 K/T 都视为超阈值漂移（分母走 floor），即下一次评估恒重基线——
- * 这是保守的安全方向，但调用方应知情。 */
+ * 与 establish_baseline 一致同步重锚 ESC（清窗口/解调/载波因果），避免跨注入点
+ * 采集的旧测量污染紧随其后的在线窗末结算。
+ * 注意：不更新 base_k_/base_t_——漂移锚点保持既有值；仅在全新调参器上才为 0，
+ * 此时 driftGate=true 的漂移判据会把任何 K/T 都视为超阈值漂移（分母走 floor），
+ * 即下一次评估恒重基线——这是保守的安全方向，但调用方应知情。 */
 static inline void tuner_debug_api_force_baseline(tuner_debug_api_t* self, double Kp, double Kd) {
     auto_tuner_set_baseline(self->t, Kp, Kd);
     self->t->cur_kp_ = Kp; self->t->cur_kd_ = Kd;
     self->t->baseline_established_ = true;
+    auto_tuner_rebase_esc(self->t);
 }
 /* 直接改写载波相位（载波同步试验用） */
 static inline void tuner_debug_api_force_esc_phase(tuner_debug_api_t* self, double phase) {

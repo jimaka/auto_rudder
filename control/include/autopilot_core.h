@@ -273,7 +273,7 @@ static inline autopilot_output_t autopilot_core_step_checked(autopilot_core_t* s
             return autopilot_core_reject_(self, AP_CONTROL_PD_ERROR);
         if (self->recovery_pending_) {
             pd_controller_reset(&self->pd_);
-            pd_controller_init_baseline(&self->pd_, self->last_rudder_cmd_);
+            pd_controller_init_baseline(&self->pd_, s->rudderDeg);
             /* 保留辨识模型与调参基线，丢弃跨故障间隔的采样/微分历史。 */
             nomoto_identifier_suspend(&self->identifier_);
             auto_tuner_suspend(&self->tuner_);

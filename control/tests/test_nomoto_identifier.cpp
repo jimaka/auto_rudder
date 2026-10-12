@@ -117,9 +117,7 @@ TEST(NomotoIdentifier, RecoversAfterNaNInput) {
 }
 
 TEST(NomotoIdentifier, InvalidWhenOutOfRange) {
-    nomoto_identifier_t id;
-    nomoto_identifier_init(&id);
-    // 通过反射式：先正常辨识一个合理值，验证 valid()=true
+    // 先正常辨识一个合理值，验证 valid()=true
     nomoto_identifier_params_t p = nomoto_identifier_default_params();
     p.lambda = 0.98; p.p0 = 1.0; p.r_min = 0.1; p.delta_min = 2.0;
     nomoto_identifier_t id2;
@@ -135,6 +133,107 @@ TEST(NomotoIdentifier, InvalidWhenOutOfRange) {
         if (++cnt >= hold[phase]) { cnt = 0; phase = 1 - phase; }
     }
     EXPECT_TRUE(nomoto_identifier_valid(&id2));  // K=0.2∈(0,2], T=8∈[1,60]
+
+    // 拒绝分支：直接构造 θ（物理量 K=θ0/d_scale、T=θ1/dr_scale）
+    const double NaN = std::numeric_limits<double>::quiet_NaN();
+    nomoto_identifier_t bad;
+    nomoto_identifier_init(&bad);
+    const double ds = bad.params.d_scale, drs = bad.params.dr_scale;
+    bad.theta[0] = 0.0;       bad.theta[1] = 8.0 * drs;   // K=0（≤0 拒绝）
+    EXPECT_FALSE(nomoto_identifier_valid(&bad));
+    bad.theta[0] = -0.1 * ds;                             // K<0
+    EXPECT_FALSE(nomoto_identifier_valid(&bad));
+    bad.theta[0] = 2.1 * ds;                              // K>2
+    EXPECT_FALSE(nomoto_identifier_valid(&bad));
+    bad.theta[0] = 0.2 * ds;  bad.theta[1] = 0.5 * drs;   // T<1
+    EXPECT_FALSE(nomoto_identifier_valid(&bad));
+    bad.theta[1] = 61.0 * drs;                            // T>60
+    EXPECT_FALSE(nomoto_identifier_valid(&bad));
+    bad.theta[1] = 8.0 * drs; bad.theta[0] = NaN;         // K 非有限
+    EXPECT_FALSE(nomoto_identifier_valid(&bad));
+    bad.theta[0] = 0.2 * ds;  bad.theta[1] = NaN;         // T 非有限
+    EXPECT_FALSE(nomoto_identifier_valid(&bad));
+    // 边界含端点：K=2、T∈{1,60} 仍 valid
+    bad.theta[0] = 2.0 * ds;  bad.theta[1] = 1.0 * drs;
+    EXPECT_TRUE(nomoto_identifier_valid(&bad));
+    bad.theta[1] = 60.0 * drs;
+    EXPECT_TRUE(nomoto_identifier_valid(&bad));
+}
+
+// 参数入口校验：合法设置生效（按约定 reset），非法拒绝并保持原值。
+// 修复前 set_params/init_params 盲收，λ=0（1/λ=inf）、d_scale=0（φ=inf）
+// 会使 θ/P 在若干拍内退化为 NaN 且不可恢复。
+TEST(NomotoIdentifier, SetParamsAcceptsValidRejectsInvalid) {
+    nomoto_identifier_t id;
+    nomoto_identifier_init(&id);
+    nomoto_identifier_params_t p = nomoto_identifier_default_params();
+    p.lambda = 0.95; p.beat_sec = 0.5; p.delta_min = 2.0; p.r_min = 0.3;
+    p.dr_min = 0.1; p.p0 = 2.0; p.d_scale = 30.0; p.dr_scale = 2.0;
+    // 合法：set_params 直通生效并按新参数 reset
+    nomoto_identifier_update(&id, 10, 1, 1);
+    nomoto_identifier_update(&id, 10, 2, 1);
+    ASSERT_NE(id.theta[0], 0.0);
+    nomoto_identifier_set_params(&id, &p);
+    const nomoto_identifier_params_t* got = nomoto_identifier_params(&id);
+    EXPECT_DOUBLE_EQ(got->lambda, 0.95);
+    EXPECT_DOUBLE_EQ(got->beat_sec, 0.5);
+    EXPECT_DOUBLE_EQ(got->p0, 2.0);
+    EXPECT_DOUBLE_EQ(got->d_scale, 30.0);
+    EXPECT_DOUBLE_EQ(id.theta[0], 0.0);
+    EXPECT_DOUBLE_EQ(id.P[0][0], 2.0);
+    EXPECT_TRUE(id.first);
+    // 合法：try_set_params 返回 true（λ=1.0 为合法边界）
+    nomoto_identifier_params_t edge = p;
+    edge.lambda = 1.0;
+    EXPECT_TRUE(nomoto_identifier_try_set_params(&id, &edge));
+    EXPECT_DOUBLE_EQ(nomoto_identifier_params(&id)->lambda, 1.0);
+    EXPECT_TRUE(nomoto_identifier_try_set_params(&id, &p));
+
+    // 非法逐项：try_set_params 返回 false，原配置与状态保持不变
+    const double badLambda[] = {0.0, -0.5, 1.5,
+                                std::numeric_limits<double>::quiet_NaN(),
+                                std::numeric_limits<double>::infinity()};
+    for (double v : badLambda) {
+        nomoto_identifier_params_t b = p;
+        b.lambda = v;
+        EXPECT_FALSE(nomoto_identifier_try_set_params(&id, &b));
+        EXPECT_DOUBLE_EQ(nomoto_identifier_params(&id)->lambda, 0.95);
+    }
+    nomoto_identifier_params_t b = p;
+    b.beat_sec = 0.0;
+    EXPECT_FALSE(nomoto_identifier_try_set_params(&id, &b));
+    b.beat_sec = -1.0;
+    EXPECT_FALSE(nomoto_identifier_try_set_params(&id, &b));
+    b = p; b.d_scale = 0.0;
+    EXPECT_FALSE(nomoto_identifier_try_set_params(&id, &b));
+    b = p; b.dr_scale = -1.0;
+    EXPECT_FALSE(nomoto_identifier_try_set_params(&id, &b));
+    b = p; b.p0 = 0.0;
+    EXPECT_FALSE(nomoto_identifier_try_set_params(&id, &b));
+    b = p; b.delta_min = -1.0;
+    EXPECT_FALSE(nomoto_identifier_try_set_params(&id, &b));
+    b = p; b.r_min = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_FALSE(nomoto_identifier_try_set_params(&id, &b));
+    b = p; b.dr_min = std::numeric_limits<double>::infinity();
+    EXPECT_FALSE(nomoto_identifier_try_set_params(&id, &b));
+    // void 直通形式同样拒绝非法参数
+    b = p; b.lambda = 0.0;
+    nomoto_identifier_set_params(&id, &b);
+    EXPECT_DOUBLE_EQ(nomoto_identifier_params(&id)->lambda, 0.95);
+    EXPECT_DOUBLE_EQ(nomoto_identifier_params(&id)->beat_sec, 0.5);
+    EXPECT_DOUBLE_EQ(nomoto_identifier_params(&id)->p0, 2.0);
+    EXPECT_FALSE(nomoto_identifier_try_set_params(&id, nullptr));
+
+    // 非法构造参数回退默认配置，对象完整可用
+    nomoto_identifier_t idf;
+    nomoto_identifier_init_params(&idf, &b);
+    const nomoto_identifier_params_t dfl = nomoto_identifier_default_params();
+    EXPECT_DOUBLE_EQ(nomoto_identifier_params(&idf)->lambda, dfl.lambda);
+    EXPECT_DOUBLE_EQ(nomoto_identifier_params(&idf)->beat_sec, dfl.beat_sec);
+    nomoto_identifier_update(&idf, 25.0, 4.0, 1.0);
+    EXPECT_TRUE(nomoto_identifier_update(&idf, 25.0, 5.0, 1.0));
+    EXPECT_TRUE(std::isfinite(idf.theta[0]));
+    EXPECT_TRUE(std::isfinite(idf.P[0][0]));
 }
 
 TEST(PolePlacement, ReturnsFalseOnDegenerate) {
@@ -216,4 +315,31 @@ TEST(NomotoIdentifier, UntrustedPeriodInvalidatesTimeAnchor) {
         EXPECT_DOUBLE_EQ(id.prev_r, 3);
         for (int i = 0; i < 2; ++i) EXPECT_DOUBLE_EQ(id.theta[i], before.theta[i]);
     }
+}
+
+// N-01 回归：P01/P10 浮点独立递推的 ulp 级舍入差构成反对称分量，不受 φᵀPφ
+// 压制且每拍被 1/λ=1.0204 乘性放大——默认参数 + 本同款激励下第 36970 拍
+// （≈10.3h 连续激励）θ/P 突变为 NaN 且永不自愈（探针实测复现）。
+// 修复后每拍对称化 P + 非有限自检，此处跑原失效点近 3 倍拍数仍须健康收敛。
+TEST(NomotoIdentifier, LongRunCovarianceStaysSymmetricFinite) {
+    nomoto_identifier_t id;
+    nomoto_identifier_init(&id);  // 默认 λ=0.98、beat_sec=1.0，即原失效配置
+    const double K = 0.2, T = 8.0, dt = 1.0;
+    double r = 0.0;
+    int hold[2] = {8, 3}; double dval[2] = {25.0, -25.0};
+    int phase = 0, cnt = 0;
+    for (long k = 0; k < 100000; ++k) {
+        double d = dval[phase];
+        r = nomotoStep(K, T, d, r, dt);
+        nomoto_identifier_update(&id, d, r, dt);
+        if (++cnt >= hold[phase]) { cnt = 0; phase = 1 - phase; }
+    }
+    EXPECT_TRUE(std::isfinite(id.theta[0]));
+    EXPECT_TRUE(std::isfinite(id.theta[1]));
+    EXPECT_TRUE(std::isfinite(id.P[0][0]));
+    EXPECT_TRUE(std::isfinite(id.P[1][1]));
+    EXPECT_DOUBLE_EQ(id.P[0][1], id.P[1][0]);  // 每拍对称化
+    EXPECT_TRUE(nomoto_identifier_valid(&id));
+    EXPECT_NEAR(nomoto_identifier_get_k(&id), K, 0.05);
+    EXPECT_NEAR(nomoto_identifier_get_t(&id), T, 2.0);
 }

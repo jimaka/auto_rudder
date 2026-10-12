@@ -39,6 +39,7 @@ matplotlib.rcParams["axes.unicode_minus"] = False
 
 
 def load_csv(path):
+    """Reject malformed observations instead of silently replacing them with zero."""
     data = {c: [] for c in COLUMNS}
     with open(path, newline="") as f:
         reader = csv.reader(f)
@@ -47,18 +48,28 @@ def load_csv(path):
             raise ValueError(f"{path}: 空 CSV")
         header = [h.strip() for h in header]
         idx_map = {h: i for i, h in enumerate(header)}
-        for row in reader:
-            if not row or len(row) < len(COLUMNS):
+        if any(c not in idx_map for c in COLUMNS):
+            raise ValueError(f"{path}: 缺少必要的 CSV 列")
+        for number, row in enumerate(reader, 2):
+            if not row:
                 continue
-            for c in COLUMNS:
-                if c not in idx_map:
-                    continue
-                v = row[idx_map[c]]
-                try:
+            if len(row) < len(header):
+                raise ValueError(f"{path}:{number}: 采样行缺列")
+            try:
+                for c in COLUMNS:
+                    v = row[idx_map[c]]
                     data[c].append(int(float(v)) if c == "mode" else float(v))
-                except ValueError:
-                    data[c].append(0.0)
+            except ValueError as exc:
+                raise ValueError(f"{path}:{number}: 无效的采样行") from exc
     return {c: np.array(data[c]) for c in COLUMNS}
+
+
+def _peak(arr, floor, absolute=True):
+    """NaN/Inf 不参与坐标范围计算；全列非有限时退回 floor。"""
+    values = arr[np.isfinite(arr)]
+    if absolute:
+        values = np.abs(values)
+    return max(float(values.max()) if values.size else 0.0, floor)
 
 
 def pick_writer(out_path):
@@ -96,7 +107,7 @@ def animate(data, out_path, fps=30, speed=1.0, polar=False, title=""):
     ax5b = ax5.twinx()
 
     # 预设坐标范围
-    psi_max = max(np.max(np.abs(data["heading"])), np.max(np.abs(data["headingRef"])), 1.0) * 1.1
+    psi_max = max(_peak(data["heading"], 1.0), _peak(data["headingRef"], 1.0)) * 1.1
     ax1.set_ylim(-psi_max, psi_max); ax1.set_ylabel("航向 (°)")
     ax1.set_title(title or "自动舵闭环仿真动画", fontsize=11)
     ax1.grid(alpha=0.3)
@@ -105,7 +116,7 @@ def animate(data, out_path, fps=30, speed=1.0, polar=False, title=""):
     head_dot, = ax1.plot([], [], "o", color="C0", ms=8)
     ax1.legend(loc="upper right", fontsize=8)
 
-    r_max = max(np.max(np.abs(data["rudderCmd"])), np.max(np.abs(data["rudderAct"])), 35.0) * 1.1
+    r_max = max(_peak(data["rudderCmd"], 35.0), _peak(data["rudderAct"], 35.0)) * 1.1
     ax2.set_ylim(-r_max, r_max); ax2.set_ylabel("舵角 (°)")
     ax2.axhline(35, color="r", ls=":", lw=0.8); ax2.axhline(-35, color="r", ls=":", lw=0.8)
     ax2.grid(alpha=0.3)
@@ -113,18 +124,18 @@ def animate(data, out_path, fps=30, speed=1.0, polar=False, title=""):
     line_act, = ax2.plot([], [], "C7", lw=1.0, alpha=0.7, label="δ_act")
     ax2.legend(loc="upper right", fontsize=8)
 
-    rate_max = max(np.max(np.abs(data["rate"])), 0.5) * 1.1
+    rate_max = _peak(data["rate"], 0.5) * 1.1
     ax3.set_ylim(-rate_max, rate_max); ax3.set_ylabel("转首率 (°/s)")
     ax3.grid(alpha=0.3)
     line_rate, = ax3.plot([], [], "C2", lw=1.2)
 
-    err_max = max(np.max(np.abs(data["error"])), 1.0) * 1.1
+    err_max = _peak(data["error"], 1.0) * 1.1
     ax4.set_ylim(-err_max, err_max); ax4.set_ylabel("误差 e (°)")
     ax4.axhline(0, color="k", lw=0.5); ax4.grid(alpha=0.3)
     line_err, = ax4.plot([], [], "C3", lw=1.2)
 
-    kp_max = max(np.max(data["Kp"]), 1.0) * 1.1
-    kd_max = max(np.max(data["Kd"]), 1.0) * 1.1
+    kp_max = _peak(data["Kp"], 1.0, absolute=False) * 1.1
+    kd_max = _peak(data["Kd"], 1.0, absolute=False) * 1.1
     ax5.set_ylim(0, kp_max); ax5b.set_ylim(0, kd_max)
     ax5.set_ylabel("Kp", color="C4"); ax5b.set_ylabel("Kd", color="C5")
     ax5.tick_params(axis="y", labelcolor="C4"); ax5b.tick_params(axis="y", labelcolor="C5")
@@ -140,9 +151,9 @@ def animate(data, out_path, fps=30, speed=1.0, polar=False, title=""):
         ax_polar.set_title("机动轨迹（θ=航向, r=累计转首角）", pad=15)
         polar_line = ax_polar.plot([], [], "C0", lw=1.5)[0]
         polar_dot = ax_polar.plot([], [], "o", color="r", ms=8)[0]
-        # 预设半径范围
+        # 预设半径范围（NaN 航向按 0 增量计，缺口由 matplotlib 画出）
         dpsi_all = np.abs(np.diff(data["heading"], prepend=data["heading"][0]))
-        r_all = np.cumsum(dpsi_all)[idx]
+        r_all = np.cumsum(np.where(np.isfinite(dpsi_all), dpsi_all, 0.0))[idx]
         ax_polar.set_ylim(0, max(r_all[-1], 1.0) * 1.05)
 
     time_text = ax1.text(0.02, 0.92, "", transform=ax1.transAxes, fontsize=10,
@@ -173,9 +184,10 @@ def animate(data, out_path, fps=30, speed=1.0, polar=False, title=""):
         line_kp.set_data(xs, data["Kp"][idx[:i]])
         line_kd.set_data(xs, data["Kd"][idx[:i]])
         if polar:
-            psi = np.deg2rad(data["heading"][idx[:i]])
-            dpsi = np.abs(np.diff(data["heading"][idx[:i]], prepend=data["heading"][idx[0]]))
-            r = np.cumsum(dpsi)
+            seg = data["heading"][idx[:i]]
+            psi = np.deg2rad(seg)
+            dpsi = np.abs(np.diff(seg, prepend=seg[0]))
+            r = np.cumsum(np.where(np.isfinite(dpsi), dpsi, 0.0))
             polar_line.set_data(psi, r)
             polar_dot.set_data([psi[-1]], [r[-1]])
         time_text.set_text(f"t = {t[i-1]:.2f} s")
@@ -201,7 +213,10 @@ def main():
 
     if not Path(args.csv).exists():
         sys.exit(f"CSV 不存在: {args.csv}")
-    data = load_csv(args.csv)
+    try:
+        data = load_csv(args.csv)
+    except ValueError as exc:
+        sys.exit(f"INVALID: {exc}")
     if len(data["t"]) < 2:
         sys.exit("CSV 采样点不足")
 

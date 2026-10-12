@@ -271,6 +271,113 @@ TEST(TunerDebugApi, TickThroughApiMatchesDirectTick) {
     EXPECT_TRUE(tuner_debug_api_snapshot(&api).baselineEstablished);
 }
 
+TEST(TunerDebugApi, ForceBaselineClearsEscMeasurementLikeEstablishBaseline) {
+    auto_tuner_t t;
+    auto_tuner_init(&t);
+    tuner_debug_api_t api;
+    tuner_debug_api_init(&api, &t);
+    ASSERT_TRUE(tuner_debug_api_establish_baseline(&api, K_SHIP, T_SHIP));
+    tuner_debug_api_force_enabled(&api, true);
+    // 弄脏 ESC 测量状态：窗口样本/解调累积/梯度/载波因果
+    for (int i = 0; i < 10; ++i) ASSERT_TRUE(tuner_debug_api_accumulate_once(&api, 1.0, 0.5, true));
+    tuner_debug_api_force_gradient(&api, 1e-3, -2e-3);
+    double kp = 1.6, kd = 8.6;
+    ASSERT_TRUE(tuner_debug_api_dither_once(&api, &kp, &kd));
+    tuner_debug_snapshot_t s = tuner_debug_api_snapshot(&api);
+    ASSERT_EQ(s.windowSamples, 10u);
+    ASSERT_EQ(s.demodCount, 10u);
+    ASSERT_NE(s.gradKp, 0.0);
+    // 人工标定注入：与 establish_baseline 一致，ESC 测量状态必须同步重锚，
+    // 否则跨注入点采集的旧测量会污染紧随其后的在线窗末结算
+    tuner_debug_api_force_baseline(&api, 1.7, 9.0);
+    s = tuner_debug_api_snapshot(&api);
+    EXPECT_TRUE(s.baselineEstablished);
+    EXPECT_DOUBLE_EQ(s.baselineKp, 1.7);
+    EXPECT_DOUBLE_EQ(s.baselineKd, 9.0);
+    EXPECT_DOUBLE_EQ(s.curKp, 1.7);
+    EXPECT_DOUBLE_EQ(s.curKd, 9.0);
+    EXPECT_EQ(s.windowSamples, 0u);
+    EXPECT_EQ(s.sampleCount, 0u);
+    EXPECT_EQ(s.demodCount, 0u);
+    EXPECT_DOUBLE_EQ(s.demodKpSum, 0.0);
+    EXPECT_DOUBLE_EQ(s.demodKdSum, 0.0);
+    EXPECT_DOUBLE_EQ(s.gradKp, 0.0);
+    EXPECT_DOUBLE_EQ(s.gradKd, 0.0);
+    EXPECT_DOUBLE_EQ(s.hpfY, 0.0);
+    // 漂移锚点保持既有模型（不更新 base_k_/base_t_）
+    EXPECT_DOUBLE_EQ(s.baseK, K_SHIP);
+    EXPECT_DOUBLE_EQ(s.baseT, T_SHIP);
+}
+
+TEST(TunerDebugApi, AccumulateOnceDemodPhaseMatchesOnlineTick) {
+    // 在线 tick 用上一控制区间实际施加的载波相位（applied_phase_）解调；
+    // 调试原语必须同因果。同一激励分别走在线 tick 与 dither_once+accumulate_once，
+    // 窗口统计与解调累积应逐位一致（修复前调试侧相位差一拍，累积明显分叉）。
+    auto_tuner_t online, dbg;
+    auto_tuner_init(&online);
+    auto_tuner_init(&dbg);
+    id_snapshot_t snap;
+    snap.excited = true; snap.valid = true; snap.K = K_SHIP; snap.T = T_SHIP;
+    ASSERT_TRUE(auto_tuner_establish_baseline(&online, &snap));
+    tuner_debug_api_t api;
+    tuner_debug_api_init(&api, &dbg);
+    ASSERT_TRUE(tuner_debug_api_establish_baseline(&api, K_SHIP, T_SHIP));
+    tuner_debug_api_force_enabled(&api, true);
+    tuner_input_t in;
+    in.headingRefDeg = 10.0; in.headingDeg = 9.0; in.rudderDeg = 0.0;
+    in.speedKn = 12.0; in.dt = 0.02; in.schedKp = 1.6; in.schedKd = 8.6;
+    in.id.excited = false; in.id.valid = true; in.id.K = K_SHIP; in.id.T = T_SHIP;
+    // 在线第 1 拍尚无已施加载波：不累积，只产生第一拍载波；调试侧用一次
+    // dither_once 对齐这一拍
+    auto_tuner_tick(&online, &in);
+    double kp = 1.6, kd = 8.6;
+    ASSERT_TRUE(tuner_debug_api_dither_once(&api, &kp, &kd));
+    for (int k = 1; k < 200; ++k) {
+        const double h = 9.0 + 0.5 * std::sin(2.0 * 3.14159265358979 * k / 50.0);
+        in.headingDeg = h;
+        auto_tuner_tick(&online, &in);
+        const double e = ar_angle_diff_deg(10.0, h);
+        ASSERT_TRUE(tuner_debug_api_accumulate_once(&api, e, 0.0, false));
+        kp = 1.6; kd = 8.6;
+        ASSERT_TRUE(tuner_debug_api_dither_once(&api, &kp, &kd));
+    }
+    const tuner_debug_snapshot_t so = tuner_debug_api_snapshot_of(&online);
+    const tuner_debug_snapshot_t sd = tuner_debug_api_snapshot(&api);
+    ASSERT_EQ(so.sampleCount, 199u);
+    EXPECT_EQ(so.sampleCount, sd.sampleCount);
+    EXPECT_EQ(so.demodCount, sd.demodCount);
+    EXPECT_DOUBLE_EQ(so.demodKpSum, sd.demodKpSum);
+    EXPECT_DOUBLE_EQ(so.demodKdSum, sd.demodKdSum);
+    EXPECT_DOUBLE_EQ(so.currentJ, sd.currentJ);
+}
+
+TEST(TunerDebugApi, PrimitiveFacadesReportWhetherTheyExecuted) {
+    // 裁决可见性：被拒执行的原语必须返回 false，CLI 据此报 ERR 而非 OK
+    auto_tuner_t t;
+    auto_tuner_init(&t);
+    tuner_debug_api_t api;
+    tuner_debug_api_init(&api, &t);
+    double kp = 1.0, kd = 1.0;
+    // 未启用：dither/step 不动作
+    EXPECT_FALSE(tuner_debug_api_dither_once(&api, &kp, &kd));
+    EXPECT_DOUBLE_EQ(kp, 1.0);
+    EXPECT_DOUBLE_EQ(kd, 1.0);
+    EXPECT_FALSE(tuner_debug_api_esc_step_once(&api, &kp, &kd));
+    // 无基线/空窗口：settle 不结算
+    EXPECT_FALSE(tuner_debug_api_settle_window_once(&api, true, K_SHIP, T_SHIP));
+    EXPECT_EQ(tuner_debug_api_snapshot(&api).settledWindows, 0u);
+    // 非有限样本被丢弃
+    EXPECT_FALSE(tuner_debug_api_accumulate_once(&api, NAN, 0.0, true));
+    EXPECT_EQ(tuner_debug_api_snapshot(&api).sampleCount, 0u);
+    // 门打开后正常执行
+    ASSERT_TRUE(tuner_debug_api_establish_baseline(&api, K_SHIP, T_SHIP));
+    tuner_debug_api_force_enabled(&api, true);
+    EXPECT_TRUE(tuner_debug_api_dither_once(&api, &kp, &kd));
+    EXPECT_TRUE(tuner_debug_api_accumulate_once(&api, 1.0, 0.5, true));
+    EXPECT_TRUE(tuner_debug_api_settle_window_once(&api, true, K_SHIP, T_SHIP));
+    EXPECT_EQ(tuner_debug_api_snapshot(&api).settledWindows, 1u);
+}
+
 TEST(TunerDebugApi, CompleteWindowStatisticsAreIndependentOfDiagnosticRing) {
     auto_tuner_t t;
     auto_tuner_init(&t);

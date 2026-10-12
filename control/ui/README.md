@@ -39,7 +39,7 @@
 |------|-------------|------|
 | **PD** | `pd_controller.h` | Kp, Kd, dMax, ddMax, deadzone, tau, quant, dt |
 | **调度** | `gain_schedule.h` | 调度表（船速/海况 → Kp/Kd），可增删行 |
-| **辨识** | `nomoto_identifier.h` | λ, dt, δ激励, r激励, P0 |
+| **辨识** | `nomoto_identifier.h` | λ, 拍间隔, δ激励, r激励, dr激励, P0 |
 | **优化** | `auto_tuner.h` | ζ, ωn, ESC 参数, 性能权重, 安全约束 |
 
 ### 中部曲线区
@@ -164,8 +164,10 @@ ECU 收到参数后回复确认：
 | 量化 | `pd_controller_params_t.quant` | 0.1 |
 | 周期 | `pd_controller_params_t.dt` | 0.02 |
 | 遗忘因子λ | `nomoto_identifier_params_t.lambda` | 0.98 |
+| 拍间隔 | `nomoto_identifier_params_t.beat_sec` | 1.0 |
 | δ激励 | `nomoto_identifier_params_t.delta_min` | 3 |
 | r激励 | `nomoto_identifier_params_t.r_min` | 0.5 |
+| dr激励 | `nomoto_identifier_params_t.dr_min` | 0.2 |
 | P0 | `nomoto_identifier_params_t.p0` | 1.0 |
 | ζ目标 | `auto_tuner_params_t.zeta` | 0.85 |
 | ωn | `auto_tuner_params_t.wn` | 0.20 |
@@ -181,7 +183,7 @@ ECU 收到参数后回复确认：
 | 高速去激活 | `auto_tuner_params_t.highSpeedDeactivateKn` | 15 |
 | 窗口 | `auto_tuner_params_t.windowSec` | 60 |
 
-> 注：表中为 C 结构体默认值（由各模块 `*_default_params()` 函数返回）；UI 自身的初始值 Kp=1.5、Kd=0.6、P0=1e6 与之不同（见 `debug_ui.html` 中 `State.pd` / `State.id`）。
+> 注：表中为 C 结构体默认值（由各模块 `*_default_params()` 函数返回）；UI 自身的初始值 Kp=1.5、Kd=0.6 与之不同（见 `debug_ui.html` 中 `State.pd`），辨识器初始值已与 C 端对齐。
 
 ---
 

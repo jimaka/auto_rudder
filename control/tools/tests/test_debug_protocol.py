@@ -125,6 +125,94 @@ class DebugProtocolTests(unittest.TestCase):
             self.assertTrue(link.cmd(command).startswith("ERR"))
         self.assertIn("curKp=", link.cmd("status"))
 
+    def test_tick_reports_rejected_gains_as_err(self):
+        # 稳定门否决的增益不得带 OK 前缀（修复前 invalid tick 也打印 OK Kp=...）
+        link = self.actual_link()
+        r = link.cmd("tick 0 0 0 12 0 1.6 8.6")  # dt=0 → 输入非法冻结
+        self.assertTrue(r.startswith("ERR"), r)
+        self.assertIn("freezeReason=7", r)
+        r = link.cmd("tick 10 9 1 12 0.02 9.9 9.9")  # 合法 tick 不受影响
+        self.assertTrue(r.startswith("OK Kp="), r)
+        self.assertIn("valid=1", r)
+        self.assertTrue(link.cmd("baseline 0.2 8").startswith("OK"))
+        self.assertTrue(link.cmd("forcegains 1000 1000").startswith("OK"))
+        r = link.cmd("tick 10 9.5 1 12 0.02 9.9 9.9 0 1 0.2 1")  # 危险中心被门拦下
+        self.assertTrue(r.startswith("ERR"), r)
+        self.assertIn("freezeReason=6", r)
+
+    def test_oversized_line_is_rejected_not_split_into_commands(self):
+        # 超 1023 字节的行必须整条报错丢弃（修复前残余被拆成第二条命令静默执行）。
+        # DebugLink 本地拦截超长命令，这里绕过它直接驱动裸进程。
+        exe = Path(os.environ.get("AR_TUNER_DEBUG_EXE", TOOLS.parent / "build/tools/ar_tuner_debug"))
+        if not exe.is_file():
+            self.skipTest(f"先构建 ar_tuner_debug: {exe}")
+        long_line = "status" + " " * 1100 + "reset"
+        result = subprocess.run([str(exe)],
+                                input="forcegrad 2 3\n" + long_line + "\nstatus\nquit\n",
+                                text=True, capture_output=True, timeout=5, check=True)
+        lines = result.stdout.splitlines()
+        self.assertEqual(len(lines), 3, lines)  # 每条输入行恰好一条响应
+        self.assertTrue(lines[0].startswith("OK"), lines)
+        self.assertTrue(lines[1].startswith("ERR"), lines)
+        self.assertTrue(lines[2].startswith("OK curKp="), lines)
+        fields = dict(kv.split("=", 1) for kv in lines[2].split()[1:] if "=" in kv)
+        self.assertEqual(float(fields["gradKp"]), 2.0)  # 残余 reset 未执行
+        self.assertEqual(float(fields["gradKd"]), 3.0)
+
+    def test_malformed_number_and_extra_tokens_are_rejected(self):
+        link = self.actual_link()
+        self.assertTrue(link.cmd("baseline 0.2 8").startswith("OK"))
+        self.assertTrue(link.cmd("forceenabled 1").startswith("OK"))
+        self.assertTrue(link.cmd("accum 1 0.5 1").startswith("OK"))
+        # 畸形可选参数：报错，而不是静默把缺省 valid=1 写成 0 翻成回退
+        r = link.cmd("settle x")
+        self.assertTrue(r.startswith("ERR"), r)
+        self.assertEqual(link.status()["settledWindows"], 0)
+        self.assertTrue(link.cmd("settle 1 0.2 8").startswith("OK"))  # 合法用法不受影响
+        self.assertEqual(link.status()["settledWindows"], 1)
+        # 尾垃圾 / 十六进制浮点 / 多余 token 一律报错
+        self.assertTrue(link.cmd("clamp 12abc 10").startswith("ERR"))
+        self.assertTrue(link.cmd("setparam zeta 0.9xyz").startswith("ERR"))
+        self.assertTrue(link.cmd("forceenabled 0x1p4").startswith("ERR"))
+        self.assertTrue(link.cmd("status bogus extra tokens").startswith("ERR"))
+        self.assertTrue(link.cmd("forcegains 1 2 3").startswith("ERR"))
+        # 既有合法用法不受误伤
+        self.assertTrue(link.cmd("setparam zeta 0.9").startswith("OK"))
+
+    def test_rejected_primitives_report_err_not_ok(self):
+        link = self.actual_link()
+        # 未启用时 dither/step 不动作、空窗口 settle 不结算：回报拒绝而非 OK
+        self.assertTrue(link.cmd("dither 1 1").startswith("ERR"))
+        self.assertTrue(link.cmd("step 1.6 8.6").startswith("ERR"))
+        self.assertTrue(link.cmd("settle 1 0.2 8").startswith("ERR"))
+        # 非有限样本被丢弃也回报拒绝
+        self.assertTrue(link.cmd("accum nan 0").startswith("ERR"))
+        self.assertEqual(link.status()["sampleCount"], 0)
+        # enabled=0 时合法样本仍入窗（调试原语语义），回报 OK
+        self.assertTrue(link.cmd("baseline 0.2 8").startswith("OK"))
+        self.assertTrue(link.cmd("accum 1 0.5 1").startswith("OK"))
+        self.assertEqual(link.status()["sampleCount"], 1)
+
+    def test_reset_forcebase_forcephase_bypass_commands(self):
+        # 三条 CLI 旁路命令后的 status 字段回归（原无覆盖）
+        link = self.actual_link()
+        self.assertTrue(link.cmd("forcephase 1.5").startswith("OK"))
+        self.assertAlmostEqual(link.status()["phase"], 1.5)
+        self.assertTrue(link.cmd("baseline 0.2 8").startswith("OK"))
+        self.assertTrue(link.cmd("forceenabled 1").startswith("OK"))
+        self.assertTrue(link.cmd("accum 1 0.5 1").startswith("OK"))
+        self.assertTrue(link.cmd("forcegrad 2 3").startswith("OK"))
+        self.assertTrue(link.cmd("forcebase 1.7 9.0").startswith("OK"))
+        s = link.status()
+        self.assertEqual((s["baseKp"], s["baseKd"], s["established"]), (1.7, 9.0, 1))
+        self.assertEqual((s["curKp"], s["curKd"]), (1.7, 9.0))
+        # forcebase 与 establish_baseline 一致重锚 ESC 测量状态（修复前原样保留）
+        self.assertEqual((s["samples"], s["demodN"], s["gradKp"], s["gradKd"]), (0, 0, 0.0, 0.0))
+        self.assertEqual((s["baseK"], s["baseT"]), (0.2, 8.0))  # 漂移锚点保持既有模型
+        self.assertTrue(link.cmd("reset").startswith("OK"))
+        s = link.status()
+        self.assertEqual((s["established"], s["curKp"], s["phase"], s["sampleCount"]), (0, 0.0, 0.0, 0))
+
 
 if __name__ == "__main__":
     unittest.main()

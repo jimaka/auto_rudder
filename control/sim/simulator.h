@@ -17,7 +17,9 @@
  *   C 无默认实参：run_esc/run_tune_convergence 的 legSec、run_ident_trial 的
  *   dz/phiz/cycles 均需调用方显式给出（原默认值 legSec=0.0、dz=20.0、
  *   phiz=20.0、cycles=4）。
- *   注意：simulator_t 内含堆缓冲，初始化后请勿按值复制（浅拷贝会双重释放）。
+ *   注意：simulator_t 内含堆缓冲，初始化后请勿按值复制（浅拷贝会双重释放）；
+ *   各 run* 入口复位植物与辨识器（调参器经 set_tuner_params 复位），
+ *   同一 simulator_t 可连续跑多场独立试验，不带入上一场状态。
  * C99 header-only：全部函数为 static inline。
  */
 #ifndef SIMULATOR_H
@@ -214,6 +216,14 @@ static inline bool simulator_valid_run_(const simulator_t* self, double K, doubl
     return isfinite(kp) && kp > 0.0 && isfinite(kd) && kd >= 0.0;
 }
 
+/* 每场试验入口的公共复位：植物回零位、辨识器清空——复用 simulator_t 时不得把
+ * 上一场的船态或辨识模型带入下一场试验（调参器经 set_tuner_params 复位；
+ * 辨识器无对应自动路径，与 start_identify_trial 的既有做法对齐）。 */
+static inline void simulator_reset_trial_(simulator_t* self) {
+    nomoto_plant_reset(&self->plant, 0.0);
+    nomoto_identifier_reset(&self->ap.identifier_);
+}
+
 /* tStepSec：实际阶跃施加时刻；stepDeg 是参考变化量，允许非零初始参考。
  * 完整采样覆盖 [0,totalSec)，时标为每拍起点。稳态区间为最后 20 秒。
  * 原 errSteady 参数保留作源码兼容，指标改为从完整采样统一计算。 */
@@ -250,9 +260,11 @@ static inline void simulator_compute_metrics(sim_result_t* res, double stepDeg,
         }
         if (row->t + eps < tStepSec) continue;
         if (!haveTarget) {
-            /* 至少包含阶跃前一拍，且记录中的参考变化与场景一致。 */
+            /* 至少包含阶跃前一拍，且记录中的参考变化与场景一致。
+             * ±180° 阶跃的回绕符号有歧义（最短角差恒报 +180），与归一化后的 stepDeg 比较。 */
             if (i == 0 || fabs(row->t - tStepSec) > eps
-                || fabs(ar_angle_diff_deg(row->psiRef, res->samples[i-1].psiRef) - stepDeg) > eps) return;
+                || fabs(ar_angle_diff_deg(row->psiRef, res->samples[i-1].psiRef)
+                        - ar_normalize_angle_deg(stepDeg)) > eps) return;
             target = row->psiRef;
             haveTarget = true;
         }
@@ -305,7 +317,7 @@ static inline sim_result_t simulator_run_step(simulator_t* self, double speedKn,
     }
     autopilot_core_set_mode(&self->ap, AP_MODE_AUTO_HEADING);
     autopilot_core_set_heading_ref(&self->ap, 0.0);
-    nomoto_plant_reset(&self->plant, 0.0);
+    simulator_reset_trial_(self);
 
     /* 用已知 K/T 极点配置增益安装调度表（覆盖全速段与全部海况行，
      * 避免按海况查询无匹配行时回退到默认增益 Kp=1/Kd=0.5） */
@@ -316,7 +328,11 @@ static inline sim_result_t simulator_run_step(simulator_t* self, double speedKn,
                                     {0.0, 100.0, 1, Kp, Kd},
                                     {0.0, 100.0, 2, Kp, Kd},
                                     {0.0, 100.0, 3, Kp, Kd}};
-        gain_schedule_set_table(autopilot_core_schedule_mut(&self->ap), tbl, 4);
+        /* 调度表拒绝非法增益（如 Kd<0）时失败可见，不静默沿用旧表。 */
+        if (!gain_schedule_set_table(autopilot_core_schedule_mut(&self->ap), tbl, 4)) {
+            res.reason = "gain schedule rejected pole placement gains";
+            return res;
+        }
     }
     /* 扰动幅值按场景海况缩放（未启用扰动时无副作用） */
     disturbances_set_sea_state(&self->dist, seaState);
@@ -367,7 +383,7 @@ static inline sim_result_t simulator_run_step(simulator_t* self, double speedKn,
                 sm.rudderCmd = cmd;
                 sm.rudderAct = self->plant.delta_act_;
                 sm.rate = self->plant.r_;
-                sm.err = sm.psiRef - sm.psi;
+                sm.err = ar_angle_diff_deg(sm.psiRef, sm.psi);
                 sm.Kp = pd_controller_params(autopilot_core_pd(&self->ap))->Kp;
                 sm.Kd = pd_controller_params(autopilot_core_pd(&self->ap))->Kd;
                 sm.mode = (int)autopilot_core_mode(&self->ap);
@@ -381,7 +397,7 @@ static inline sim_result_t simulator_run_step(simulator_t* self, double speedKn,
 
             /* 阶跃后稳态段（最后 20 s）收集误差 */
             if (k > totalSteps - (int)(20.0 / self->dt) && k >= stepStep) {
-                const double e = (k >= stepStep ? stepDeg : 0.0) - self->plant.psi_;
+                const double e = ar_angle_diff_deg(k >= stepStep ? stepDeg : 0.0, self->plant.psi_);
                 simulator_double_push_(&errSteady, &errSteadyCount, &errSteadyCap, e);
             }
         }
@@ -444,7 +460,7 @@ static inline ident_result_t simulator_run_ident(simulator_t* self, double K, do
     int k;
     memset(&r, 0, sizeof r);
     if (!simulator_valid_run_(self, K, T, speedKn, totalSec)) return r;
-    self->plant.K = K; self->plant.T = T; nomoto_plant_reset(&self->plant, 0.0);
+    self->plant.K = K; self->plant.T = T; simulator_reset_trial_(self);
     self->lastSamplesCount = 0;
     autopilot_core_set_mode(&self->ap, AP_MODE_MANUAL);  /* 手动注入舵角激励 */
     /* 用极点配置增益保持闭环稳定的同时叠加 Z 形 */
@@ -452,7 +468,8 @@ static inline ident_result_t simulator_run_ident(simulator_t* self, double K, do
         const double Kp = self->wnTarget * self->wnTarget * T / K;
         const double Kd = (2.0 * self->zetaTarget * self->wnTarget * T - 1.0) / K;
         const gain_point_t tbl[] = {{0.0, 100.0, 0, Kp, Kd}};
-        gain_schedule_set_table(autopilot_core_schedule_mut(&self->ap), tbl, 1);
+        /* 调度表拒绝非法增益时失败可见（valid=false），不沿用旧表。 */
+        if (!gain_schedule_set_table(autopilot_core_schedule_mut(&self->ap), tbl, 1)) return r;
     }
     /* 启用自动优化路径让辨识器运行 */
     {
@@ -483,7 +500,7 @@ static inline ident_result_t simulator_run_ident(simulator_t* self, double K, do
             if (k % self->recordEvery == 0) {
                 sample_t sm; sm.t = t; sm.psi = self->plant.psi_;
                 sm.psiRef = zDelta * 5; sm.rudderCmd = cmd; sm.rudderAct = self->plant.delta_act_;
-                sm.rate = self->plant.r_; sm.err = sm.psiRef - self->plant.psi_;
+                sm.rate = self->plant.r_; sm.err = ar_angle_diff_deg(sm.psiRef, self->plant.psi_);
                 sm.Kp = pd_controller_params(autopilot_core_pd(&self->ap))->Kp;
                 sm.Kd = pd_controller_params(autopilot_core_pd(&self->ap))->Kd;
                 sm.mode = (int)autopilot_core_mode(&self->ap);
@@ -543,7 +560,7 @@ static inline esc_result_t simulator_run_esc(simulator_t* self, double K, double
     if (!simulator_valid_run_(self, K, T, speedKn, totalSec)) return r;
     if (legSec <= 0.0) legSec = simulator_auto_leg_sec(self, T);
     if (!simulator_step_count(legSec, self->dt, &checkedLegSteps)) return r;
-    self->plant.K = K; self->plant.T = T; nomoto_plant_reset(&self->plant, 0.0);
+    self->plant.K = K; self->plant.T = T; simulator_reset_trial_(self);
     self->lastSamplesCount = 0;
     autopilot_core_set_mode(&self->ap, AP_MODE_AUTO_HEADING);
     /* 用极点配置增益作调度表基线 */
@@ -551,7 +568,11 @@ static inline esc_result_t simulator_run_esc(simulator_t* self, double K, double
         const double Kp0 = self->wnTarget * self->wnTarget * T / K;
         const double Kd0 = (2.0 * self->zetaTarget * self->wnTarget * T - 1.0) / K;
         const gain_point_t tbl[] = {{0.0, 100.0, 0, Kp0, Kd0}};
-        gain_schedule_set_table(autopilot_core_schedule_mut(&self->ap), tbl, 1);
+        /* 调度表拒绝非法增益时失败可见（INVALID），不沿用旧表。 */
+        if (!gain_schedule_set_table(autopilot_core_schedule_mut(&self->ap), tbl, 1)) {
+            r.reason = "gain schedule rejected pole placement gains";
+            return r;
+        }
         KpFinal = Kp0; KdFinal = Kd0;
         r.Kp0 = Kp0; r.Kd0 = Kd0;
     }
@@ -628,7 +649,7 @@ static inline esc_result_t simulator_run_esc(simulator_t* self, double K, double
             if (k % self->recordEvery == 0) {
                 sample_t sm; sm.t = t; sm.psi = self->plant.psi_;
                 sm.psiRef = curRef; sm.rudderCmd = cmd; sm.rudderAct = self->plant.delta_act_;
-                sm.rate = self->plant.r_; sm.err = curRef - self->plant.psi_;
+                sm.rate = self->plant.r_; sm.err = ar_angle_diff_deg(curRef, self->plant.psi_);
                 sm.Kp = KpFinal; sm.Kd = KdFinal;
                 sm.mode = (int)autopilot_core_mode(&self->ap);
                 simulator_sample_push_(&self->lastSamples, &self->lastSamplesCount,
@@ -788,14 +809,18 @@ static inline tune_result_t simulator_run_tune_convergence(simulator_t* self, do
         return r;
     }
 
-    self->plant.K = K; self->plant.T = T; nomoto_plant_reset(&self->plant, 0.0);
+    self->plant.K = K; self->plant.T = T; simulator_reset_trial_(self);
     self->lastSamplesCount = 0;
     autopilot_core_set_mode(&self->ap, AP_MODE_AUTO_HEADING);
     Kp0 = self->wnTarget * self->wnTarget * T / K;
     Kd0 = (2.0 * self->zetaTarget * self->wnTarget * T - 1.0) / K;
     {
         const gain_point_t tbl[] = {{0.0, 100.0, 0, Kp0, Kd0}};
-        gain_schedule_set_table(autopilot_core_schedule_mut(&self->ap), tbl, 1);
+        /* 调度表拒绝非法增益时失败可见（INVALID），不沿用旧表。 */
+        if (!gain_schedule_set_table(autopilot_core_schedule_mut(&self->ap), tbl, 1)) {
+            r.reason = "gain schedule rejected pole placement gains";
+            return r;
+        }
     }
     if (legSec <= 0.0) legSec = simulator_auto_leg_sec(self, T);
     /* ESC 实验优化（仅本试验参数，不改算法缺省）：窗口对齐 zigzag 周期、
@@ -888,7 +913,7 @@ static inline tune_result_t simulator_run_tune_convergence(simulator_t* self, do
             memset(&sm, 0, sizeof sm);
             sm.t = t; sm.psi = self->plant.psi_; sm.psiRef = curRef;
             sm.rudderCmd = cmd; sm.rudderAct = self->plant.delta_act_;
-            sm.rate = self->plant.r_; sm.err = curRef - self->plant.psi_;
+            sm.rate = self->plant.r_; sm.err = ar_angle_diff_deg(curRef, self->plant.psi_);
             sm.Kp = pd_controller_params(autopilot_core_pd(&self->ap))->Kp;
             sm.Kd = pd_controller_params(autopilot_core_pd(&self->ap))->Kd;
             {
@@ -1046,7 +1071,12 @@ static inline maneuver_result_t simulator_run_maneuver(simulator_t* self,
     double maxH = 0.0, maxR = 0.0;
     int lastIdx;
     bool reachedFinalHold;
-    self->plant.K = K; self->plant.T = T; nomoto_plant_reset(&self->plant, 0.0);
+    /* 空序列不得 vacuously 判完成；非法参数与其他 runner 一样拒绝执行。 */
+    r.completed = false; r.seqDone = false; r.maxHeading = 0.0; r.maxRudder = 0.0;
+    if (legs == NULL || legCount == 0
+        || !simulator_valid_run_(self, K, T, speedKn, totalSec)
+        || seaState < 0 || seaState > 3) return r;
+    self->plant.K = K; self->plant.T = T; simulator_reset_trial_(self);
     self->lastSamplesCount = 0;
     autopilot_core_set_mode(&self->ap, AP_MODE_MANUAL);
     autopilot_core_start_maneuver(&self->ap, legs, legCount);
@@ -1059,7 +1089,8 @@ static inline maneuver_result_t simulator_run_maneuver(simulator_t* self,
                                     {0.0, 100.0, 1, Kp, Kd},
                                     {0.0, 100.0, 2, Kp, Kd},
                                     {0.0, 100.0, 3, Kp, Kd}};
-        gain_schedule_set_table(autopilot_core_schedule_mut(&self->ap), tbl, 4);
+        /* 调度表拒绝非法增益（如 Kd<0）时失败可见，不静默沿用旧表。 */
+        if (!gain_schedule_set_table(autopilot_core_schedule_mut(&self->ap), tbl, 4)) return r;
     }
     {
         auto_tuner_params_t tp = *auto_tuner_params(autopilot_core_tuner(&self->ap));
@@ -1137,7 +1168,9 @@ static inline trial_result_t simulator_run_ident_trial(simulator_t* self, double
     memset(&r, 0, sizeof r);
     int k;
     int totalSteps;
-    self->plant.K = K; self->plant.T = T; nomoto_plant_reset(&self->plant, 0.0);
+    /* 与其他 runner 一致：非法参数拒绝执行（结果保持全零，applied=false）。 */
+    if (!simulator_valid_run_(self, K, T, speedKn, maxSec)) return r;
+    self->plant.K = K; self->plant.T = T; simulator_reset_trial_(self);
     self->lastSamplesCount = 0;
     /* 模拟未标定冷启动：调度表给保守默认增益（覆盖全海况行） */
     {
@@ -1145,7 +1178,7 @@ static inline trial_result_t simulator_run_ident_trial(simulator_t* self, double
                                     {0.0, 100.0, 1, 1.0, 0.5},
                                     {0.0, 100.0, 2, 1.0, 0.5},
                                     {0.0, 100.0, 3, 1.0, 0.5}};
-        gain_schedule_set_table(autopilot_core_schedule_mut(&self->ap), tbl, 4);
+        if (!gain_schedule_set_table(autopilot_core_schedule_mut(&self->ap), tbl, 4)) return r;
     }
     {
         auto_tuner_params_t tp = *auto_tuner_params(autopilot_core_tuner(&self->ap));
@@ -1218,7 +1251,7 @@ static inline validation_result_t simulator_run_validation(simulator_t* self, do
         || !isfinite(stepDeg) || fabs(stepDeg) < 1e-9 || fabs(stepDeg) > 180.0
         || seaState < 0 || seaState > 3) return vr;
 
-    self->plant.K = K; self->plant.T = T; nomoto_plant_reset(&self->plant, 0.0);
+    self->plant.K = K; self->plant.T = T; simulator_reset_trial_(self);
     autopilot_core_set_mode(&self->ap, AP_MODE_AUTO_HEADING);
     autopilot_core_set_heading_ref(&self->ap, 0.0);
     {
@@ -1228,7 +1261,11 @@ static inline validation_result_t simulator_run_validation(simulator_t* self, do
                                     {0.0, 100.0, 1, Kp, Kd},
                                     {0.0, 100.0, 2, Kp, Kd},
                                     {0.0, 100.0, 3, Kp, Kd}};
-        gain_schedule_set_table(autopilot_core_schedule_mut(&self->ap), tbl, 4);
+        /* 调度表拒绝非法增益时失败可见（INVALID），不沿用旧表。 */
+        if (!gain_schedule_set_table(autopilot_core_schedule_mut(&self->ap), tbl, 4)) {
+            vr.reason = "gain schedule rejected pole placement gains";
+            return vr;
+        }
     }
     {
         auto_tuner_params_t tp = *auto_tuner_params(autopilot_core_tuner(&self->ap));
@@ -1276,7 +1313,7 @@ static inline validation_result_t simulator_run_validation(simulator_t* self, do
             sample_t sm; sm.t = t; sm.psi = self->plant.psi_;
             sm.psiRef = (k >= holdSteps) ? stepDeg : 0.0;
             sm.rudderCmd = cmd; sm.rudderAct = self->plant.delta_act_; sm.rate = self->plant.r_;
-            sm.err = sm.psiRef - self->plant.psi_;
+            sm.err = ar_angle_diff_deg(sm.psiRef, self->plant.psi_);
             sm.Kp = pd_controller_params(autopilot_core_pd(&self->ap))->Kp;
             sm.Kd = pd_controller_params(autopilot_core_pd(&self->ap))->Kd;
             sm.mode = (int)autopilot_core_mode(&self->ap);
@@ -1287,7 +1324,7 @@ static inline validation_result_t simulator_run_validation(simulator_t* self, do
         simulator_count_reversal(cmd, &lastRudderSign, &dirChanges);
         if (k > totalSteps - (int)(20.0 / self->dt) && k >= holdSteps)
             simulator_double_push_(&errSteady, &errSteadyCount, &errSteadyCap,
-                                   (k >= holdSteps ? stepDeg : 0.0) - self->plant.psi_);
+                                   ar_angle_diff_deg(k >= holdSteps ? stepDeg : 0.0, self->plant.psi_));
     }
     /* 复用 simulator_compute_metrics 逻辑 */
     simulator_compute_metrics(&sr, stepDeg, holdSteps * self->dt, totalSteps * self->dt, dirChanges,

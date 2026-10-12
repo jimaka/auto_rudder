@@ -25,8 +25,8 @@ typedef struct {
     double windDeg;           /* 等效恒值风致力矩（舵角 deg），海况 1 基准幅值，默认 2.0 */
     double waveAmp;           /* 波浪幅值（等效舵角 deg），海况 1 基准幅值，默认 1.0 */
     double waveFreq;          /* 波浪角频率 (rad/s)，默认 0.1 Hz = 0.1*2*π */
-    double headingNoiseSigma; /* ψ 量测噪声 σ (deg)，海况 1 基准幅值，默认 0.2 */
-    double rateNoiseSigma;    /* r 量测噪声 σ (deg/s)，海况 1 基准幅值，默认 0.1 */
+    double headingNoiseSigma; /* ψ 量测噪声均匀峰值 (deg)（均匀分布 [-峰值,峰值]，非高斯 σ），海况 1 基准幅值，默认 0.2 */
+    double rateNoiseSigma;    /* r 量测噪声均匀峰值 (deg/s)（同上，非高斯 σ），海况 1 基准幅值，默认 0.1 */
     uint32_t seed;            /* LCG 种子，默认 12345 */
 
     double wavePhase;         /* 波浪相位 (rad)，默认 0.0 */

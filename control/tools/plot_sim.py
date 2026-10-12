@@ -258,6 +258,10 @@ def main():
     ap.add_argument("--title", default="", help="图总标题")
     args = ap.parse_args()
 
+    if (args.out and args.no_multipane and not args.polar
+            and not (args.grid and len(args.csv) > 1)):
+        ap.error("--no-multipane 需配合 --polar（或多文件 --grid），否则 -o 无图可存")
+
     paths = [Path(p) for p in args.csv]
     for p in paths:
         if not p.exists():
@@ -267,6 +271,9 @@ def main():
         datasets = [load_csv(p) for p in paths]
     except ValueError as exc:
         sys.exit(f"INVALID: {exc}")
+    for p, data in zip(paths, datasets):
+        if len(data["t"]) < 2:
+            sys.exit(f"INVALID: {p}: 采样点不足（少于 2 行）")
     labels = [p.stem for p in paths]
     colors = [f"C{i}" for i in range(len(datasets))]
     n = len(datasets)
@@ -277,10 +284,11 @@ def main():
         print_metrics_table(m)
         metrics_invalid = any(item["status"] == "INVALID" for item in m.values())
 
+    main_fig = None
     if args.grid and n > 1:
         ncols = min(2, n); nrows = (n + ncols - 1) // ncols
-        fig = plt.figure(figsize=(7 * ncols, 4 * nrows))
-        fig.suptitle(args.title or f"自动舵仿真对比 ({n} 场景)", fontsize=12)
+        main_fig = plt.figure(figsize=(7 * ncols, 4 * nrows))
+        main_fig.suptitle(args.title or f"自动舵仿真对比 ({n} 场景)", fontsize=12)
         for i, (data, lab, c) in enumerate(zip(datasets, labels, colors)):
             ax = plt.subplot(nrows, ncols, i + 1)
             t = data["t"]
@@ -290,33 +298,33 @@ def main():
             ax.grid(alpha=0.3); ax.legend(fontsize=7)
     elif not args.no_multipane:
         if n == 1:
-            fig = plt.figure(figsize=(11, 10))
+            main_fig = plt.figure(figsize=(11, 10))
             plot_multipane(datasets[0], title=args.title or f"自动舵闭环仿真 — {labels[0]}")
         else:
-            fig = plt.figure(figsize=(11, 11))
+            main_fig = plt.figure(figsize=(11, 11))
             plot_multipane_overlay(datasets, colors, labels,
                                     title=args.title or f"自动舵仿真叠加对比 ({n} 场景)")
 
+    polar_fig = None
     if args.polar:
+        polar_fig = plt.figure(figsize=(8, 8))
         if n == 1 and not args.no_multipane:
-            fig2 = plt.figure(figsize=(8, 8))
             plot_polar(datasets[0], label=labels[0])
         else:
-            fig = plt.figure(figsize=(8, 8))
             ax = None
             for data, c, lab in zip(datasets, colors, labels):
                 ax = plot_polar(data, ax=ax, color=c, label=lab)
 
     if args.out:
-        if args.polar and (n == 1 and not args.no_multipane):
-            plt.figure(1); plt.savefig(args.out, dpi=120, bbox_inches="tight")
-            print(f"多子图已保存: {args.out}")
-            plt.figure(2); polar_out = _polar_path(args.out)
-            plt.savefig(polar_out, dpi=120, bbox_inches="tight")
-            print(f"极坐标图已保存: {polar_out}")
-        else:
-            plt.savefig(args.out, dpi=120, bbox_inches="tight")
+        if main_fig is not None:
+            main_fig.savefig(args.out, dpi=120, bbox_inches="tight")
             print(f"图已保存: {args.out}")
+        if polar_fig is not None:
+            polar_out = args.out if main_fig is None else _polar_path(args.out)
+            polar_fig.savefig(polar_out, dpi=120, bbox_inches="tight")
+            print(f"极坐标图已保存: {polar_out}")
+        if main_fig is None and polar_fig is None:
+            sys.exit("INVALID: 没有可保存的图（--no-multipane 需配合 --polar 或 --grid）")
     else:
         plt.show()
     if metrics_invalid:

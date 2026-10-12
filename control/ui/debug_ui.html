@@ -161,10 +161,11 @@
       <div class="tab-content" id="tab-id">
         <h2>Nomoto 辨识参数</h2>
         <div class="field"><label>遗忘因子λ</label><input type="number" id="id_lambda" value="0.98" step="0.005"></div>
-        <div class="field"><label>周期 s</label><input type="number" id="id_dt" value="0.02" step="0.01"></div>
+        <div class="field"><label>拍间隔 s</label><input type="number" id="id_beatSec" value="1" step="0.1"></div>
         <div class="field"><label>δ激励°</label><input type="number" id="id_deltaMin" value="3" step="0.5"></div>
         <div class="field"><label>r激励°/s</label><input type="number" id="id_rMin" value="0.5" step="0.1"></div>
-        <div class="field"><label>P0初值</label><input type="number" id="id_p0" value="1000000" step="100000"></div>
+        <div class="field"><label>dr激励°/s²</label><input type="number" id="id_drMin" value="0.2" step="0.05"></div>
+        <div class="field"><label>P0初值</label><input type="number" id="id_p0" value="1" step="0.5"></div>
         <button id="idApplyBtn" class="primary" style="width:100%;margin-top:6px">应用辨识参数</button>
         <button id="idResetBtn" class="danger" style="width:100%;margin-top:4px">重置辨识器</button>
       </div>
@@ -287,24 +288,40 @@ const State = {
   sensor: { headingDeg:0, rateDegS:0, rudderDeg:0, speedKn:10, seaState:1 },
   // PD 参数
   pd: { Kp:1.5, Kd:0.6, dMax:35, ddMax:10, deadzone:0.3, tau:0.2, quant:0.1, dt:0.02 },
-  // 增益调度表
+  // 增益调度表（镜像 gain_schedule.h 默认 14 行分段表）
   sched: [
     {speedMin:0,  speedMax:4,  seaState:0, Kp:2.0, Kd:0.8},
+    {speedMin:0,  speedMax:4,  seaState:1, Kp:2.0, Kd:0.8},
     {speedMin:4,  speedMax:10, seaState:0, Kp:1.5, Kd:0.6},
+    {speedMin:4,  speedMax:10, seaState:1, Kp:1.5, Kd:0.6},
     {speedMin:4,  speedMax:10, seaState:2, Kp:1.0, Kd:0.4},
+    {speedMin:4,  speedMax:10, seaState:3, Kp:1.0, Kd:0.4},
     {speedMin:10, speedMax:18, seaState:0, Kp:1.2, Kd:0.5},
+    {speedMin:10, speedMax:18, seaState:1, Kp:1.2, Kd:0.5},
+    {speedMin:10, speedMax:18, seaState:2, Kp:0.9, Kd:0.4},
+    {speedMin:10, speedMax:18, seaState:3, Kp:0.9, Kd:0.4},
     {speedMin:18, speedMax:25, seaState:0, Kp:1.0, Kd:0.4},
+    {speedMin:18, speedMax:25, seaState:1, Kp:1.0, Kd:0.4},
     {speedMin:18, speedMax:25, seaState:2, Kp:0.7, Kd:0.3},
+    {speedMin:18, speedMax:25, seaState:3, Kp:0.7, Kd:0.3},
   ],
-  // 辨识器
-  id: { lambda:0.98, dt:0.02, deltaMin:3, rMin:0.5, p0:1e6,
-        K:0, T:0, prevR:0, first:true, P:[[1e6,0],[0,1e6]], excited:false },
-  // 自动优化
+  // 辨识器（镜像 nomoto_identifier.h：回归量归一化、P-floor、beatSec 自降频）
+  id: { lambda:0.98, beatSec:1.0, deltaMin:3, rMin:0.5, drMin:0.2, p0:1,
+        dScale:50, drScale:1,
+        theta0:0, theta1:0, K:0, T:0, prevR:0, elapsed:0, first:true,
+        P:[[1,0],[0,1]], excited:false },
+  // 自动优化（镜像 auto_tuner.h：基线建立后 ESC 持有增益，调度值仅直通/回退）
   at: { zeta:0.85, wn:0.20, escAmp:0.05, escFreq:0.05, escStep:0.02,
-        wU:0.01, wDu:0.005, maxUpd:0.10, zetaMin:0.6, wnMax:0.5, oscMax:5,
+        escHPFtau:5.0, escLPFtau:10.0,
+        wU:0.01, wDu:0.005, maxUpd:0.10, absMinUpdate:1e-3,
+        zetaMin:0.6, wnMax:0.5, oscMax:5,
         hsDeact:15, window:60, dt:0.02,
-        enabled:false, escPhase:0, J:0, baselineKp:1.5, baselineKd:0.6,
-        winE:[], winD:[], winDD:[], prevDelta:0 },
+        enabled:false, userEnabled:true,
+        curKp:1.5, curKd:0.6, baselineKp:1.5, baselineKd:0.6, baseK:0, baseT:0,
+        baselineEstablished:false, escPhase:0, gradKp:0, gradKd:0, lastJ:0, J:0,
+        hpfCPrev:0, hpfY:0, demodKpSum:0, demodKdSum:0, demodCount:0,
+        windowElapsed:0, windowJ:0, windowSamples:0, prevDelta:0,
+        carrierApplied:false, appliedPhase:0, escActive:false, freezeReason:'NO_BASELINE' },
   // 机动
   mv: { legs:[], idx:0, legElapsed:0, cumHeading:0, lastHeading:0, first:true, done:true },
   // 参数存储
@@ -314,14 +331,22 @@ const State = {
   hist: { heading:[], headingRef:[], rudder:[], rudderCmd:[], error:[], rate:[],
           maxLen: 600 },
   // PD 内部状态
-  pdState: { prevErr:0, prevDeriv:0, prevOut:0, first:true },
+  pdState: { prevErr:0, prevDeriv:0, prevOut:0, first:true, status:'OK' },
   // 船舶仿真
   sim: { psi:0, r:0, delta:0, deltaCmd:0, K:0.18, T:8.5 },
 };
 
 // ============ 工具函数 ============
 function $(id){ return document.getElementById(id); }
-function normDeg(a){ while(a>180)a-=360; while(a<=-180)a+=360; return a; }
+// 镜像 angle_utils.h ar_normalize_angle_deg：取余代替反复加减，非有限输入返回 NaN
+function normDeg(a){
+  if (!Number.isFinite(a)) return NaN;
+  if (a > -180 && a <= 180) return a;
+  a = a % 360;
+  if (a > 180) a -= 360;
+  if (a <= -180) a += 360;
+  return a === 0 ? 0 : a;
+}
 function diffDeg(ref,act){ return normDeg(ref-act); }
 function clamp(v,lo,hi){ return Math.max(lo, Math.min(hi, v)); }
 function log(msg, lvl){
@@ -359,14 +384,16 @@ function sendParamsToEcu(scope){
       msg.sched = State.sched.map(p => Object.assign({}, p));
       break;
     case 'id':
-      msg.id = { lambda:State.id.lambda, dt:State.id.dt,
-                 deltaMin:State.id.deltaMin, rMin:State.id.rMin, p0:State.id.p0 };
+      msg.id = { lambda:State.id.lambda, beatSec:State.id.beatSec,
+                 deltaMin:State.id.deltaMin, rMin:State.id.rMin, drMin:State.id.drMin,
+                 p0:State.id.p0 };
       break;
     case 'tuner':
       msg.tuner = { zeta:State.at.zeta, wn:State.at.wn, escAmp:State.at.escAmp,
         escFreq:State.at.escFreq, escStep:State.at.escStep, wU:State.at.wU, wDu:State.at.wDu,
         maxUpd:State.at.maxUpd, zetaMin:State.at.zetaMin, wnMax:State.at.wnMax,
-        oscMax:State.at.oscMax, hsDeact:State.at.hsDeact, window:State.at.window };
+        oscMax:State.at.oscMax, hsDeact:State.at.hsDeact, window:State.at.window,
+        enabled:State.at.userEnabled };
       break;
     case 'store':
       msg.store = Object.assign({}, State.ps);
@@ -417,125 +444,407 @@ function downloadFile(filename, content, mime){
 }
 </script>
 <script>
-// ============ PD 控制器（对应 pd_controller.hpp）============
-function pdUpdate(headingRef, headingAct, p, st){
-  const e = diffDeg(headingRef, headingAct);
-  if (Math.abs(e) < p.deadzone){
-    st.prevErr = e; st.prevOut = 0; return 0;
+// ============ PD 控制器（镜像 pd_controller.h）============
+// 镜像 pd_controller_reject_input_：无效输入保持上次舵令，丢弃微分历史
+function pdRejectInput(st){
+  st.first = true; st.prevDeriv = 0; st.status = 'INVALID_INPUT';
+  return st.prevOut;
+}
+// 镜像 pd_controller_saturate：可行区间 ∩ 量化格点，推进舵速限幅基准
+function pdSaturate(v, p, st){
+  if (!Number.isFinite(v)) return pdRejectInput(st);
+  const maxDelta = p.ddMax * p.dt;
+  const lo = Math.max(-p.dMax, st.prevOut - maxDelta);
+  const hi = Math.min( p.dMax, st.prevOut + maxDelta);
+  const quant = p.quant;
+  const loEps = Math.min(4*Number.EPSILON*Math.max(quant, Math.abs(lo)), quant*1e-12);
+  const hiEps = Math.min(4*Number.EPSILON*Math.max(quant, Math.abs(hi)), quant*1e-12);
+  const first = Math.ceil((lo - loEps)/quant);
+  const last = Math.floor((hi + hiEps)/quant);
+  if (lo > hi || first > last){ st.status = 'INFEASIBLE_LIMITS'; return st.prevOut; }
+  v = Math.max(lo, Math.min(hi, v));
+  let index = Math.max(first, Math.min(last, Math.round(v/quant)));
+  let out = index*quant;
+  if (out >  p.dMax) out = (--index)*quant;
+  if (out < -p.dMax) out = (++index)*quant;
+  const rateEps = Math.min(4*Number.EPSILON*Math.max(Math.abs(out), Math.abs(st.prevOut)),
+                           maxDelta*1e-12);
+  if (Math.abs(out - st.prevOut) > maxDelta + rateEps){
+    index += out > st.prevOut ? -1 : 1;
+    out = index*quant;
+    if (out === st.prevOut){ st.status = 'INFEASIBLE_LIMITS'; return st.prevOut; }
   }
-  let derivRaw = st.first ? 0 : (e - st.prevErr)/p.dt;
-  if (st.first) st.first = false;
+  if (!Number.isFinite(out) || Math.abs(out) > p.dMax ||
+      Math.abs(out - st.prevOut) > maxDelta + rateEps){
+    st.status = 'INFEASIBLE_LIMITS'; return st.prevOut;
+  }
+  st.prevOut = out; st.status = 'OK';
+  return out;
+}
+// 镜像 pd_controller_validate_params_：一拍移不动一个量化格点的配置直接拒绝
+function pdValidateParams(p){
+  for (const k of ['Kp','Kd','dMax','ddMax','deadzone','tau','quant','dt'])
+    if (!Number.isFinite(p[k])) return 'INVALID_PARAMS';
+  if (p.Kp < 0 || p.Kd < 0 || p.dMax <= 0 || p.ddMax <= 0 ||
+      p.deadzone < 0 || p.tau < 0 || p.quant <= 0 || p.dt <= 0) return 'INVALID_PARAMS';
+  const maxDelta = p.ddMax * p.dt;
+  if (!Number.isFinite(maxDelta) || !Number.isFinite(p.dMax/p.quant)) return 'INVALID_PARAMS';
+  if (p.quant > maxDelta || p.quant > p.dMax ||
+      p.dMax/p.quant > 0.5/Number.EPSILON) return 'INFEASIBLE_LIMITS';
+  return 'OK';
+}
+// 镜像 pd_controller_update：死区只清零目标（仍过限幅/限速/量化路径），
+// 微分差分取最短角，滤波历史按真实有效周期推进
+function pdUpdate(headingRef, headingAct, p, st){
+  if (!Number.isFinite(headingRef) || !Number.isFinite(headingAct)) return pdRejectInput(st);
+  const e = diffDeg(headingRef, headingAct);
+  if (!Number.isFinite(e)) return pdRejectInput(st);
+  const derivRaw = st.first ? 0 : diffDeg(e, st.prevErr)/p.dt;
   const alpha = 1.0/(1.0 + p.tau/p.dt);
   const deriv = alpha*derivRaw + (1-alpha)*st.prevDeriv;
-  let out = p.Kp*e + p.Kd*deriv;
-  if (out >  p.dMax) out =  p.dMax;
-  if (out < -p.dMax) out = -p.dMax;
-  const maxDelta = p.ddMax * p.dt;
-  const d = out - st.prevOut;
-  if (d >  maxDelta) out = st.prevOut + maxDelta;
-  if (d < -maxDelta) out = st.prevOut - maxDelta;
-  out = Math.round(out/p.quant)*p.quant;
-  st.prevErr = e; st.prevDeriv = deriv; st.prevOut = out;
+  const out0 = Math.abs(e) < p.deadzone ? 0 : p.Kp*e + p.Kd*deriv;
+  if (!Number.isFinite(deriv) || !Number.isFinite(out0)) return pdRejectInput(st);
+  const out = pdSaturate(out0, p, st);
+  if (st.status !== 'OK') return out;
+  st.prevErr = e; st.prevDeriv = deriv; st.first = false;
   return out;
 }
 
-// ============ 增益调度查询（对应 gain_schedule.hpp）============
+// ============ 增益调度查询（镜像 gain_schedule.h）============
+// 镜像 gain_schedule_query：速度维中点锚定线性插值；低于首段中点取首段名义值，
+// 高于末段中点（NaN 也落入兜底）取末段名义值
 function schedQuery(speed, sea, table){
   sea = clamp(sea, 0, 3);
+  let prev = null, prevMid = 0;
   for (const pt of table){
     if (pt.seaState !== sea) continue;
-    if (speed >= pt.speedMin && speed < pt.speedMax) return {Kp:pt.Kp, Kd:pt.Kd};
+    const mid = pt.speedMin + 0.5*(pt.speedMax - pt.speedMin);
+    if (prev === null){
+      if (speed <= mid) return {Kp:pt.Kp, Kd:pt.Kd};
+      prev = pt; prevMid = mid; continue;
+    }
+    if (speed <= mid){
+      const span = mid - prevMid;
+      const f = span > 1e-9 ? (speed - prevMid)/span : 0;
+      return {Kp: prev.Kp + f*(pt.Kp - prev.Kp), Kd: prev.Kd + f*(pt.Kd - prev.Kd)};
+    }
+    prev = pt; prevMid = mid;
   }
-  // 取同海况末段
-  let last = null;
-  for (const pt of table){ if (pt.seaState===sea) last = pt; }
-  return last ? {Kp:last.Kp, Kd:last.Kd} : {Kp:1.0, Kd:0.5};
+  if (prev === null) return {Kp:1.0, Kd:0.5};
+  return {Kp:prev.Kp, Kd:prev.Kd};
+}
+// 镜像 gain_schedule_validate_table：同海况按速度严格有序、区间不重叠
+function schedValidateTable(table){
+  if (table.length > 32) return false;
+  const lastMax = [0,0,0,0], lastMid = [0,0,0,0], seen = [false,false,false,false];
+  for (const p of table){
+    if (!Number.isFinite(p.speedMin) || !Number.isFinite(p.speedMax) ||
+        p.speedMin < 0 || p.speedMin >= p.speedMax ||
+        !Number.isInteger(p.seaState) || p.seaState < 0 || p.seaState > 3 ||
+        !Number.isFinite(p.Kp) || p.Kp <= 0 || !Number.isFinite(p.Kd) || p.Kd < 0)
+      return false;
+    const mid = p.speedMin + 0.5*(p.speedMax - p.speedMin);
+    if (seen[p.seaState] && (p.speedMin < lastMax[p.seaState] || mid <= lastMid[p.seaState]))
+      return false;
+    lastMax[p.seaState] = p.speedMax; lastMid[p.seaState] = mid; seen[p.seaState] = true;
+  }
+  return true;
 }
 
-// ============ Nomoto RLS 辨识（对应 nomoto_identifier.hpp）============
-function idUpdate(delta, r, p, st){
-  st.excited = (Math.abs(delta) > p.deltaMin && Math.abs(r) > p.rMin);
-  if (!st.excited){ st.prevR = r; st.first = false; return; }
-  const dr = st.first ? 0 : (r - st.prevR)/p.dt;
-  if (st.first) st.first = false;
-  const phi = [delta, -dr];
+// ============ Nomoto RLS 辨识（镜像 nomoto_identifier.h）============
+// 镜像 nomoto_identifier_suspend：保留模型与协方差，恢复首个样本只播种时间锚
+function idSuspend(st){ st.first = true; st.elapsed = 0; st.excited = false; }
+// 镜像 nomoto_identifier_valid：物理合理性 K∈(0,2]、T∈[1,60]
+function idValid(st){
+  return Number.isFinite(st.K) && Number.isFinite(st.T) &&
+         st.K > 0 && st.K <= 2 && st.T >= 1 && st.T <= 60;
+}
+function idSnapshot(st){ return {excited: st.excited, valid: idValid(st), K: st.K, T: st.T}; }
+// 可任意频率调用，内部累计满 beatSec 才做一次 RLS 拍（镜像自降频语义）；
+// 激励条件镜像 C 端：|δ|>δmin 且（|r|>rmin 或 |dr|>drmin）
+function idUpdate(delta, r, dtNow, p, st){
+  if (!Number.isFinite(dtNow) || dtNow <= 0 || !Number.isFinite(st.elapsed + dtNow)){
+    idSuspend(st); return false;
+  }
+  st.elapsed += dtNow;
+  if (!Number.isFinite(delta) || !Number.isFinite(r) ||
+      Math.abs(delta) > 35 || Math.abs(r) > 30){ st.excited = false; return false; }
+  if (st.first){ st.prevR = r; st.elapsed = 0; st.first = false; st.excited = false; return false; }
+  if (st.elapsed < p.beatSec) return false;
+  const beatDt = st.elapsed; st.elapsed = 0;
+  const dr = (r - st.prevR)/beatDt;
+  st.excited = Math.abs(delta) > p.deltaMin &&
+               (Math.abs(r) > p.rMin || Math.abs(dr) > p.drMin);
+  if (!st.excited){ st.prevR = r; return false; }
+  // φ = [δ/dScale, -dr/drScale]（归一化，消除量级差导致的病态）
+  const phi = [delta/p.dScale, -dr/p.drScale];
   const Pphi = [st.P[0][0]*phi[0]+st.P[0][1]*phi[1],
                 st.P[1][0]*phi[0]+st.P[1][1]*phi[1]];
   const denom = p.lambda + phi[0]*Pphi[0] + phi[1]*Pphi[1];
-  if (Math.abs(denom) < 1e-12){ st.prevR = r; return; }
+  if (Math.abs(denom) < 1e-12){ st.prevR = r; return false; }
   const K = [Pphi[0]/denom, Pphi[1]/denom];
-  const y = r;
-  const yhat = phi[0]*st.K + phi[1]*st.T;
-  const err = y - yhat;
-  st.K += K[0]*err;
-  st.T += K[1]*err;
+  const err = r - (phi[0]*st.theta0 + phi[1]*st.theta1);
+  st.theta0 += K[0]*err;
+  st.theta1 += K[1]*err;
   const invL = 1.0/p.lambda;
   for (let i=0;i<2;i++) for (let j=0;j<2;j++)
     st.P[i][j] = invL*(st.P[i][j] - K[i]*Pphi[j]);
+  // P-floor 防止协方差塌陷（镜像 C 端对角元保底）
+  if (st.P[0][0] < 1e-3) st.P[0][0] = 1e-3;
+  if (st.P[1][1] < 1e-3) st.P[1][1] = 1e-3;
   st.prevR = r;
+  st.K = st.theta0/p.dScale; st.T = st.theta1/p.drScale;
+  return true;
 }
 
-// ============ 极点配置（对应 auto_tuner.hpp polePlacement）============
+// ============ 极点配置（镜像 auto_tuner.h auto_tuner_pole_placement）============
+// 非有限或越界输入拒绝（返回 null）；Kd 负值 clamp 到 0（负 Kd 会反向放大振荡）
 function polePlacement(K, T, zeta, wn){
-  if (Math.abs(K) < 1e-6) return [0,0];
+  if (!Number.isFinite(K) || !Number.isFinite(T) ||
+      !Number.isFinite(zeta) || !Number.isFinite(wn)) return null;
+  if (K < 1e-6 || T < 1e-6 || zeta <= 0 || wn <= 0) return null;
   const Kp = wn*wn*T/K;
-  const Kd = (2*zeta*wn*T - 1)/K;
-  return [Kp, Kd];
+  const Kd = Math.max(0, (2*zeta*wn*T - 1)/K);
+  return (Number.isFinite(Kp) && Number.isFinite(Kd)) ? [Kp, Kd] : null;
 }
 
-// ============ 稳定性监控（对应 auto_tuner.hpp stabilityCheck）============
+// ============ 稳定性监控（镜像 auto_tuner.h auto_tuner_stability_check）============
+// 先拒非有限，再拒 K<1e-6 / T<1e-6 / Kp≤0 / Kd<0 / osc<0，最后比 ζ/ωn/osc 门限
 function stabilityCheck(K, T, Kp, Kd, osc, p){
-  if (Math.abs(K)<1e-6 || Math.abs(T)<1e-6) return false;
+  if (!Number.isFinite(K) || !Number.isFinite(T) || !Number.isFinite(Kp) ||
+      !Number.isFinite(Kd) || !Number.isFinite(osc) ||
+      !Number.isFinite(p.wnMax) || !Number.isFinite(p.zetaMin) ||
+      !Number.isFinite(p.oscMax)) return false;
+  if (K < 1e-6 || T < 1e-6 || Kp <= 0 || Kd < 0 || osc < 0) return false;
   const wn = Math.sqrt(Kp*K/T);
   const zeta = (1 + Kd*K)/(2*Math.sqrt(T*Kp*K));
+  if (!Number.isFinite(wn) || !Number.isFinite(zeta)) return false;
   if (zeta < p.zetaMin) return false;
   if (wn > p.wnMax) return false;
   if (osc > p.oscMax) return false;
   return true;
 }
 
-// ============ ESC 一步（对应 auto_tuner.hpp escStep）============
-function escStep(p, st){
-  if (!st.enabled) return;
-  const J = computeJ(p, st);
-  const dJ = J - st.J;
-  st.J = J;
-  st.escPhase += p.escFreq * p.window;
-  const sKp = Math.sin(st.escPhase);
-  const sKd = Math.sin(st.escPhase + Math.PI/2);
-  const gradKp = dJ * sKp;
-  const gradKd = dJ * sKd;
-  let newKp = State.pd.Kp - p.escStep * gradKp;
-  let newKd = State.pd.Kd - p.escStep * gradKd;
-  newKp = clampUpdate(newKp, State.pd.Kp, p.maxUpd);
-  newKd = clampUpdate(newKd, State.pd.Kd, p.maxUpd);
-  State.pd.Kp = newKp;
-  State.pd.Kd = newKd;
-  log(`ESC 更新: Kp=${newKp.toFixed(3)} Kd=${newKd.toFixed(3)} J=${J.toFixed(2)}`, 'info');
+// ============ 自动优化（镜像 auto_tuner.h：增益所有权 + ESC 标准结构）============
+// 镜像 auto_tuner_current_gains：当前中心增益的只读投影（不含载波）
+function tunerCurrentGains(at){
+  return {Kp: at.curKp, Kd: at.curKd,
+          valid: Number.isFinite(at.curKp) && Number.isFinite(at.curKd) &&
+                 at.curKp > 0 && at.curKd >= 0};
 }
-function clampUpdate(newV, oldV, frac){
-  const maxD = Math.abs(oldV)*frac;
+function tunerClearWindow(at){
+  at.windowElapsed = 0; at.windowJ = 0; at.windowSamples = 0;
+  at.hpfCPrev = 0; at.hpfY = 0;
+  at.demodKpSum = 0; at.demodKdSum = 0; at.demodCount = 0;
+}
+// 镜像 auto_tuner_rebase_esc：基线/阶段切换丢弃旧梯度与载波因果关系
+function tunerRebaseEsc(at){
+  tunerClearWindow(at);
+  at.gradKp = 0; at.gradKd = 0;
+  at.prevDelta = 0;
+  at.carrierApplied = false;
+}
+// 镜像 auto_tuner_suspend：暂停保留模型/中心/基线，清除测量阶段
+function tunerSuspend(at){
+  tunerRebaseEsc(at);
+  at.escActive = false;
+  at.freezeReason = 'SUSPENDED';
+}
+// 镜像 auto_tuner_freeze_
+function tunerFreeze(at, reason){
+  if (at.escActive || at.carrierApplied || at.windowSamples > 0 ||
+      at.gradKp !== 0 || at.gradKd !== 0) tunerRebaseEsc(at);
+  at.escActive = false;
+  at.freezeReason = reason;
+}
+// 镜像 auto_tuner_reset 的运行状态部分（保留参数），参数应用后复位
+function tunerResetRuntime(at){
+  tunerClearWindow(at);
+  at.curKp = 0; at.curKd = 0;
+  at.baselineKp = 0; at.baselineKd = 0;
+  at.baseK = 0; at.baseT = 0;
+  at.baselineEstablished = false;
+  at.enabled = false;
+  at.escPhase = 0;
+  at.gradKp = 0; at.gradKd = 0;
+  at.lastJ = 0; at.J = 0;
+  at.prevDelta = 0;
+  at.carrierApplied = false; at.appliedPhase = 0;
+  at.escActive = false;
+  at.freezeReason = 'NO_BASELINE';
+}
+// 镜像 auto_tuner_clamp_update（P11：|old|·frac 与绝对下限取大，防 old=0 锁死）
+function tunerClampUpdate(at, newV, oldV){
+  const maxD = Math.max(Math.abs(oldV)*at.maxUpd, at.absMinUpdate);
   let d = newV - oldV;
   if (d >  maxD) d =  maxD;
   if (d < -maxD) d = -maxD;
   return oldV + d;
 }
-function accumulateJ(e, delta, p, st){
-  const dd = delta - st.prevDelta;
-  st.winE.push(Math.abs(e));
-  st.winD.push(Math.abs(delta));
-  st.winDD.push(Math.abs(dd));
-  st.prevDelta = delta;
-  const maxN = Math.floor(p.window / p.dt);
-  while (st.winE.length > maxN){ st.winE.shift(); st.winD.shift(); st.winDD.shift(); }
+// 镜像 auto_tuner_envelope_check：矩形包络保守覆盖整个 sin/cos 周期
+function tunerEnvelopeCheck(at, K, T, Kp, Kd){
+  const a = at.escAmp;
+  return Number.isFinite(a) && a >= 0 && a < 1 &&
+    stabilityCheck(K, T, Kp, Kd, 0, at) &&
+    stabilityCheck(K, T, Kp*(1+a), Kd*(1-a), 0, at);
 }
-function computeJ(p, st){
-  if (st.winE.length === 0) return 0;
-  let J = 0, t = 0;
-  for (let i=0;i<st.winE.length;i++, t+=p.dt){
-    J += (t*st.winE[i] + p.wU*st.winD[i] + p.wDu*st.winDD[i]) * p.dt;
+// 镜像 auto_tuner_apply_estimate：P12 漂移门 + 极点配置 + 稳定门 + ESC 重锚
+function tunerApplyEstimate(at, K, T, driftGate){
+  if (driftGate && at.baselineEstablished){
+    const kDenom = Math.max(Math.abs(at.baseK), 0.05);
+    const tDenom = Math.max(Math.abs(at.baseT), 1.0);
+    if (Math.abs(K - at.baseK) <= 0.25*kDenom &&
+        Math.abs(T - at.baseT) <= 0.25*tDenom) return false;
   }
-  return J;
+  const pp = polePlacement(K, T, at.zeta, at.wn);
+  if (!pp) return false;
+  if (!stabilityCheck(K, T, pp[0], pp[1], 0, at)) return false;
+  at.baselineKp = pp[0]; at.baselineKd = pp[1];
+  at.baselineEstablished = true;
+  at.curKp = pp[0]; at.curKd = pp[1];
+  at.baseK = K; at.baseT = T;
+  tunerRebaseEsc(at);
+  return true;
+}
+// 人工标定建基线（对应 auto_tuner_set_baseline 注释的人工标定路径）：
+// 滑块/PD 标签页/加载存储的手动增益写入，使手动整定在增益所有权模型下生效
+function tunerManualBaseline(at, Kp, Kd){
+  at.baselineKp = Kp; at.baselineKd = Kd;
+  at.curKp = Kp; at.curKd = Kd;
+  at.baselineEstablished = true;
+  tunerRebaseEsc(at);
+}
+// 镜像 auto_tuner_accumulate_dt_：ITAE 成本增量 + 每拍因果解调（HPF→×载波）
+function tunerAccumulate(at, e, delta, dt, demodulate, phase){
+  const ddelta = delta - at.prevDelta;
+  const c = (at.windowElapsed*Math.abs(e) + at.wU*Math.abs(delta) +
+             at.wDu*Math.abs(ddelta))*dt;
+  if (!Number.isFinite(e) || !Number.isFinite(delta) || !Number.isFinite(dt) ||
+      dt <= 0 || !Number.isFinite(c) || !Number.isFinite(at.windowJ + c) ||
+      !Number.isFinite(at.windowElapsed + dt)) return;
+  at.prevDelta = delta;
+  at.windowJ += c;
+  at.windowElapsed += dt;
+  at.windowSamples++;
+  if (!demodulate) return;
+  const alphaH = at.escHPFtau/(at.escHPFtau + dt);
+  at.hpfY = alphaH*(at.hpfY + c - at.hpfCPrev);
+  at.hpfCPrev = c;
+  at.demodKpSum += at.hpfY*Math.sin(phase);
+  at.demodKdSum += at.hpfY*Math.cos(phase);
+  at.demodCount++;
+}
+// 镜像 auto_tuner_esc_dither_dt_：每拍输出 = 中心增益 × (1 + a·载波)
+function tunerEscDither(at, cmd, dt){
+  if (!at.enabled) return;
+  at.appliedPhase = at.escPhase;
+  cmd.Kp *= 1 + at.escAmp*Math.sin(at.appliedPhase);
+  cmd.Kd *= 1 + at.escAmp*Math.cos(at.appliedPhase);
+  at.carrierApplied = true;
+  at.escPhase = (at.escPhase + at.escFreq*dt) % (2*Math.PI);
+}
+// 镜像 auto_tuner_settle_window + auto_tuner_esc_step：窗末 LPF 平滑梯度 →
+// 限幅积分更新 → 包络检查，不过则回退基线
+// 返回 null=未结算（未启用/无基线/窗口为空），true=接受，false=回退
+function tunerSettleWindow(at, idSnap){
+  if (!at.enabled || !at.baselineEstablished || at.windowSamples === 0) return null;
+  const duration = at.windowElapsed > 0 ? at.windowElapsed : at.window;
+  at.lastJ = at.windowJ; at.J = at.lastJ;
+  let gKp = 0, gKd = 0;
+  if (at.demodCount > 0 && at.escAmp > 0){
+    const norm = 2*at.dt/(at.escAmp*duration);
+    gKp = at.demodKpSum*norm;
+    gKd = at.demodKdSum*norm;
+  }
+  const alphaL = duration/(at.escLPFtau + duration);
+  at.gradKp = (1-alphaL)*at.gradKp + alphaL*gKp;
+  at.gradKd = (1-alphaL)*at.gradKd + alphaL*gKd;
+  let newKp = tunerClampUpdate(at, at.curKp - at.escStep*at.gradKp, at.curKp);
+  let newKd = tunerClampUpdate(at, at.curKd - at.escStep*at.gradKd, at.curKd);
+  newKp = Math.max(0, newKp); newKd = Math.max(0, newKd);
+  tunerClearWindow(at);
+  if (idSnap.valid && tunerEnvelopeCheck(at, idSnap.K, idSnap.T, newKp, newKd)){
+    at.curKp = newKp; at.curKd = newKd;
+    log(`ESC 更新: Kp=${newKp.toFixed(3)} Kd=${newKd.toFixed(3)} J=${at.lastJ.toFixed(2)}`, 'info');
+    return true;
+  }
+  at.curKp = at.baselineKp; at.curKd = at.baselineKd;
+  tunerRebaseEsc(at);
+  log(`ESC 回退基线: Kp=${at.curKp.toFixed(3)} Kd=${at.curKd.toFixed(3)}`, 'warn');
+  return false;
+}
+// 镜像 auto_tuner_prepare_output_：验证中心增益并决定载波是否可以工作
+function tunerPrepareOutput(at, inp){
+  const known = at.enabled && at.baselineEstablished && inp.idValid &&
+    Number.isFinite(inp.idK) && Number.isFinite(inp.idT) && inp.idK > 0 && inp.idT > 0;
+  const finiteCenter = Number.isFinite(at.curKp) && Number.isFinite(at.curKd) &&
+                       at.curKp > 0 && at.curKd >= 0;
+  if (!finiteCenter || (known && !stabilityCheck(inp.idK, inp.idT, at.curKp, at.curKd, 0, at))){
+    if (known && stabilityCheck(inp.idK, inp.idT, at.baselineKp, at.baselineKd, 0, at)){
+      at.curKp = at.baselineKp; at.curKd = at.baselineKd;
+    } else if (known && stabilityCheck(inp.idK, inp.idT, inp.schedKp, inp.schedKd, 0, at)){
+      at.curKp = inp.schedKp; at.curKd = inp.schedKd;
+    } else {
+      tunerFreeze(at, 'UNSAFE_CENTER');
+      return false;
+    }
+    tunerRebaseEsc(at);
+  }
+  if (!at.enabled) tunerFreeze(at, 'HIGH_SPEED');
+  else if (!at.baselineEstablished) tunerFreeze(at, 'NO_BASELINE');
+  else if (!known) tunerFreeze(at, 'NO_MODEL');
+  else if (at.escAmp === 0 || at.escFreq === 0) tunerFreeze(at, 'DISABLED');
+  else if (!tunerEnvelopeCheck(at, inp.idK, inp.idT, at.curKp, at.curKd))
+    tunerFreeze(at, 'ENVELOPE');
+  else { at.escActive = true; at.freezeReason = 'NONE'; }
+  return true;
+}
+// 镜像 auto_tuner_tick：速度/用户门控 → 基线未建立时调度直通 → 漂移评估 →
+// 测量与真实时间窗结算 → 输出中心增益 + ESC 载波
+function tunerTick(at, inp){
+  if (!Number.isFinite(inp.headingRefDeg) || !Number.isFinite(inp.headingDeg) ||
+      !Number.isFinite(inp.rudderDeg) || !Number.isFinite(inp.speedKn) ||
+      !Number.isFinite(inp.dt) || inp.dt <= 0 ||
+      !Number.isFinite(at.window) || at.window <= 0 ||
+      !Number.isFinite(at.dt) || at.dt <= 0 ||
+      !Number.isFinite(at.escAmp) || at.escAmp < 0 || at.escAmp >= 1 ||
+      !Number.isFinite(at.escFreq) || at.escFreq < 0 ||
+      !Number.isFinite(at.escFreq*inp.dt) ||
+      !Number.isFinite(at.escHPFtau) || at.escHPFtau < 0 ||
+      !Number.isFinite(at.escLPFtau) || at.escLPFtau < 0){
+    tunerFreeze(at, 'INVALID_INPUT');
+    return {Kp: at.curKp, Kd: at.curKd, valid: false};
+  }
+  const wasEnabled = at.enabled;
+  at.enabled = at.userEnabled && inp.speedKn <= at.hsDeact;
+  if (wasEnabled && !at.enabled) tunerSuspend(at);
+  if (!at.baselineEstablished){ at.curKp = inp.schedKp; at.curKd = inp.schedKd; }
+  const e = diffDeg(inp.headingRefDeg, inp.headingDeg);
+  if (at.enabled && inp.idExcited && inp.idValid)
+    tunerApplyEstimate(at, inp.idK, inp.idT, true);
+  if (!tunerPrepareOutput(at, inp))
+    return {Kp: at.curKp, Kd: at.curKd, valid: false};
+  if (at.escActive && at.carrierApplied){
+    const before = at.windowSamples;
+    tunerAccumulate(at, e, inp.rudderDeg, inp.dt, true, at.appliedPhase);
+    if (at.windowSamples === before){
+      tunerFreeze(at, 'INVALID_INPUT');
+      return {Kp: at.curKp, Kd: at.curKd, valid: false};
+    }
+    if (at.windowElapsed + 1e-10*at.window >= at.window)
+      tunerSettleWindow(at, {valid: inp.idValid, K: inp.idK, T: inp.idT});
+  } else {
+    at.prevDelta = inp.rudderDeg;
+  }
+  if (!tunerPrepareOutput(at, inp))
+    return {Kp: at.curKp, Kd: at.curKd, valid: false};
+  const cmd = tunerCurrentGains(at);
+  if (at.escActive) tunerEscDither(at, cmd, inp.dt);
+  cmd.valid = Number.isFinite(cmd.Kp) && Number.isFinite(cmd.Kd) && cmd.Kp > 0 && cmd.Kd >= 0;
+  if (at.enabled && at.baselineEstablished && inp.idValid)
+    cmd.valid = cmd.valid && stabilityCheck(inp.idK, inp.idT, cmd.Kp, cmd.Kd, 0, at);
+  if (!cmd.valid) tunerFreeze(at, 'UNSAFE_CENTER');
+  return cmd;
 }
 </script>
 <script>
@@ -557,7 +866,9 @@ function mvUpdate(headingAct, rateAct, dt){
   let advance = false;
   switch (cur.trigger){
     case 'HEADING_REACHED':
-      if (Math.abs(mv.cumHeading) >= Math.abs(cur.threshold)) advance = true;
+      // 镜像 maneuver_sequencer.h P12：方向敏感触发 cum·thr ≥ thr²，
+      // 反舵后惯性顺漂不再把航段预触发
+      if (mv.cumHeading * cur.threshold >= cur.threshold * cur.threshold) advance = true;
       break;
     case 'TIME':
       if (mv.legElapsed >= cur.threshold) advance = true;
@@ -576,11 +887,11 @@ function mvUpdate(headingAct, rateAct, dt){
   }
   return cmd;
 }
-// 预置机动
+// 预置机动（镜像 maneuver_sequencer.h，P12 整改：HEADING_REACHED 阈值带符号）
 function mvWilliamson(psi0, dMax){
   return [
     {mode:'RUDDER', target:+dMax, trigger:'HEADING_REACHED', threshold:60, next:1},
-    {mode:'RUDDER', target:-dMax, trigger:'HEADING_REACHED', threshold:180, next:2},
+    {mode:'RUDDER', target:-dMax, trigger:'HEADING_REACHED', threshold:-180, next:2},
     {mode:'HEADING', target:normDeg(psi0+180), trigger:'NONE', threshold:0, next:-1},
   ];
 }
@@ -590,20 +901,26 @@ function mvUTurn(psi0, right){
 function mvZigzag(psi0, dz, phiz, N){
   const legs = []; let pos = true;
   for (let i=0;i<2*N;i++){
-    legs.push({mode:'RUDDER', target:pos?+dz:-dz, trigger:'HEADING_REACHED', threshold:phiz,
-               next:(i+1<2*N)?(i+1):-1});
+    legs.push({mode:'RUDDER', target:pos?+dz:-dz, trigger:'HEADING_REACHED',
+               threshold:pos?+phiz:-phiz, next:(i+1<2*N)?(i+1):-1});
     pos = !pos;
   }
   return legs;
 }
 function mvCircles(dCmd, totalDeg){
-  return [{mode:'RUDDER', target:dCmd, trigger:'HEADING_REACHED', threshold:totalDeg, next:-1}];
+  return [{mode:'RUDDER', target:dCmd, trigger:'HEADING_REACHED',
+           threshold:dCmd >= 0 ? totalDeg : -totalDeg, next:-1}];
 }
-function mvCloverleaf(psi0, tLeg){
+// 镜像 maneuver_sequencer_cloverleaf（P7/P12：转向段改 RUDDER 恒舵角 + 带符号
+// 270° 阈值；四段同向，直航段保持出转航向 ψ0+dir·270°·(i+1)）
+function mvCloverleaf(psi0, tLeg, dMax){
+  const dir = dMax >= 0 ? 1 : -1;
   const legs = [];
   for (let i=0;i<4;i++){
-    legs.push({mode:'HEADING', target:normDeg(psi0+270*(i+1)), trigger:'HEADING_REACHED', threshold:270, next:2*i+1});
-    legs.push({mode:'HEADING', target:normDeg(psi0+270*(i+1)), trigger:'TIME', threshold:tLeg, next:(i<3)?(2*i+2):-1});
+    legs.push({mode:'RUDDER', target:dMax, trigger:'HEADING_REACHED',
+               threshold:dir*270, next:2*i+1});
+    legs.push({mode:'HEADING', target:normDeg(psi0+dir*270*(i+1)),
+               trigger:'TIME', threshold:tLeg, next:(i<3)?(2*i+2):-1});
   }
   return legs;
 }
@@ -637,7 +954,41 @@ function simStep(dt){
 <script>
 // ============ 主控制循环 ============
 let simTimer = null;
-let escAccum = 0;
+
+// 镜像 autopilot_core_heading_control_step_：调度查询 → 喂辨识器（自降频）→
+// auto_tuner_tick 定增益（含 ESC 载波）→ PD 闭环；机动完成拍复用本函数（P11）
+function headingControlStep(s, dt){
+  const g = schedQuery(s.speedKn, s.seaState, State.sched);
+  idUpdate(s.rudderDeg, s.rateDegS, dt, State.id, State.id);
+  const cmd = tunerTick(State.at, {
+    headingRefDeg: State.headingRef, headingDeg: s.headingDeg, rudderDeg: s.rudderDeg,
+    speedKn: s.speedKn, dt: dt, schedKp: g.Kp, schedKd: g.Kd,
+    idExcited: State.id.excited, idValid: idValid(State.id),
+    idK: State.id.K, idT: State.id.T });
+  if (!cmd.valid) return State.sim.deltaCmd;  // 镜像 C 端：调参器故障保持上一拍舵令
+  State.pd.Kp = cmd.Kp; State.pd.Kd = cmd.Kd;
+  return pdUpdate(State.headingRef, s.headingDeg, State.pd, State.pdState);
+}
+
+// 镜像 autopilot_core_set_mode：切模式清理 PD/调参/辨识残留；
+// 切入自动模式时以实际舵角初始化舵速限幅基准，避免舵令从 0° 爬升
+function setMode(m){
+  if (m === State.mode) return;
+  Object.assign(State.pdState, {prevErr:0, prevDeriv:0, prevOut:0, first:true, status:'OK'});
+  tunerSuspend(State.at);
+  idSuspend(State.id);
+  if ((m === 'AUTO_HEADING' || m === 'AUTO_MANEUVER') && Number.isFinite(State.sensor.rudderDeg))
+    State.pdState.prevOut = State.sensor.rudderDeg;
+  State.mode = m;
+}
+
+// 镜像 autopilot_core_start_maneuver：切模式（含状态清理）+ 装载航段
+function startManeuver(legs){
+  setMode('AUTO_MANEUVER');
+  tunerSuspend(State.at);
+  idSuspend(State.id);
+  mvSetLegs(legs);
+}
 
 function controlStep(){
   // 数据来源是控制循环的入口条件；迟到的定时器回调也不得覆盖 ECU 遥测。
@@ -653,40 +1004,30 @@ function controlStep(){
     case 'MANUAL':
       rudderCmd = s.rudderDeg;
       break;
-    case 'AUTO_HEADING': {
-      const g = schedQuery(s.speedKn, s.seaState, State.sched);
-      // 自动优化
-      if (s.speedKn <= State.at.hsDeact){
-        State.at.enabled = true;
-        idUpdate(s.rudderDeg, s.rateDegS, State.id, State.id);
-        if (State.id.excited){
-          const [Kp2, Kd2] = polePlacement(State.id.K, State.id.T, State.at.zeta, State.at.wn);
-          if (stabilityCheck(State.id.K, State.id.T, Kp2, Kd2, 0, State.at)){
-            State.at.baselineKp = Kp2; State.at.baselineKd = Kd2;
-            g.Kp = Kp2; g.Kd = Kd2;
-          }
-        }
-      } else { State.at.enabled = false; }
-      const e = diffDeg(State.headingRef, s.headingDeg);
-      accumulateJ(e, s.rudderDeg, State.at, State.at);
-      State.pd.Kp = g.Kp; State.pd.Kd = g.Kd;
-      rudderCmd = pdUpdate(State.headingRef, s.headingDeg, State.pd, State.pdState);
-      // ESC 周期触发
-      escAccum += dt;
-      if (escAccum >= State.at.window){
-        escStep(State.at, State.at);
-        escAccum = 0;
-      }
+    case 'AUTO_HEADING':
+      rudderCmd = headingControlStep(s, dt);
       break;
-    }
     case 'AUTO_MANEUVER': {
       const cmd = mvUpdate(s.headingDeg, s.rateDegS, dt);
-      if (State.mv.done){ State.mode = 'AUTO_HEADING'; $('modeSel').value='AUTO_HEADING'; break; }
+      if (State.mv.done){
+        // 镜像 P11：完成拍不输出 0，保持当前航向并立即转入航向保持闭环
+        State.mode = 'AUTO_HEADING'; $('modeSel').value = 'AUTO_HEADING';
+        State.headingRef = s.headingDeg;
+        idSuspend(State.id);
+        rudderCmd = headingControlStep(s, dt);
+        break;
+      }
       if (cmd.isHeading){
+        // 镜像 P13：机动 HEADING 段补增益调度查询
+        const g = schedQuery(s.speedKn, s.seaState, State.sched);
+        State.pd.Kp = g.Kp; State.pd.Kd = g.Kd;
         State.headingRef = cmd.heading;
         rudderCmd = pdUpdate(cmd.heading, s.headingDeg, State.pd, State.pdState);
       } else {
-        rudderCmd = cmd.rudder;
+        // 镜像 P7：RUDDER 段经 saturate 施加限幅/限速/量化并推进限速基准；
+        // 下一 HEADING 段不跨 RUDDER 段沿用旧航向微分
+        rudderCmd = pdSaturate(cmd.rudder, State.pd, State.pdState);
+        State.pdState.first = true; State.pdState.prevDeriv = 0;
       }
       break;
     }
@@ -744,12 +1085,15 @@ function resetOfflineSimulation(){
   Object.assign(State.sim, {psi:0, r:0, delta:0, deltaCmd:0});
   State.sensor = {headingDeg:0, rateDegS:0, rudderDeg:0,
                   speedKn: Number($('sl_spd').value), seaState:Number($('sl_sea').value)};
-  Object.assign(State.pdState, {prevErr:0, prevDeriv:0, prevOut:0, first:true});
-  Object.assign(State.id, {K:0, T:0, prevR:0, first:true, excited:false,
+  Object.assign(State.pdState, {prevErr:0, prevDeriv:0, prevOut:0, first:true, status:'OK'});
+  Object.assign(State.id, {theta0:0, theta1:0, K:0, T:0, prevR:0, elapsed:0,
+                          first:true, excited:false,
                           P:[[State.id.p0,0],[0,State.id.p0]]});
-  Object.assign(State.at, {enabled:false, escPhase:0, J:0, prevDelta:0,
-                          winE:[], winD:[], winDD:[]});
-  escAccum = 0;
+  // 重启仿真保留人工/辨识基线，只清除测量与载波状态
+  tunerClearWindow(State.at);
+  Object.assign(State.at, {enabled:false, escPhase:0, J:0, lastJ:0, prevDelta:0,
+                          gradKp:0, gradKd:0, carrierApplied:false, appliedPhase:0,
+                          escActive:false, freezeReason:'NO_BASELINE'});
   mvSetLegs([]);
   if (State.mode === 'AUTO_MANEUVER') {
     State.mode = 'AUTO_HEADING';
@@ -872,15 +1216,23 @@ document.querySelectorAll('.tabs button').forEach(btn => {
 
 // 模式切换
 $('modeSel').onchange = e => {
-  State.mode = e.target.value;
+  setMode(e.target.value);
   log('模式切换 → ' + State.mode, 'info');
+  if (State.ws && State.ws.readyState===1) sendParamsToEcu('mode');
 };
 
 // 航向目标
 $('applyHeadingBtn').onclick = () => {
-  State.headingRef = parseFloat($('headingRef').value);
+  const v = parseFloat($('headingRef').value);
+  if (!Number.isFinite(v)){
+    log('航向目标非法，已拒绝', 'err');
+    $('headingRef').value = State.headingRef;
+    return;
+  }
+  State.headingRef = v;
   State.pdState.first = true;
   log('航向目标 → ' + State.headingRef + '°', 'info');
+  if (State.ws && State.ws.readyState===1) sendParamsToEcu('mode');
 };
 
 // 仿真启停
@@ -899,22 +1251,32 @@ $('simStopBtn').onclick = () => {
   log('仿真停止', 'warn');
 };
 
-// PD 参数应用
+// PD 参数应用（镜像 pd_controller_try_set_params：非法配置拒绝并保留原配置与原状态）
 $('pdApplyBtn').onclick = () => {
-  State.pd.Kp = parseFloat($('pd_Kp').value);
-  State.pd.Kd = parseFloat($('pd_Kd').value);
-  State.pd.dMax = parseFloat($('pd_dMax').value);
-  State.pd.ddMax = parseFloat($('pd_ddMax').value);
-  State.pd.deadzone = parseFloat($('pd_deadzone').value);
-  State.pd.tau = parseFloat($('pd_tau').value);
-  State.pd.quant = parseFloat($('pd_quant').value);
-  const newDt = parseFloat($('pd_dt').value);
-  if (Math.abs(newDt - State.pd.dt) > 1e-6 && simTimer){
+  const cand = {
+    Kp: parseFloat($('pd_Kp').value), Kd: parseFloat($('pd_Kd').value),
+    dMax: parseFloat($('pd_dMax').value), ddMax: parseFloat($('pd_ddMax').value),
+    deadzone: parseFloat($('pd_deadzone').value), tau: parseFloat($('pd_tau').value),
+    quant: parseFloat($('pd_quant').value), dt: parseFloat($('pd_dt').value),
+  };
+  const vstat = pdValidateParams(cand);
+  // 离线仿真舵角一阶滞后（τ=0.5s）在 dt>0.5s 时数值发散，一并拒绝
+  if (vstat !== 'OK' || cand.dt > 0.5){
+    log(`PD 参数非法（${vstat !== 'OK' ? vstat : 'dt 超出离线仿真稳定范围'}），保持原配置`, 'err');
+    $('pd_Kp').value = State.pd.Kp; $('pd_Kd').value = State.pd.Kd;
+    $('pd_dMax').value = State.pd.dMax; $('pd_ddMax').value = State.pd.ddMax;
+    $('pd_deadzone').value = State.pd.deadzone; $('pd_tau').value = State.pd.tau;
+    $('pd_quant').value = State.pd.quant; $('pd_dt').value = State.pd.dt;
+    return;
+  }
+  const oldDt = State.pd.dt;
+  Object.assign(State.pd, cand);
+  Object.assign(State.pdState, {prevErr:0, prevDeriv:0, prevOut:0, first:true, status:'OK'});
+  tunerManualBaseline(State.at, cand.Kp, cand.Kd);
+  if (Math.abs(cand.dt - oldDt) > 1e-6 && simTimer){
     clearInterval(simTimer);
-    State.pd.dt = newDt;
-    simTimer = setInterval(controlStep, newDt * 1000);
-  } else { State.pd.dt = newDt; }
-  State.pdState.first = true;
+    simTimer = setInterval(controlStep, cand.dt * 1000);
+  }
   // 同步滑块
   $('sl_Kp').value = State.pd.Kp; $('sl_Kp_v').textContent = State.pd.Kp.toFixed(2);
   $('sl_Kd').value = State.pd.Kd; $('sl_Kd_v').textContent = State.pd.Kd.toFixed(2);
@@ -940,7 +1302,18 @@ function renderSchedTable(){
   tb.querySelectorAll('input').forEach(inp => {
     inp.onchange = e => {
       const i = +e.target.dataset.i, k = e.target.dataset.k;
-      State.sched[i][k] = parseFloat(e.target.value);
+      const v = parseFloat(e.target.value);
+      const ok = Number.isFinite(v) &&
+        (k === 'speedMin' ? v >= 0 :
+         k === 'speedMax' ? v > 0 :
+         k === 'seaState' ? Number.isInteger(v) && v >= 0 && v <= 3 :
+         k === 'Kp' ? v > 0 : v >= 0);
+      if (!ok){
+        log(`调度表第 ${i+1} 行 ${k} 非法，已拒绝`, 'err');
+        e.target.value = State.sched[i][k];
+        return;
+      }
+      State.sched[i][k] = v;
     };
   });
   tb.querySelectorAll('button[data-del]').forEach(b => {
@@ -956,57 +1329,98 @@ $('schedAddBtn').onclick = () => {
   renderSchedTable();
 };
 $('schedApplyBtn').onclick = () => {
+  if (!schedValidateTable(State.sched)){
+    log('调度表非法（需同海况按速度严格有序、区间不重叠、Kp>0、Kd≥0），未下发', 'err');
+    return;
+  }
   log(`调度表已应用 (${State.sched.length} 条)`, 'ok');
   sendParamsToEcu('sched');
 };
 renderSchedTable();
 
-// 辨识参数
+// 辨识参数（镜像 nomoto_identifier_set_params：整组校验后应用并复位辨识器）
 $('idApplyBtn').onclick = () => {
-  State.id.lambda = parseFloat($('id_lambda').value);
-  State.id.dt = parseFloat($('id_dt').value);
-  State.id.deltaMin = parseFloat($('id_deltaMin').value);
-  State.id.rMin = parseFloat($('id_rMin').value);
-  State.id.p0 = parseFloat($('id_p0').value);
+  const cand = {
+    lambda: parseFloat($('id_lambda').value), beatSec: parseFloat($('id_beatSec').value),
+    deltaMin: parseFloat($('id_deltaMin').value), rMin: parseFloat($('id_rMin').value),
+    drMin: parseFloat($('id_drMin').value), p0: parseFloat($('id_p0').value),
+  };
+  const ok = Object.values(cand).every(Number.isFinite) &&
+    cand.lambda > 0 && cand.lambda <= 1 && cand.beatSec > 0 && cand.beatSec <= 60 &&
+    cand.deltaMin >= 0 && cand.rMin >= 0 && cand.drMin >= 0 && cand.p0 > 0;
+  if (!ok){
+    log('辨识参数非法，保持原配置', 'err');
+    $('id_lambda').value = State.id.lambda; $('id_beatSec').value = State.id.beatSec;
+    $('id_deltaMin').value = State.id.deltaMin; $('id_rMin').value = State.id.rMin;
+    $('id_drMin').value = State.id.drMin; $('id_p0').value = State.id.p0;
+    return;
+  }
+  Object.assign(State.id, cand);
+  Object.assign(State.id, {theta0:0, theta1:0, K:0, T:0, prevR:0, elapsed:0,
+                          first:true, excited:false, P:[[cand.p0,0],[0,cand.p0]]});
   log('辨识参数已应用', 'ok');
   sendParamsToEcu('id');
 };
 $('idResetBtn').onclick = () => {
-  State.id.K = 0; State.id.T = 0; State.id.first = true;
-  State.id.P = [[State.id.p0,0],[0,State.id.p0]];
+  Object.assign(State.id, {theta0:0, theta1:0, K:0, T:0, prevR:0, elapsed:0,
+                          first:true, excited:false,
+                          P:[[State.id.p0,0],[0,State.id.p0]]});
   log('辨识器已重置', 'warn');
 };
 
-// 自动优化参数
+// 自动优化参数（镜像 auto_tuner_set_params：整组校验后应用并复位运行状态）
 $('atApplyBtn').onclick = () => {
-  State.at.zeta = parseFloat($('at_zeta').value);
-  State.at.wn = parseFloat($('at_wn').value);
-  State.at.escAmp = parseFloat($('at_escAmp').value);
-  State.at.escFreq = parseFloat($('at_escFreq').value);
-  State.at.escStep = parseFloat($('at_escStep').value);
-  State.at.wU = parseFloat($('at_wU').value);
-  State.at.wDu = parseFloat($('at_wDu').value);
-  State.at.maxUpd = parseFloat($('at_maxUpd').value);
-  State.at.zetaMin = parseFloat($('at_zetaMin').value);
-  State.at.wnMax = parseFloat($('at_wnMax').value);
-  State.at.oscMax = parseFloat($('at_oscMax').value);
-  State.at.hsDeact = parseFloat($('at_hsDeact').value);
-  State.at.window = parseFloat($('at_window').value);
+  const cand = {
+    zeta: parseFloat($('at_zeta').value), wn: parseFloat($('at_wn').value),
+    escAmp: parseFloat($('at_escAmp').value), escFreq: parseFloat($('at_escFreq').value),
+    escStep: parseFloat($('at_escStep').value), wU: parseFloat($('at_wU').value),
+    wDu: parseFloat($('at_wDu').value), maxUpd: parseFloat($('at_maxUpd').value),
+    zetaMin: parseFloat($('at_zetaMin').value), wnMax: parseFloat($('at_wnMax').value),
+    oscMax: parseFloat($('at_oscMax').value), hsDeact: parseFloat($('at_hsDeact').value),
+    window: parseFloat($('at_window').value),
+  };
+  const ok = Object.values(cand).every(Number.isFinite) &&
+    cand.zeta > 0 && cand.wn > 0 && cand.escAmp >= 0 && cand.escAmp < 1 &&
+    cand.escFreq >= 0 && cand.escStep > 0 && cand.wU >= 0 && cand.wDu >= 0 &&
+    cand.maxUpd > 0 && cand.maxUpd <= 1 && cand.zetaMin > 0 && cand.wnMax > 0 &&
+    cand.oscMax >= 0 && cand.hsDeact >= 0 && cand.window > 0;
+  if (!ok){
+    log('自动优化参数非法，保持原配置', 'err');
+    $('at_zeta').value = State.at.zeta; $('at_wn').value = State.at.wn;
+    $('at_escAmp').value = State.at.escAmp; $('at_escFreq').value = State.at.escFreq;
+    $('at_escStep').value = State.at.escStep; $('at_wU').value = State.at.wU;
+    $('at_wDu').value = State.at.wDu; $('at_maxUpd').value = State.at.maxUpd;
+    $('at_zetaMin').value = State.at.zetaMin; $('at_wnMax').value = State.at.wnMax;
+    $('at_oscMax').value = State.at.oscMax; $('at_hsDeact').value = State.at.hsDeact;
+    $('at_window').value = State.at.window;
+    return;
+  }
+  Object.assign(State.at, cand);
+  tunerResetRuntime(State.at);
   log('自动优化参数已应用', 'ok');
   sendParamsToEcu('tuner');
 };
+// 用户使能覆盖位（与速度门分开）：禁用时调参器每拍冻结，启用时由速度门恢复
 $('atEnableBtn').onclick = () => {
-  State.at.enabled = true;
+  State.at.userEnabled = true;
   log('自动优化已启用', 'ok');
+  if (State.ws && State.ws.readyState===1) sendParamsToEcu('tuner');
 };
 $('atDisableBtn').onclick = () => {
-  State.at.enabled = false;
+  State.at.userEnabled = false;
   log('自动优化已禁用', 'warn');
+  if (State.ws && State.ws.readyState===1) sendParamsToEcu('tuner');
 };
-$('atEscBtn').onclick = () => escStep(State.at, State.at);
+// ESC 一步：结算当前（部分）窗口（镜像 auto_tuner_esc_step 调试原语）
+$('atEscBtn').onclick = () => {
+  if (tunerSettleWindow(State.at, idSnapshot(State.id)) === null)
+    log('ESC 一步未执行（未启用/无基线/窗口为空）', 'warn');
+};
+// 回退基线（镜像 auto_tuner_revert）：恢复 ESC 持有的中心增益并重锚测量
 $('atRevertBtn').onclick = () => {
-  State.pd.Kp = State.at.baselineKp;
-  State.pd.Kd = State.at.baselineKd;
+  State.at.curKp = State.at.baselineKp; State.at.curKd = State.at.baselineKd;
+  State.pd.Kp = State.at.baselineKp; State.pd.Kd = State.at.baselineKd;
+  tunerRebaseEsc(State.at);
   log(`回退基线: Kp=${State.at.baselineKp} Kd=${State.at.baselineKd}`, 'warn');
 };
 
@@ -1021,18 +1435,17 @@ document.querySelectorAll('button[data-mv]').forEach(b => {
       case 'uTurnRight': legs = mvUTurn(psi0, true); break;
       case 'zigzag':     legs = mvZigzag(psi0, 10, 10, 5); break;
       case 'circles':    legs = mvCircles(15, 360); break;
-      case 'cloverleaf': legs = mvCloverleaf(psi0, 30); break;
+      case 'cloverleaf': legs = mvCloverleaf(psi0, 30, 20); break;
       case 'search':     legs = mvSearch(psi0, 30, 10, 6); break;
     }
-    mvSetLegs(legs);
-    State.mode = 'AUTO_MANEUVER';
+    startManeuver(legs);
     $('modeSel').value = 'AUTO_MANEUVER';
     log(`启动机动: ${b.dataset.mv} (${legs.length} 段)`, 'info');
   };
 });
 $('mvStopBtn').onclick = () => {
   mvSetLegs([]);
-  State.mode = 'AUTO_HEADING';
+  setMode('AUTO_HEADING');
   $('modeSel').value = 'AUTO_HEADING';
   log('机动已停止', 'warn');
 };
@@ -1051,7 +1464,10 @@ $('psSaveBtn').onclick = () => {
 };
 $('psLoadBtn').onclick = () => {
   State.id.K = State.ps.K; State.id.T = State.ps.T;
+  State.id.theta0 = State.ps.K*State.id.dScale;
+  State.id.theta1 = State.ps.T*State.id.drScale;
   State.pd.Kp = State.ps.Kp; State.pd.Kd = State.ps.Kd;
+  tunerManualBaseline(State.at, State.ps.Kp, State.ps.Kd);
   $('pd_Kp').value = State.pd.Kp; $('pd_Kd').value = State.pd.Kd;
   log(`参数已加载 v${State.ps.version}`, 'info');
 };
@@ -1127,10 +1543,12 @@ function bindSlider(id, valId, fmt, onChange){
 }
 bindSlider('sl_Kp', 'sl_Kp_v', v=>v.toFixed(2), v => {
   State.pd.Kp = v; $('pd_Kp').value = v;
+  tunerManualBaseline(State.at, v, State.at.curKd);
   if (State.ws && State.ws.readyState===1) sendParamsToEcu('pd');
 });
 bindSlider('sl_Kd', 'sl_Kd_v', v=>v.toFixed(2), v => {
   State.pd.Kd = v; $('pd_Kd').value = v;
+  tunerManualBaseline(State.at, State.at.curKp, v);
   if (State.ws && State.ws.readyState===1) sendParamsToEcu('pd');
 });
 bindSlider('sl_hdg', 'sl_hdg_v', v=>v.toFixed(0)+'°', v => {

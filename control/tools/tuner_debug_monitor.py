@@ -19,6 +19,7 @@
 #   PLOT_SIM_AGG=1 python3 tools/tuner_debug_monitor.py --demo --duration 10 --out out/monitor.png
 import argparse
 import csv
+import math
 import os
 import queue
 import subprocess
@@ -334,17 +335,24 @@ class Monitor:
             self.log_fp.close()
 
 
+def positive_float(text):
+    value = float(text)
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError("必须是大于零的有限数")
+    return value
+
+
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser(description="ar_tuner_debug 调试参数实时查看器")
     ap.add_argument("--exe", default=os.path.join(here, "..", "build", "tools", "ar_tuner_debug"),
                     help="ar_tuner_debug 可执行文件路径")
-    ap.add_argument("--interval", type=float, default=0.1, help="status 轮询周期 (s)，默认 0.1")
-    ap.add_argument("--timeout", type=float, default=2.0, help="单次请求/等待通道超时 (s)，默认 2；超时后断开")
-    ap.add_argument("--window", type=float, default=60.0, help="曲线滚动时间窗 (s)，默认 60")
+    ap.add_argument("--interval", type=positive_float, default=0.1, help="status 轮询周期 (s)，默认 0.1")
+    ap.add_argument("--timeout", type=positive_float, default=2.0, help="单次请求/等待通道超时 (s)，默认 2；超时后断开")
+    ap.add_argument("--window", type=positive_float, default=60.0, help="曲线滚动时间窗 (s)，默认 60")
     ap.add_argument("--demo", action="store_true", help="内置激励序列（无需实船即可看到参数变化）")
     ap.add_argument("--log", help="把 status 快照追加写入 CSV")
-    ap.add_argument("--duration", type=float, help="跑固定时长 (s) 后保存退出（无 GUI 冒烟用）")
+    ap.add_argument("--duration", type=positive_float, help="跑固定时长 (s) 后保存退出（无 GUI 冒烟用）")
     ap.add_argument("--out", help="--duration 模式的输出图片路径")
     args = ap.parse_args()
     Monitor(args).run()

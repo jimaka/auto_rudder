@@ -103,7 +103,8 @@ static inline void gain_schedule_query(const gain_schedule_t* self,
         // 在相邻中点间插值；单次遍历，原 vector 时代"避免控制周期内额外分配内存"的考量在定长数组下已不再适用。
         if (speed_kn <= mid) {
             const double span = mid - prev_mid;
-            const double f = (span > 1e-9) ? (speed_kn - prev_mid) / span : 0.0;
+            // validate 已保证同海况中点严格递增，span==0 不可达，判 0 仅作除零兜底
+            const double f = (span > 0.0) ? (speed_kn - prev_mid) / span : 0.0;
             *kp = prev->kp + f * (pt->kp - prev->kp);
             *kd = prev->kd + f * (pt->kd - prev->kd);
             return;

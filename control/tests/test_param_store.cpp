@@ -281,3 +281,19 @@ TEST(ParamStore, ValidCrcDoesNotMakeMalformedScheduleValid) {
         EXPECT_EQ(eeprom.writes, 0u);
     }
 }
+
+TEST(ParamStore, DefaultParamsAreRuntimeFallbackOnlyAndCannotBeSaved) {
+    // 契约锁定：默认参数（k=0, t=0）不满足范围检查，仅作 load 失败后的运行时回退；
+    // EEPROM 安全组须为标定产物，param_store_save 必须拒绝默认参数且一字节不写。
+    control_params_t p;
+    control_params_init(&p);
+    EXPECT_FALSE(control_params_validate_range(&p));
+    const auto before = p;
+    FakeEeprom eeprom{std::vector<uint8_t>(4096, 0x5a), 1000};
+    param_store_t store;
+    param_store_init(&store, fakeRead, fakeWrite, fakeClock, &eeprom);
+    EXPECT_FALSE(param_store_save(&store, &p));
+    EXPECT_EQ(eeprom.writes, 0u);
+    EXPECT_EQ(eeprom.storage.front(), 0x5a);
+    EXPECT_EQ(std::memcmp(&p, &before, sizeof(p)), 0);
+}

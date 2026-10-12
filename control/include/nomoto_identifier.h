@@ -70,23 +70,47 @@ static inline void nomoto_identifier_reset(nomoto_identifier_t* self) {
     self->excited = false;
 }
 
+/* 参数合法性：λ∈(0,1]、beat_sec>0、归一化尺度 d_scale/dr_scale>0、p0>0、
+ * 激励阈值≥0，且全部有限——非法值（如 λ=0 使 1/λ=inf、d_scale=0 使 φ=inf）
+ * 会使 θ/P 在若干拍内退化为 NaN 且不可恢复。 */
+static inline bool nomoto_identifier_validate_params_(const nomoto_identifier_params_t* p) {
+    return p && isfinite(p->lambda) && p->lambda > 0.0 && p->lambda <= 1.0
+        && isfinite(p->beat_sec) && p->beat_sec > 0.0
+        && isfinite(p->delta_min) && p->delta_min >= 0.0
+        && isfinite(p->r_min)    && p->r_min >= 0.0
+        && isfinite(p->dr_min)   && p->dr_min >= 0.0
+        && isfinite(p->p0)       && p->p0 > 0.0
+        && isfinite(p->d_scale)  && p->d_scale > 0.0
+        && isfinite(p->dr_scale) && p->dr_scale > 0.0;
+}
+
+/* 校验后按新参数 reset；非法参数拒绝并保留原配置与辨识状态。 */
+static inline bool nomoto_identifier_try_set_params(nomoto_identifier_t* self,
+                                                    const nomoto_identifier_params_t* p) {
+    if (!nomoto_identifier_validate_params_(p)) return false;
+    self->params = *p;
+    nomoto_identifier_reset(self);
+    return true;
+}
+
 /* 构造：默认参数（对应原默认构造函数） */
 static inline void nomoto_identifier_init(nomoto_identifier_t* self) {
     self->params = nomoto_identifier_default_params();
     nomoto_identifier_reset(self);
 }
 
-/* 构造：指定参数（对应原 explicit NomotoIdentifier(const Params&)） */
+/* 构造：指定参数（对应原 explicit NomotoIdentifier(const Params&)）。
+ * 非法构造参数也必须留下完整、可用的默认辨识器。 */
 static inline void nomoto_identifier_init_params(nomoto_identifier_t* self,
                                                  const nomoto_identifier_params_t* p) {
-    self->params = *p;
-    nomoto_identifier_reset(self);
+    nomoto_identifier_init(self);
+    (void)nomoto_identifier_try_set_params(self, p);
 }
 
+/* 同 try_set_params 的 void 形式；调用方需获知成败时改用 try_set_params。 */
 static inline void nomoto_identifier_set_params(nomoto_identifier_t* self,
                                                 const nomoto_identifier_params_t* p) {
-    self->params = *p;
-    nomoto_identifier_reset(self);
+    (void)nomoto_identifier_try_set_params(self, p);
 }
 
 static inline const nomoto_identifier_params_t* nomoto_identifier_params(
@@ -171,9 +195,22 @@ static inline bool nomoto_identifier_update(nomoto_identifier_t* self,
             self->P[i][j] = invL * (self->P[i][j] - gainK[i]*Pphi[j]);
         }
     }
+    /* 浮点下 P01/P10 独立递推存在 ulp 级舍入差：该反对称分量不受 φᵀPφ 压制，
+     * 每拍被 1/λ 乘性放大（纯指数增长，约 10h 连续激励后 θ/P 突变 NaN）。
+     * 每拍对称化消除该分量。 */
+    self->P[0][1] = self->P[1][0] = 0.5 * (self->P[0][1] + self->P[1][0]);
     /* 对角元保底 */
     if (self->P[0][0] < pFloor) self->P[0][0] = pFloor;
     if (self->P[1][1] < pFloor) self->P[1][1] = pFloor;
+
+    /* 自愈兜底：θ/P 一旦出现非有限值即回初始状态，
+     * 后续首个有效样本重新播种时间锚。 */
+    if (!isfinite(self->theta[0]) || !isfinite(self->theta[1]) ||
+        !isfinite(self->P[0][0]) || !isfinite(self->P[0][1]) ||
+        !isfinite(self->P[1][0]) || !isfinite(self->P[1][1])) {
+        nomoto_identifier_reset(self);
+        return false;
+    }
 
     self->prev_r = r;
     return true;

@@ -95,13 +95,22 @@ TEST(PdController, FirstBeatNoDerivativeKick) {
 }
 
 TEST(PdController, Quantization) {
-    pd_controller_params_t p = defaultParams();
-    pd_controller_t pd;
-    pd_controller_init_params(&pd, &p);
-    for (int i = 0; i < 10; ++i) {
-        double out = pd_controller_update(&pd, 5.0 + i * 0.01, 0.0);
-        double r = std::round(out / 0.1) * 0.1;
-        EXPECT_NEAR(out, r, 1e-9);
+    // 舵速限幅不得掩盖量化断言：ddMax 放大到单拍可达满幅（舵速限幅永不绑定），
+    // ref 取非格点值，格点只能来自 pd_controller_saturate 的取整
+    for (double ref : {5.03, -7.37, 12.34}) {
+        pd_controller_params_t p = defaultParams();
+        p.ddMax = 2000.0;  // 40°/拍 > dMax=35
+        pd_controller_t pd;
+        pd_controller_init_params(&pd, &p);
+        ASSERT_GT(p.ddMax * p.dt, p.dMax);  // 确认舵速限幅不可能绑定
+        const double expected = std::round(ref / 0.1) * 0.1;
+        ASSERT_GT(std::abs(expected - ref), 1e-6);  // 输入本身非格点
+        for (int i = 0; i < 10; ++i) {
+            double out = pd_controller_update(&pd, ref, 0.0);
+            double r = std::round(out / 0.1) * 0.1;
+            EXPECT_NEAR(out, r, 1e-9) << "ref=" << ref << " beat " << i;
+            EXPECT_NEAR(out, expected, 1e-9) << "ref=" << ref << " beat " << i;
+        }
     }
 }
 

@@ -539,6 +539,30 @@ TEST(AutopilotCore, InvalidAutomaticSamplesHoldOutputAndRecover) {
     }
 }
 
+TEST(AutopilotCore, FaultRecoveryRateLimitsFromActualRudder) {
+    // 故障窗口内实际舵面偏离保持的舵令时，恢复拍须以实际舵角为舵速限幅基准。
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
+    autopilot_core_set_mode(&ap, AP_MODE_AUTO_HEADING);
+    autopilot_core_set_heading_ref(&ap, 30);
+    sensor_input_t s = {0, 0, 0, 10, 0};
+    double cmd = 0;
+    for (int k = 0; k < 500; ++k) cmd = autopilot_core_step(&ap, &s, .02);
+    EXPECT_DOUBLE_EQ(cmd, 35.0);
+    // 航向 NaN 故障期间舵面漂到 -20°（本地操舵/执行器未跟踪保持的舵令）。
+    s.headingDeg = std::numeric_limits<double>::quiet_NaN();
+    s.rudderDeg = -20;
+    for (int k = 0; k < 100; ++k) {
+        ASSERT_EQ(autopilot_core_step_checked(&ap, &s, .02).status, AP_CONTROL_INVALID_INPUT);
+    }
+    s.headingDeg = 0;
+    const auto out = autopilot_core_step_checked(&ap, &s, .02);
+    ASSERT_EQ(out.status, AP_CONTROL_OK);
+    // 修复前恢复拍以旧舵令 +35° 为基准输出 35.0°，与实际舵面脱节 55°。
+    EXPECT_NEAR(out.rudderCmdDeg, -19.8, 1e-12);
+    EXPECT_LE(std::abs(out.rudderCmdDeg - s.rudderDeg), .2 + 1e-12);
+}
+
 TEST(AutopilotCore, StartupInvalidOutputIsNotUsable) {
     autopilot_core_t ap;
     autopilot_core_init(&ap);
@@ -568,10 +592,19 @@ TEST(AutopilotCore, InvalidReferenceAndPeriodDoNotAdvanceControl) {
     const double previous = autopilot_core_step(&ap, &s, .02);
     const auto count = ap.tuner_.win_counter_;
     const double elapsed = ap.identifier_.elapsed;
-    for (double dt : {0.0, -.02, .005, std::numeric_limits<double>::infinity(),
+    for (double dt : {0.0, -.02, std::numeric_limits<double>::infinity(),
                       std::numeric_limits<double>::quiet_NaN()}) {
         auto out = autopilot_core_step_checked(&ap, &s, dt);
         EXPECT_NE(out.status, AP_CONTROL_OK);
+        EXPECT_DOUBLE_EQ(out.rudderCmdDeg, previous);
+        EXPECT_DOUBLE_EQ(ap.pd_.p_.dt, .02);
+        EXPECT_EQ(ap.tuner_.win_counter_, count);
+        EXPECT_DOUBLE_EQ(ap.identifier_.elapsed, elapsed);
+    }
+    // dt=.005 过输入门禁但违反量化/舵速可行性，须走 PD_ERROR 而非其他拒绝路径。
+    {
+        auto out = autopilot_core_step_checked(&ap, &s, .005);
+        EXPECT_EQ(out.status, AP_CONTROL_PD_ERROR);
         EXPECT_DOUBLE_EQ(out.rudderCmdDeg, previous);
         EXPECT_DOUBLE_EQ(ap.pd_.p_.dt, .02);
         EXPECT_EQ(ap.tuner_.win_counter_, count);

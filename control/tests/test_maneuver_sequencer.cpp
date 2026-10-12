@@ -322,3 +322,100 @@ TEST(ManeuverSequencer, HeadingReachedIsDirectionAware) {
     }
     EXPECT_TRUE(advanced) << "真正反向过阈值后必须切段";
 }
+
+TEST(ManeuverSequencer, RateTriggerAdvances) {
+    // MANEUVER_LEG_TRIGGER_RATE：恒速率场景 |rate| ≤ threshold 才切段
+    maneuver_sequencer_t s;
+    maneuver_sequencer_init(&s);
+    maneuver_leg_t legs[2] = {
+        {MANEUVER_LEG_MODE_RUDDER, 20.0, MANEUVER_LEG_TRIGGER_RATE, 0.5, 1},
+        {MANEUVER_LEG_MODE_HEADING, 45.0, MANEUVER_LEG_TRIGGER_NONE, 0.0, -1},
+    };
+    maneuver_sequencer_set_legs(&s, legs, 2);
+    double hdg = 0.0;
+    const double dt = 0.1;
+    // 恒速率 5°/s 高于阈值 0.5°/s：不得切段，持续输出段 0 舵令
+    for (int k = 0; k < 50; ++k) {
+        const maneuver_sequencer_cmd_t cmd = step(&s, &hdg, 5.0, dt);
+        ASSERT_EQ(maneuver_sequencer_current_index(&s), 0) << "beat " << k << "：|rate|>阈值不得切段";
+        EXPECT_FALSE(cmd.is_heading);
+        EXPECT_NEAR(cmd.rudder, 20.0, 1e-9);
+    }
+    // 速率降至阈值边界（≤）：立即切到段 1
+    step(&s, &hdg, 0.5, dt);
+    EXPECT_EQ(maneuver_sequencer_current_index(&s), 1);
+    const maneuver_sequencer_cmd_t cmd = step(&s, &hdg, 0.0, dt);
+    EXPECT_TRUE(cmd.is_heading);
+    EXPECT_NEAR(cmd.heading, 45.0, 1e-9);
+}
+
+TEST(ManeuverSequencer, LegsAccessorsExposeLoadedSequence) {
+    // legs()/leg_count() 直通断言：装载后逐段内容与输入一致
+    maneuver_sequencer_t s;
+    maneuver_sequencer_init(&s);
+    EXPECT_EQ(maneuver_sequencer_leg_count(&s), 0u);
+    maneuver_leg_t legs[MANEUVER_SEQUENCER_MAX_LEGS];
+    const size_t n = maneuver_sequencer_williamson(legs, MANEUVER_SEQUENCER_MAX_LEGS, 0.0, 25.0);
+    ASSERT_EQ(n, 3u);
+    maneuver_sequencer_set_legs(&s, legs, n);
+    EXPECT_EQ(maneuver_sequencer_leg_count(&s), n);
+    const maneuver_leg_t* loaded = maneuver_sequencer_legs(&s);
+    ASSERT_NE(loaded, nullptr);
+    for (size_t i = 0; i < n; ++i) {
+        EXPECT_EQ(loaded[i].mode, legs[i].mode) << "leg " << i;
+        EXPECT_DOUBLE_EQ(loaded[i].target, legs[i].target) << "leg " << i;
+        EXPECT_EQ(loaded[i].trigger, legs[i].trigger) << "leg " << i;
+        EXPECT_DOUBLE_EQ(loaded[i].threshold, legs[i].threshold) << "leg " << i;
+        EXPECT_EQ(loaded[i].next, legs[i].next) << "leg " << i;
+    }
+}
+
+TEST(ManeuverSequencer, SetLegsNullClearsSequence) {
+    // set_legs(NULL, n>0) 不得 memcpy 空指针，按空序列处理
+    maneuver_sequencer_t s;
+    maneuver_sequencer_init(&s);
+    maneuver_leg_t legs[1] = {{MANEUVER_LEG_MODE_HEADING, 10.0, MANEUVER_LEG_TRIGGER_NONE, 0.0, -1}};
+    maneuver_sequencer_set_legs(&s, legs, 1);
+    ASSERT_FALSE(maneuver_sequencer_done(&s));
+    maneuver_sequencer_set_legs(&s, nullptr, 3);
+    EXPECT_TRUE(maneuver_sequencer_done(&s));
+    EXPECT_EQ(maneuver_sequencer_leg_count(&s), 0u);
+    double hdg = 0.0;
+    const maneuver_sequencer_cmd_t cmd = step(&s, &hdg, 0.0, 0.1);
+    EXPECT_FALSE(cmd.is_heading);
+    EXPECT_DOUBLE_EQ(cmd.rudder, 0.0);
+}
+
+TEST(ManeuverSequencer, PresetsRejectDegenerateParameters) {
+    // N-02 回归：退化参数（非有限/零舵角/非正时长/阈值符号与舵向相反）必须返回 0，
+    // 否则会产生 NaN 舵令、永不切段的挂死序列或瞬间刷段序列
+    maneuver_leg_t legs[MANEUVER_SEQUENCER_MAX_LEGS];
+    EXPECT_EQ(maneuver_sequencer_williamson(legs, MANEUVER_SEQUENCER_MAX_LEGS, 0.0, 0.0), 0u);   // 恒 0 舵 → 挂死
+    EXPECT_EQ(maneuver_sequencer_williamson(legs, MANEUVER_SEQUENCER_MAX_LEGS, 0.0, NAN), 0u);
+    EXPECT_EQ(maneuver_sequencer_williamson(legs, MANEUVER_SEQUENCER_MAX_LEGS, NAN, 25.0), 0u);
+    EXPECT_EQ(maneuver_sequencer_williamson(nullptr, MANEUVER_SEQUENCER_MAX_LEGS, 0.0, 25.0), 0u);
+    EXPECT_EQ(maneuver_sequencer_u_turn(legs, MANEUVER_SEQUENCER_MAX_LEGS, 0.0, true, 0.0), 0u);
+    EXPECT_EQ(maneuver_sequencer_u_turn(legs, MANEUVER_SEQUENCER_MAX_LEGS, 0.0, true, INFINITY), 0u);
+    EXPECT_EQ(maneuver_sequencer_u_turn(legs, MANEUVER_SEQUENCER_MAX_LEGS, NAN, false, 25.0), 0u);
+    EXPECT_EQ(maneuver_sequencer_zigzag(legs, MANEUVER_SEQUENCER_MAX_LEGS, 0.0, 10.0, 0.0, 5, false), 0u);   // 阈值 0 → 瞬间刷段
+    EXPECT_EQ(maneuver_sequencer_zigzag(legs, MANEUVER_SEQUENCER_MAX_LEGS, 0.0, 0.0, 10.0, 5, false), 0u);   // 恒 0 舵 → 挂死
+    EXPECT_EQ(maneuver_sequencer_zigzag(legs, MANEUVER_SEQUENCER_MAX_LEGS, 0.0, 10.0, -10.0, 5, false), 0u); // 阈值符号与舵向相反 → 挂死
+    EXPECT_EQ(maneuver_sequencer_zigzag(legs, MANEUVER_SEQUENCER_MAX_LEGS, 0.0, NAN, 10.0, 5, false), 0u);
+    EXPECT_EQ(maneuver_sequencer_zigzag(legs, MANEUVER_SEQUENCER_MAX_LEGS, 0.0, 10.0, 10.0, 0, false), 0u);
+    EXPECT_EQ(maneuver_sequencer_zigzag(legs, MANEUVER_SEQUENCER_MAX_LEGS, 0.0, 10.0, 10.0, -1, false), 0u);
+    EXPECT_EQ(maneuver_sequencer_circles(legs, MANEUVER_SEQUENCER_MAX_LEGS, 0.0, 360.0), 0u);
+    EXPECT_EQ(maneuver_sequencer_circles(legs, MANEUVER_SEQUENCER_MAX_LEGS, 15.0, 0.0), 0u);    // 阈值 0 → 瞬间结束
+    EXPECT_EQ(maneuver_sequencer_circles(legs, MANEUVER_SEQUENCER_MAX_LEGS, 15.0, -360.0), 0u); // 阈值符号与舵向相反 → 挂死
+    EXPECT_EQ(maneuver_sequencer_circles(legs, MANEUVER_SEQUENCER_MAX_LEGS, NAN, 360.0), 0u);
+    EXPECT_EQ(maneuver_sequencer_cloverleaf(legs, MANEUVER_SEQUENCER_MAX_LEGS, 0.0, 30.0, NAN), 0u);  // NaN 舵令
+    EXPECT_EQ(maneuver_sequencer_cloverleaf(legs, MANEUVER_SEQUENCER_MAX_LEGS, 0.0, 30.0, 0.0), 0u);
+    EXPECT_EQ(maneuver_sequencer_cloverleaf(legs, MANEUVER_SEQUENCER_MAX_LEGS, 0.0, 0.0, 20.0), 0u);  // t_leg=0 → 瞬间刷段
+    EXPECT_EQ(maneuver_sequencer_cloverleaf(legs, MANEUVER_SEQUENCER_MAX_LEGS, 0.0, -30.0, 20.0), 0u);
+    EXPECT_EQ(maneuver_sequencer_cloverleaf(legs, MANEUVER_SEQUENCER_MAX_LEGS, NAN, 30.0, 20.0), 0u);
+    // 合法参数不受影响（同号负值为合法镜像机动）
+    EXPECT_EQ(maneuver_sequencer_williamson(legs, MANEUVER_SEQUENCER_MAX_LEGS, 0.0, 25.0), 3u);
+    EXPECT_EQ(maneuver_sequencer_u_turn(legs, MANEUVER_SEQUENCER_MAX_LEGS, 10.0, false, 25.0), 2u);
+    EXPECT_EQ(maneuver_sequencer_zigzag(legs, MANEUVER_SEQUENCER_MAX_LEGS, 0.0, -10.0, -15.0, 5, true), 11u);
+    EXPECT_EQ(maneuver_sequencer_circles(legs, MANEUVER_SEQUENCER_MAX_LEGS, -15.0, 360.0), 1u);
+    EXPECT_EQ(maneuver_sequencer_cloverleaf(legs, MANEUVER_SEQUENCER_MAX_LEGS, 0.0, 30.0, -20.0), 8u);
+}

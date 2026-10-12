@@ -28,21 +28,28 @@ static void print_help(void) {
     printf("  --esc               跑 ESC 长期场景\n");
     printf("  --tune              跑自动调参收敛试验（RLS→极点配置→ESC 全链路，导出 K̂/T̂/J/增益轨迹）\n");
     printf("  --maneuver <name>   跑六机动形态场景 (williamson/uturn/zigzag/circles/cloverleaf/search)\n");
-    printf("  --validate          跑全验证矩阵 + 实时性测量\n");
+    printf("  --validate          跑全验证矩阵 + 实时性测量（内置船参/海况矩阵，--K/--T/--speed/--sea/--dist 不适用）\n");
     printf("  --K <val>           覆盖船参数 K\n");
     printf("  --T <val>           覆盖船参数 T\n");
     printf("  --speed <val>       覆盖船速 (kn)\n");
-    printf("  --leg <val>         覆盖 Z 形参考翻转周期 (s，仅 --tune/--esc 激励相关；默认按 4T 与 4/(ζωn) 自适应)\n");
+    printf("  --leg <val>         覆盖 Z 形参考翻转周期 (s，须为 0.02 整数倍，仅 --tune/--esc 激励相关；默认按 4T 与 4/(ζωn) 自适应)\n");
     printf("  --sea <val>         覆盖海况 (0-3)，缩放风/浪/噪声扰动强度（1=基准）\n");
     printf("  --dist              启用风/浪/噪声干扰\n");
-    printf("  --seconds <val>     覆盖总时长 (0.02..86400 s)\n");
+    printf("  --seconds <val>     覆盖总时长 (0.02..86400 s，须为 0.02 整数倍)\n");
     printf("  --out <path>        导出 CSV 路径\n");
+    printf("退出码: 0=PASS  1=FAIL(性能不达标)  2=INVALID(用法/参数错误或试验未有效执行)  3=IO 错误\n");
 }
 
-/* 取下一参数值；缺失时报错（原 takeVal lambda，显式传 i 指针模拟引用捕获） */
+/* 取下一参数值；缺失时报错（原 takeVal lambda，显式传 i 指针模拟引用捕获）。
+ * 拒绝以 '-' 开头的值：否则会吞掉下一个选项（--out --all 曾把 "--all" 当路径，
+ * --all 静默丢失）。消息带 INVALID 前缀，与参数错误出口语义一致。 */
 static bool take_val(int argc, char** argv, int* i, const char* flag, const char** val) {
     if (*i + 1 >= argc) {
-        fprintf(stderr, "错误: %s 缺少参数值\n", flag);
+        fprintf(stderr, "INVALID: %s 缺少参数值\n", flag);
+        return false;
+    }
+    if (argv[*i + 1][0] == '-') {
+        fprintf(stderr, "INVALID: %s 的参数 '%s' 以 '-' 开头，疑似另一个选项\n", flag, argv[*i + 1]);
         return false;
     }
     *val = argv[++(*i)];
@@ -68,6 +75,14 @@ static bool parse_int(const char* s, int* out) {
     if (end == s || *end != '\0' || errno == ERANGE || v < INT_MIN || v > INT_MAX) return false;
     *out = (int)v;
     return true;
+}
+
+/* 极点配置增益门槛（ζ=0.85、ωn=0.25 缺省下 Kp 有限且为正、Kd 有限且非负）。
+ * 只在实际读取 K/T 覆盖值的模式入口调用；--list/--validate 不读覆盖值，不受此门槛约束。 */
+static bool pole_placement_ok(double K, double T) {
+    const double kp = 0.25 * 0.25 * T / K;
+    const double kd = (2.0 * 0.85 * 0.25 * T - 1.0) / K;
+    return isfinite(kp) && kp > 0.0 && isfinite(kd) && kd >= 0.0;
 }
 
 /* 各机动的默认仿真时长（s）：序列必须能在该时长内真实执行完毕。
@@ -115,7 +130,7 @@ int main(int argc, char** argv) {
     bool ioOk = true;
 
     /* 统一的位置无关参数解析：所有模式标志与选项顺序任意；
-     * 未知参数或缺/错参数值 → 报错 + 用法 + 非零退出 */
+     * 未知参数或缺/错参数值 → 报错 + 用法 + 退出码 2（与性能 FAIL=1 区分） */
     for (int i = 1; i < argc; ++i) {
         const char* a = argv[i];
         const char* v = NULL;
@@ -128,16 +143,16 @@ int main(int argc, char** argv) {
         else if (strcmp(a, "--validate") == 0) runValidateMode = true;
         else if (strcmp(a, "--dist") == 0) { distOverride = true; hasDistOverride = true; }
         else if (strcmp(a, "--maneuver") == 0) {
-            if (!take_val(argc, argv, &i, "--maneuver", &v)) { print_help(); return 1; }
+            if (!take_val(argc, argv, &i, "--maneuver", &v)) { print_help(); return 2; }
             runManeuverMode = true; maneuverName = v;
         }
         else if (strcmp(a, "--scenario") == 0) {
-            if (!take_val(argc, argv, &i, "--scenario", &v)) { print_help(); return 1; }
+            if (!take_val(argc, argv, &i, "--scenario", &v)) { print_help(); return 2; }
             scenarioName = v;
         }
         else if (strcmp(a, "--K") == 0 || strcmp(a, "--T") == 0 || strcmp(a, "--seconds") == 0
                  || strcmp(a, "--speed") == 0 || strcmp(a, "--leg") == 0) {
-            if (!take_val(argc, argv, &i, a, &v)) { print_help(); return 1; }
+            if (!take_val(argc, argv, &i, a, &v)) { print_help(); return 2; }
             double d = 0.0;
             if (!parse_double(v, &d)) {
                 fprintf(stderr, "INVALID: %s 的参数 '%s' 不是有效数值\n", a, v);
@@ -150,6 +165,15 @@ int main(int argc, char** argv) {
                 fprintf(stderr, "INVALID: %s 参数超出支持范围\n", a);
                 return 2;
             }
+            /* 运行循环以 (int)(sec/0.02) 截断计拍：非整拍时长会被静默改短且显示失真，
+             * 入口直接拒绝（仿真拍长固定 0.02 s，容差吸收二进制浮点尾差） */
+            if (strcmp(a, "--seconds") == 0 || strcmp(a, "--leg") == 0) {
+                const double steps = d / 0.02;
+                if (fabs(steps - floor(steps + 0.5)) > 1e-6) {
+                    fprintf(stderr, "INVALID: %s 必须是仿真步长 0.02s 的整数倍\n", a);
+                    return 2;
+                }
+            }
             if (strcmp(a, "--K") == 0) Koverride = d;
             else if (strcmp(a, "--T") == 0) Toverride = d;
             else if (strcmp(a, "--seconds") == 0) secOverride = d;
@@ -157,32 +181,20 @@ int main(int argc, char** argv) {
             else legOverride = d;
         }
         else if (strcmp(a, "--sea") == 0) {
-            if (!take_val(argc, argv, &i, "--sea", &v)) { print_help(); return 1; }
+            if (!take_val(argc, argv, &i, "--sea", &v)) { print_help(); return 2; }
             if (!parse_int(v, &seaOverride) || seaOverride < 0 || seaOverride > 3) {
                 fprintf(stderr, "INVALID: --sea 的参数 '%s' 必须是 0..3 整数\n", v);
                 return 2;
             }
         }
         else if (strcmp(a, "--out") == 0) {
-            if (!take_val(argc, argv, &i, "--out", &v)) { print_help(); return 1; }
+            if (!take_val(argc, argv, &i, "--out", &v)) { print_help(); return 2; }
             outPath = v;
         }
         else if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) { print_help(); return 0; }
         else {
-            fprintf(stderr, "错误: 未知参数 '%s'\n", a);
+            fprintf(stderr, "INVALID: 未知参数 '%s'\n", a);
             print_help();
-            return 1;
-        }
-    }
-
-    /* 本执行器采用极点配置初始化，拒绝会产生无效增益的模型参数。 */
-    {
-        const double K = Koverride > 0.0 ? Koverride : 0.2;
-        const double T = Toverride > 0.0 ? Toverride : 8.0;
-        const double kp = 0.25 * 0.25 * T / K;
-        const double kd = (2.0 * 0.85 * 0.25 * T - 1.0) / K;
-        if (!isfinite(kp) || kp <= 0.0 || !isfinite(kd) || kd < 0.0) {
-            fprintf(stderr, "INVALID: K/T 无法产生有限、非负的极点配置增益\n");
             return 2;
         }
     }
@@ -202,15 +214,23 @@ int main(int argc, char** argv) {
         sim.dt = 0.02;
         double K = (Koverride > 0) ? Koverride : 0.2;
         double T = (Toverride > 0) ? Toverride : 8.0;
+        if (!pole_placement_ok(K, T)) {
+            fprintf(stderr, "INVALID: K/T 无法产生有限、非负的极点配置增益\n");
+            simulator_free(&sim);
+            return 2;
+        }
         double sec = (secOverride > 0) ? secOverride : 120.0;
         ident_result_t r = simulator_run_ident(&sim, K, T, speedOverride >= 0 ? speedOverride : 10.0, sec);
         printf("RLS 辨识结果: K=%.4f (真值 %.2f), T=%.4f (真值 %.2f), valid=%d excited=%d\n",
                r.Khat, K, r.That, T, r.valid, r.excited);
         bool ok = r.valid && fabs(r.Khat - K) < 0.05 && fabs(r.That - T) < 2.0;
-        printf("%s\n", ok ? "PASS" : "FAIL");
+        /* 全程无有效激励样本（时长不足以构成一次有效试验）判 INVALID，
+         * 与 esc/tune 的"无完整窗口"口径对齐，不再混入性能 FAIL */
+        const bool invalid = !r.excited;
+        printf("%s\n", invalid ? "INVALID" : ok ? "PASS" : "FAIL");
         if (outPath && *outPath) { ioOk = simulator_export_last_csv(&sim, outPath); if (ioOk) printf("CSV 导出: %s\n", outPath); }
         simulator_free(&sim);
-        return !ioOk ? 3 : ok ? 0 : 1;
+        return !ioOk ? 3 : invalid ? 2 : ok ? 0 : 1;
     }
 
     /* --trial 跑自动 Z 形辨识试验（P14） */
@@ -220,6 +240,11 @@ int main(int argc, char** argv) {
         sim.dt = 0.02;
         const double K = (Koverride > 0) ? Koverride : 0.2;
         const double T = (Toverride > 0) ? Toverride : 8.0;
+        if (!pole_placement_ok(K, T)) {
+            fprintf(stderr, "INVALID: K/T 无法产生有限、非负的极点配置增益\n");
+            simulator_free(&sim);
+            return 2;
+        }
         const double sec = (secOverride > 0) ? secOverride : 300.0;
         const double speedKn = (speedOverride >= 0) ? speedOverride : 10.0;
         /* dz/phiz/cycles 显式展开 C++ 默认参数 (20.0, 20.0, 4) */
@@ -233,9 +258,13 @@ int main(int argc, char** argv) {
         if (outPath && *outPath) { ioOk = simulator_export_last_csv(&sim, outPath); if (ioOk) printf("CSV 导出: %s\n", outPath); }
         /* PASS：收官应用成功 + 辨识误差 ≤25%（与 --ident 容差一致） */
         const bool ok = r.applied && fabs(errK) <= 25.0 && fabs(errT) <= 25.0;
-        printf("%s\n", ok ? "PASS" : "FAIL");
+        /* 时限耗尽仍未收官（状态停在 RUNNING）= 时长不足以完成规定试验，判 INVALID；
+         * 收官但检查失败（FAILED）仍是 FAIL */
+        const bool timeout = !r.applied
+            && autopilot_core_ident_trial_state(&sim.ap) == IDENT_TRIAL_RUNNING;
+        printf("%s\n", timeout ? "INVALID" : ok ? "PASS" : "FAIL");
         simulator_free(&sim);
-        return !ioOk ? 3 : ok ? 0 : 1;
+        return !ioOk ? 3 : timeout ? 2 : ok ? 0 : 1;
     }
 
     /* --tune 跑自动调参收敛试验（R1 全链路：RLS 辨识 → 极点配置基线 → ESC 窗口寻优） */
@@ -245,12 +274,17 @@ int main(int argc, char** argv) {
         sim.dt = 0.02;
         const double K = (Koverride > 0) ? Koverride : 0.2;
         const double T = (Toverride > 0) ? Toverride : 8.0;
+        if (!pole_placement_ok(K, T)) {
+            fprintf(stderr, "INVALID: K/T 无法产生有限、非负的极点配置增益\n");
+            simulator_free(&sim);
+            return 2;
+        }
         const double sec = (secOverride > 0) ? secOverride : 1200.0;
         const double speedKn = (speedOverride >= 0) ? speedOverride : 10.0;
         /* --leg 覆盖，缺省按 4T 与 4/(ζωn) 自适应（让每段航向基本到达参考值） */
         const double leg = (legOverride > 0) ? legOverride : simulator_auto_leg_sec(&sim, T);
         tune_result_t r = simulator_run_tune_convergence(&sim, K, T, speedKn, sec, leg);
-        printf("调参收敛: K=%.2f/T=%.1f v=%.1fkn %ds leg=%.0fs\n", K, T, speedKn, (int)sec, leg);
+        printf("调参收敛: K=%.2f/T=%.1f v=%.1fkn %gs leg=%gs\n", K, T, speedKn, sec, leg);
         printf("  辨识: K̂=%.4f (%.1f%%), T̂=%.4f (%.1f%%), valid=%d\n",
                r.Khat, (r.Khat - K) / K * 100.0, r.That, (r.That - T) / T * 100.0,
                (int)r.identValid);
@@ -294,12 +328,17 @@ int main(int argc, char** argv) {
         sim.dt = 0.02;
         double K = (Koverride > 0) ? Koverride : 0.2;
         double T = (Toverride > 0) ? Toverride : 8.0;
+        if (!pole_placement_ok(K, T)) {
+            fprintf(stderr, "INVALID: K/T 无法产生有限、非负的极点配置增益\n");
+            simulator_free(&sim);
+            return 2;
+        }
         /* 默认 480 s：辨识收敛（约 1~2 min）+ 基线建立后再留数个 60 s ESC 评估窗口 */
         double sec = (secOverride > 0) ? secOverride : 480.0;
         /* Z 形参考翻转周期（每段参考航向维持时间）：--leg 覆盖，缺省按 4T 与 4/(ζωn) 自适应 */
         double leg = (legOverride > 0) ? legOverride : simulator_auto_leg_sec(&sim, T);
         esc_result_t r = simulator_run_esc(&sim, K, T, speedOverride >= 0 ? speedOverride : 10.0, sec, leg);
-        printf("ESC 长期: Kp %.4f→%.4f Kd %.4f→%.4f | 辨识 K=%.4f (真值 %.2f) T=%.4f (真值 %.2f) valid=%d | baseline=%d(t=%.0fs) moved=%d stable=%d | leg=%.0fs\n",
+        printf("ESC 长期: Kp %.4f→%.4f Kd %.4f→%.4f | 辨识 K=%.4f (真值 %.2f) T=%.4f (真值 %.2f) valid=%d | baseline=%d(t=%.0fs) moved=%d stable=%d | leg=%gs\n",
                r.Kp0, r.KpFinal, r.Kd0, r.KdFinal,
                r.Khat, K, r.That, T, r.identValid ? 1 : 0,
                r.baselineEstablished ? 1 : 0, r.baselineSec,
@@ -318,6 +357,13 @@ int main(int argc, char** argv) {
 
     /* --validate 跑全验证矩阵 + 实时性测量 */
     if (runValidateMode) {
+        /* 本模式跑内置船参/海况矩阵（下表），船参覆盖 flag 曾被静默忽略；
+         * 与其对全部工况套用同一覆盖值使矩阵失真，不如入口显式拒绝 */
+        if (Koverride > 0.0 || Toverride > 0.0 || speedOverride >= 0.0
+            || seaOverride >= 0 || hasDistOverride) {
+            fprintf(stderr, "INVALID: --validate 使用内置船参/海况矩阵，不接受 --K/--T/--speed/--sea/--dist 覆盖\n");
+            return 2;
+        }
         double sec = (secOverride > 0) ? secOverride : 120.0;
         printf("%-22s %8s %8s %8s %8s %8s %10s %s\n",
                "case","overshoot","settle","ess1σ","bias","freq","maxStepμs","PASS");
@@ -363,6 +409,11 @@ int main(int argc, char** argv) {
         sim.dt = 0.02;
         double K = (Koverride > 0) ? Koverride : 0.2;
         double T = (Toverride > 0) ? Toverride : 8.0;
+        if (!pole_placement_ok(K, T)) {
+            fprintf(stderr, "INVALID: K/T 无法产生有限、非负的极点配置增益\n");
+            simulator_free(&sim);
+            return 2;
+        }
         double sec = (secOverride > 0) ? secOverride : default_maneuver_sec(maneuverName);
         double speedKn = (speedOverride >= 0) ? speedOverride : 10.0;
         bool   dist = hasDistOverride ? distOverride : false;
@@ -388,15 +439,19 @@ int main(int argc, char** argv) {
                                                      20.0 > 2.5 * T ? 20.0 : 2.5 * T, 20.0);
         else if (strcmp(maneuverName, "search") == 0)
             legCount = maneuver_sequencer_search(legs, MANEUVER_SEQUENCER_MAX_LEGS, 0.0, 20.0, 10.0, 4, 20.0);
-        else { fprintf(stderr, "未知机动: %s\n", maneuverName); simulator_free(&sim); return 1; }
+        else { fprintf(stderr, "INVALID: 未知机动: %s\n", maneuverName); simulator_free(&sim); return 2; }
         maneuver_result_t r = simulator_run_maneuver(&sim, legs, legCount, K, T, speedKn, seaState, sec);
         bool ok = r.completed && r.maxRudder <= 36.0;  /* 序列真实执行完毕 + 限幅生效（含余量） */
+        /* 数值有限但序列未跑完 = 时长不足以完成规定机动，判 INVALID（与 esc/tune 口径对齐）；
+         * 数值发散（非有限）仍是 FAIL */
+        const bool incomplete = !r.completed && isfinite(r.maxHeading) && isfinite(r.maxRudder);
         printf("机动 %-12s K=%.2f T=%.2f v=%.1fkn sea=%d dist=%d: completed=%d seqDone=%d maxH=%.1f° maxR=%.1f° %s\n",
                maneuverName, K, T, speedKn, seaState, (int)dist,
-               r.completed, r.seqDone, r.maxHeading, r.maxRudder, ok ? "PASS" : "FAIL");
+               r.completed, r.seqDone, r.maxHeading, r.maxRudder,
+               incomplete ? "INVALID" : ok ? "PASS" : "FAIL");
         if (outPath && *outPath) { ioOk = simulator_export_last_csv(&sim, outPath); if (ioOk) printf("CSV 导出: %s\n", outPath); }
         simulator_free(&sim);
-        return !ioOk ? 3 : ok ? 0 : 1;
+        return !ioOk ? 3 : incomplete ? 2 : ok ? 0 : 1;
     }
 
     const scenario_t* targets[3];  /* 指向 matrix 条目；最多为全矩阵 */
@@ -410,7 +465,13 @@ int main(int argc, char** argv) {
                 targets[targetsCount++] = &matrix[i]; found = true; break;
             }
         }
-        if (!found) { printf("场景未找到: %s\n", scenarioName); return 1; }
+        if (!found) { fprintf(stderr, "INVALID: 场景未找到: %s\n", scenarioName); return 2; }
+    }
+
+    /* 默认矩阵/单场景模式读 K/T 覆盖值，入口先过极点配置门槛（--list/--validate 不在此列） */
+    if (!pole_placement_ok(Koverride > 0.0 ? Koverride : 0.2, Toverride > 0.0 ? Toverride : 8.0)) {
+        fprintf(stderr, "INVALID: K/T 无法产生有限、非负的极点配置增益\n");
+        return 2;
     }
 
     printf("%-16s %6s %6s %8s %8s %8s %8s %8s %s\n",

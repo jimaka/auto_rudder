@@ -95,11 +95,13 @@ static inline void maneuver_sequencer_init(maneuver_sequencer_t* self) {
 }
 
 /* 原 setLegs(vector)：拷贝航段并复位运行状态。
- * n 超过 MANEUVER_SEQUENCER_MAX_LEGS 时截断（只保留前 MAX_LEGS 段）。 */
+ * n 超过 MANEUVER_SEQUENCER_MAX_LEGS 时截断（只保留前 MAX_LEGS 段）。
+ * legs 为 NULL 时按空序列处理（leg_count=0，done=true）。 */
 static inline void maneuver_sequencer_set_legs(maneuver_sequencer_t* self,
                                                const maneuver_leg_t* legs, size_t n) {
     size_t count = n;
     if (count > MANEUVER_SEQUENCER_MAX_LEGS) count = MANEUVER_SEQUENCER_MAX_LEGS;
+    if (!legs) count = 0;
     if (count > 0) memcpy(self->legs, legs, count * sizeof(maneuver_leg_t));
     self->leg_count    = count;
     self->idx          = 0;
@@ -192,6 +194,9 @@ static inline maneuver_sequencer_cmd_t maneuver_sequencer_update(maneuver_sequen
 /* ===== 预置机动序列 =====
  * 原接口返回 std::vector<Leg>；现统一为向调用方输出数组 out（容量 cap）写入，
  * 返回实际写入的段数；cap 不足时截断（丢弃超出容量的航段）。
+ * 参数非法时返回 0（与 search 同款校验）：out 为 NULL、参数非有限、
+ * 舵角/周期为零或负、阈值符号与舵向不一致等退化输入会产生 NaN 舵令、
+ * 永不切段或瞬间刷段的序列，一律拒绝。
  * C 无默认参数，原默认值需在调用处显式给出：
  *   williamson: d_max=25.0
  *   u_turn:     right=true, d_max=25.0
@@ -206,6 +211,7 @@ static inline maneuver_sequencer_cmd_t maneuver_sequencer_update(maneuver_sequen
 static inline size_t maneuver_sequencer_williamson(maneuver_leg_t* out, size_t cap,
                                                    double psi0, double d_max) {
     size_t n = 0;
+    if (!out || !isfinite(psi0) || !isfinite(d_max) || d_max == 0.0) return 0;
     if (n < cap) { maneuver_leg_t l = {MANEUVER_LEG_MODE_RUDDER,  +d_max, MANEUVER_LEG_TRIGGER_HEADING_REACHED,   60.0,  1}; out[n++] = l; }
     if (n < cap) { maneuver_leg_t l = {MANEUVER_LEG_MODE_RUDDER,  -d_max, MANEUVER_LEG_TRIGGER_HEADING_REACHED, -180.0,  2}; out[n++] = l; }
     if (n < cap) { maneuver_leg_t l = {MANEUVER_LEG_MODE_HEADING, ar_normalize_angle_deg(psi0 + 180.0), MANEUVER_LEG_TRIGGER_NONE, 0.0, -1}; out[n++] = l; }
@@ -218,6 +224,7 @@ static inline size_t maneuver_sequencer_u_turn(maneuver_leg_t* out, size_t cap,
                                                double psi0, bool right, double d_max) {
     const double tgt = ar_normalize_angle_deg(psi0 + (right ? 180.0 : -180.0));
     size_t n = 0;
+    if (!out || !isfinite(psi0) || !isfinite(d_max) || d_max == 0.0) return 0;
     if (n < cap) { maneuver_leg_t l = {MANEUVER_LEG_MODE_RUDDER,  right ? +d_max : -d_max, MANEUVER_LEG_TRIGGER_HEADING_REACHED, right ? 180.0 : -180.0, 1}; out[n++] = l; }
     if (n < cap) { maneuver_leg_t l = {MANEUVER_LEG_MODE_HEADING, tgt,                      MANEUVER_LEG_TRIGGER_NONE,           0.0,                    -1}; out[n++] = l; }
     return n;
@@ -233,6 +240,9 @@ static inline size_t maneuver_sequencer_zigzag(maneuver_leg_t* out, size_t cap,
     bool positive = true;
     const int total_legs = 2 * n + (return_to_start ? 1 : 0);
     int i;
+    /* dz/phiz 必须同号（P12：阈值符号与舵向一致才可达），异号或为零的阈值永不触发 */
+    if (!out || !isfinite(psi0) || !isfinite(dz) || !isfinite(phiz) ||
+        dz == 0.0 || phiz == 0.0 || (dz < 0.0) != (phiz < 0.0) || n <= 0) return 0;
     for (i = 0; i < 2 * n; ++i) {
         maneuver_leg_t l = maneuver_leg_default();
         l.mode      = MANEUVER_LEG_MODE_RUDDER;
@@ -260,6 +270,8 @@ static inline size_t maneuver_sequencer_zigzag(maneuver_leg_t* out, size_t cap,
 static inline size_t maneuver_sequencer_circles(maneuver_leg_t* out, size_t cap,
                                                 double d_cmd, double total_deg) {
     size_t n = 0;
+    if (!out || !isfinite(d_cmd) || d_cmd == 0.0 ||
+        !isfinite(total_deg) || total_deg <= 0.0) return 0;
     if (n < cap) { maneuver_leg_t l = {MANEUVER_LEG_MODE_RUDDER, d_cmd, MANEUVER_LEG_TRIGGER_HEADING_REACHED, (d_cmd >= 0.0) ? total_deg : -total_deg, -1}; out[n++] = l; }
     return n;
 }
@@ -277,6 +289,8 @@ static inline size_t maneuver_sequencer_cloverleaf(maneuver_leg_t* out, size_t c
     const double dir = (d_max >= 0.0) ? 1.0 : -1.0;  /* 转向方向由 d_max 符号决定 */
     size_t count = 0;
     int i;
+    if (!out || !isfinite(psi0) || !isfinite(t_leg) || t_leg <= 0.0 ||
+        !isfinite(d_max) || d_max == 0.0) return 0;
     for (i = 0; i < 4; ++i) {
         /* 转向段：恒舵角，累计航向变化达 270° 切下一段（四段同向）
          * P12 整改：阈值带符号 dir·270°，与舵向一致（左转四叶为 -270°） */

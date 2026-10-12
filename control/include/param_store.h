@@ -95,7 +95,9 @@ typedef struct {
     uint32_t crc;
 } control_params_t;
 
-/* 默认参数（按值返回，对应原结构体默认成员初始化） */
+/* 默认参数（按值返回，对应原结构体默认成员初始化）
+ * 契约：默认参数（k=0、t=0）不满足 control_params_validate_range()，仅作 load 失败后的
+ * 运行时回退，param_store_save() 一律拒绝保存；需持久化的 EEPROM 安全组须为标定产物。 */
 static inline control_params_t control_params_default_params(void) {
     control_params_t p;
     memset(&p, 0, sizeof(p));
@@ -249,7 +251,7 @@ static inline void param_store_init(param_store_t* self,
     self->user = user;
 }
 
-/* 保存：填时间戳 → 版本号 +1 → 计算 CRC → 写入 [payload][crc u32] */
+/* 保存：范围检查（不合格整体拒绝，含默认参数）→ 填时间戳 → 版本号 +1 → 计算 CRC → 写入 [payload][crc u32] */
 static inline bool param_store_save(param_store_t* self, control_params_t* p) {
     control_params_t candidate;
     uint8_t full[PARAM_STORE_MAX_PAYLOAD_SIZE + 4];
