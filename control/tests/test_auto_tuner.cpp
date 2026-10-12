@@ -148,6 +148,35 @@ TEST(AutoTuner, OscillationDetectorResetClearsPeaks) {
     EXPECT_DOUBLE_EQ(oscillation_detector_amplitude(&det), 1.0);
 }
 
+// 测试空洞#2 整改：振荡检测器保守衰减分支（pp < amp 时 0.9·amp+0.1·pp 平滑衰减）。
+// 先大振荡后小振荡（相位连续）：amp 跨数百拍仍高于默认 oscMax=5（稳定门保持关闭），
+// 再按 0.9/0.1 速率逐周期衰减。变异成 amp=pp（删除迟滞）会在首个小振荡周期
+// 结算即掉到 ≈2°，被下面两组断言同时捕获（探针 /tmp/j_probe_decay 定标：
+// 正确实现逐周期偏差 ≤0.0023，变异实现偏差 ≥4.3）。
+TEST(AutoTuner, OscillationDetectorDecaysConservatively) {
+    oscillation_detector_t det;
+    oscillation_detector_init(&det);
+    long beat = 0;
+    // 200 拍 ±6°（周期 50 拍）建立峰-峰 ≈12°
+    for (int k = 0; k < 200; ++k, ++beat)
+        oscillation_detector_update(&det, 6.0 * std::sin(2.0 * M_PI * beat / 50.0), 0.02);
+    ASSERT_NEAR(oscillation_detector_amplitude(&det), 12.0, 0.5);
+    // 过渡期：首个小振荡周期仍带着大振荡历史峰结算（pp≈12°），amp 基本不动
+    for (int k = 0; k < 50; ++k, ++beat)
+        oscillation_detector_update(&det, 1.0 * std::sin(2.0 * M_PI * beat / 50.0), 0.02);
+    double expected = oscillation_detector_amplitude(&det);
+    ASSERT_GT(expected, 8.0);
+    // 8 个小振荡周期（400 拍）：每周期结算 pp≈2° < amp → 0.9·amp+0.1·pp 衰减
+    for (int period = 0; period < 8; ++period) {
+        for (int k = 0; k < 50; ++k, ++beat)
+            oscillation_detector_update(&det, 1.0 * std::sin(2.0 * M_PI * beat / 50.0), 0.02);
+        expected = 0.9 * expected + 0.1 * 2.0;
+        const double amp = oscillation_detector_amplitude(&det);
+        EXPECT_NEAR(amp, expected, 0.05) << "period " << period;
+        EXPECT_GT(amp, 5.0) << "period " << period;  // 跨 400 拍仍高于 oscMax
+    }
+}
+
 // ---- 以下为 R1 改写的行为测试（tick/establish_baseline 驱动） ----
 
 // P11 整改：ESC 扰动载波真实叠加到输出增益（原 escDither 单元测试的 tick 版）
@@ -539,4 +568,136 @@ TEST(AutoTuner, DisabledTuningDoesNotOverrideCalibratedScheduleUsingTransientEst
     EXPECT_FALSE(t.enabled_);
     EXPECT_FALSE(t.esc_active_);
     EXPECT_EQ(t.freeze_reason_, ESC_FROZEN_HIGH_SPEED);
+}
+
+// 排查发现1整改：默认窗长必须覆盖整数个默认载波周期——解调 Σ hpf_y·sin/cos
+// 只在整周期窗上正交；旧默认 60 s 仅 0.477 个周期，ITAE 斜坡泄漏主导的伪梯度
+// 每窗搬动 Kp ±2~3%（探针实测）。现默认 windowSec = 2π/escFreq（恰 1 周期）。
+TEST(AutoTuner, DefaultWindowCoversIntegerCarrierPeriods) {
+    const auto_tuner_params_t p = auto_tuner_default_params();
+    const double cycles = p.escFreq * p.windowSec / (2.0 * M_PI);
+    EXPECT_GE(cycles, 1.0);
+    EXPECT_NEAR(cycles, std::round(cycles), 1e-9);
+    EXPECT_DOUBLE_EQ(p.windowSec, 2.0 * M_PI / p.escFreq);
+}
+
+// 测试空洞#4 整改：auto_tuner_enabled 直通断言（速度门控 ↔ enabled_）
+TEST(AutoTuner, EnabledAccessorPassthrough) {
+    auto_tuner_t t;
+    auto_tuner_init(&t);
+    EXPECT_FALSE(auto_tuner_enabled(&t));  // 构造即停用
+    tickv(&t, mkInput(0, 0, 0, 10, 1, .5, neutralSnap()));   // 10 kn ≤ 15 kn 门限
+    EXPECT_TRUE(auto_tuner_enabled(&t));
+    tickv(&t, mkInput(0, 0, 0, 20, 1, .5, neutralSnap()));   // 20 kn > 15 kn 去激活
+    EXPECT_FALSE(auto_tuner_enabled(&t));
+}
+
+// 排查发现3整改：tick 每拍校验覆盖全部消费参数字段——腐败参数首拍确定性拒绝
+// （旧清单遗漏半数字段：NaN absMinUpdate 静默解除 10% 钳制、负 escStep 变梯度
+//   上升、NaN wU 隔拍拒帧、escHPFtau=0 让 HPF 恒零停摆、wn>wnMax 基线永不可建）
+TEST(AutoTuner, TickRejectsCorruptConsumedParams) {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    struct { const char* name; auto_tuner_params_t p; } cases[11];
+    for (auto& c : cases) c.p = auto_tuner_default_params();
+    cases[0].name = "escStep<0";         cases[0].p.escStep = -0.02;
+    cases[1].name = "escStep=0";         cases[1].p.escStep = 0.0;
+    cases[2].name = "absMinUpdate=NaN";  cases[2].p.absMinUpdate = nan;
+    cases[3].name = "maxUpdateFrac=NaN"; cases[3].p.maxUpdateFrac = nan;
+    cases[4].name = "wU=NaN";            cases[4].p.wU = nan;
+    cases[5].name = "wDu=NaN";           cases[5].p.wDu = nan;
+    cases[6].name = "escHPFtau=0";       cases[6].p.escHPFtau = 0.0;
+    cases[7].name = "wn>wnMax";          cases[7].p.wnMax = 0.1;
+    cases[8].name = "oscMax=NaN";        cases[8].p.oscMax = nan;
+    cases[9].name = "zeta=NaN";          cases[9].p.zeta = nan;
+    cases[10].name = "highSpeedKn=NaN";  cases[10].p.highSpeedDeactivateKn = nan;
+    for (auto& c : cases) {
+        auto_tuner_t t;
+        auto_tuner_init_params(&t, &c.p);
+        const gain_command_t g = tickv(&t, mkInput(0, -1, 0, 10, 1, .5, makeSnap(.2, 8)));
+        EXPECT_FALSE(g.valid) << c.name;
+        EXPECT_EQ(t.freeze_reason_, ESC_FROZEN_INVALID_INPUT) << c.name;  // 空洞#6：精确原因
+    }
+    // 对照：默认参数放行；输入侧 NaN 同样精确拒绝
+    auto_tuner_t ok;
+    auto_tuner_init(&ok);
+    EXPECT_TRUE(tickv(&ok, mkInput(0, -1, 0, 10, 1, .5, makeSnap(.2, 8))).valid);
+    const gain_command_t g = tickv(&ok, mkInput(0, nan, 0, 10, 1, .5, makeSnap(.2, 8)));
+    EXPECT_FALSE(g.valid);
+    EXPECT_EQ(ok.freeze_reason_, ESC_FROZEN_INVALID_INPUT);
+}
+
+// 空洞#6 整改：ESC_FROZEN_NO_MODEL 精确断言——基线已建立但快照无效只冻结 ESC，
+// 输出保持有效（调度/当前增益不被否决）
+TEST(AutoTuner, FreezeReasonNoModelWhenSnapshotInvalid) {
+    auto_tuner_t t;
+    auto_tuner_init(&t);
+    ASSERT_TRUE(establishBaselineV(&t, makeSnap(.2, 8)));
+    const gain_command_t g = tickv(&t, mkInput(0, 0, 0, 10, 1, .5, neutralSnap()));
+    EXPECT_TRUE(g.valid);
+    EXPECT_EQ(t.freeze_reason_, ESC_FROZEN_NO_MODEL);
+    EXPECT_FALSE(t.esc_active_);
+}
+
+// 空洞#6 整改：ESC_FROZEN_DISABLED 精确断言——载波幅值/频率为 0 时 ESC 停用
+TEST(AutoTuner, FreezeReasonDisabledWhenCarrierOff) {
+    for (bool ampOff : {true, false}) {
+        auto_tuner_params_t p = auto_tuner_default_params();
+        if (ampOff) p.escAmp = 0.0; else p.escFreq = 0.0;
+        auto_tuner_t t;
+        auto_tuner_init_params(&t, &p);
+        ASSERT_TRUE(establishBaselineV(&t, makeSnap(.2, 8)));
+        const gain_command_t g = tickv(&t, mkInput(0, 0, 0, 10, 1, .5, makeSnap(.2, 8)));
+        EXPECT_TRUE(g.valid) << "ampOff=" << ampOff;
+        EXPECT_EQ(t.freeze_reason_, ESC_FROZEN_DISABLED) << "ampOff=" << ampOff;
+        EXPECT_FALSE(t.esc_active_);
+    }
+}
+
+// 排查发现2整改：振荡超阈不再对全部候选同值否决（旧实现输出整体 invalid、
+// 回退不可达），而是确定性回退基线 + 冻结 ESC（ESC_FROZEN_OSCILLATION），
+// 输出保持有效；振荡按 0.9/0.1 保守衰减跌破 oscMax 后 ESC 自行恢复。
+// 旧头文件探针实测：本场景振荡阶段 8999/8999 拍 g.valid=false（修复后 0 拍）。
+TEST(AutoTuner, OscillationFallbackRevertsToBaselineAndKeepsOutputValid) {
+    auto_tuner_params_t p = auto_tuner_default_params();
+    p.windowSec = 10.0;
+    p.escFreq = 2.0 * M_PI / 2.5;  // 2.5 s 载波，每窗 4 个整周期
+    auto_tuner_t t;
+    auto_tuner_init_params(&t, &p);
+    const id_snapshot_t snap = makeSnap(.2, 8);
+    ASSERT_TRUE(establishBaselineV(&t, snap));  // 基线 (1.6, 8.6)
+    const double KpB = t.baseline_kp_, KdB = t.baseline_kd_;
+    tickv(&t, mkInput(0, 0, 0, 10, 0, 0, snap));  // 首拍施加载波，不计响应
+    // cos 负相关成本 → 结算被接受、Kd 上移（证明 ESC 此前真的在调，回退有可观察差）
+    for (int k = 0; k < 500; ++k) {
+        const double phase = std::fmod(k * p.escFreq * p.dt, 2.0 * M_PI);
+        tickv(&t, mkInput(0.0, -(5.0 - 3.0 * std::cos(phase)), 0.0, 10.0, 0.0, 0.0, snap));
+    }
+    ASSERT_GT(auto_tuner_current_gains(&t).Kd, KdB);
+    // e=0 跑满 30 s 参考稳定门限，振荡检测开始喂入
+    for (int k = 0; k < 1000; ++k) tickv(&t, mkInput(0, 0, 0, 10, 0, 0, snap));
+    // ±6° 振荡（峰-峰 ≈12° > oscMax=5）：每一拍输出都必须保持有效
+    bool frozen = false;
+    for (int k = 0; k < 300; ++k) {
+        const gain_command_t g =
+            tickv(&t, mkInput(0, -6.0 * std::sin(2.0 * M_PI * k / 50.0), 0, 10, 0, 0, snap));
+        EXPECT_TRUE(g.valid) << "k=" << k;
+        if (!frozen && t.freeze_reason_ == ESC_FROZEN_OSCILLATION) {
+            frozen = true;
+            EXPECT_GT(oscillation_detector_amplitude(&t.osc_detector_), p.oscMax);
+            EXPECT_DOUBLE_EQ(t.cur_kp_, KpB);  // 精确回退基线（非"停在 ESC 试出界的位置"）
+            EXPECT_DOUBLE_EQ(t.cur_kd_, KdB);
+            EXPECT_FALSE(t.esc_active_);
+            EXPECT_EQ(t.window_sample_count_, 0u);
+        }
+    }
+    ASSERT_TRUE(frozen);
+    // ±1° 小振荡：amp 按 0.9/0.1 保守衰减，跌破 oscMax 后 ESC 恢复
+    for (int k = 0; k < 1000; ++k) {
+        const gain_command_t g =
+            tickv(&t, mkInput(0, -1.0 * std::sin(2.0 * M_PI * k / 50.0), 0, 10, 0, 0, snap));
+        EXPECT_TRUE(g.valid) << "k=" << k;
+    }
+    EXPECT_LT(oscillation_detector_amplitude(&t.osc_detector_), p.oscMax);
+    EXPECT_TRUE(t.esc_active_);
+    EXPECT_EQ(t.freeze_reason_, ESC_FREEZE_NONE);
 }

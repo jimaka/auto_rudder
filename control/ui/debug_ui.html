@@ -187,7 +187,7 @@
         <div class="field"><label>ωn max</label><input type="number" id="at_wnMax" value="0.5" step="0.05"></div>
         <div class="field"><label>振荡°</label><input type="number" id="at_oscMax" value="5" step="0.5"></div>
         <div class="field"><label>高速去激活kn</label><input type="number" id="at_hsDeact" value="15" step="1"></div>
-        <div class="field"><label>窗口 s</label><input type="number" id="at_window" value="60" step="5"></div>
+        <div class="field"><label>窗口 s</label><input type="number" id="at_window" value="125.66" step="5"></div>
         <button id="atApplyBtn" class="primary" style="width:100%;margin-top:6px">应用优化参数</button>
       </div>
     </div>
@@ -283,6 +283,7 @@ const State = {
   mode: 'AUTO_HEADING',
   headingRef: 0,
   simRunning: false,
+  recoveryPending: false,
   ws: null,
   // 实时传感器
   sensor: { headingDeg:0, rateDegS:0, rudderDeg:0, speedKn:10, seaState:1 },
@@ -311,17 +312,20 @@ const State = {
         theta0:0, theta1:0, K:0, T:0, prevR:0, elapsed:0, first:true,
         P:[[1,0],[0,1]], excited:false },
   // 自动优化（镜像 auto_tuner.h：基线建立后 ESC 持有增益，调度值仅直通/回退）
+  // 默认窗长镜像 C 端排查发现1整改：1 个默认载波周期 2π/escFreq ≈ 125.66s
   at: { zeta:0.85, wn:0.20, escAmp:0.05, escFreq:0.05, escStep:0.02,
         escHPFtau:5.0, escLPFtau:10.0,
         wU:0.01, wDu:0.005, maxUpd:0.10, absMinUpdate:1e-3,
         zetaMin:0.6, wnMax:0.5, oscMax:5,
-        hsDeact:15, window:60, dt:0.02,
+        hsDeact:15, window:2*Math.PI/0.05, dt:0.02,
         enabled:false, userEnabled:true,
         curKp:1.5, curKd:0.6, baselineKp:1.5, baselineKd:0.6, baseK:0, baseT:0,
         baselineEstablished:false, escPhase:0, gradKp:0, gradKd:0, lastJ:0, J:0,
         hpfCPrev:0, hpfY:0, demodKpSum:0, demodKdSum:0, demodCount:0,
         windowElapsed:0, windowJ:0, windowSamples:0, prevDelta:0,
-        carrierApplied:false, appliedPhase:0, escActive:false, freezeReason:'NO_BASELINE' },
+        carrierApplied:false, appliedPhase:0, escActive:false, freezeReason:'NO_BASELINE',
+        osc:{maxPos:0, minNeg:0, lastPosPeak:0, lastNegPeak:0, amp:0, prevSign:0},
+        refAge:0, prevRef:0 },
   // 机动
   mv: { legs:[], idx:0, legElapsed:0, cumHeading:0, lastHeading:0, first:true, done:true },
   // 参数存储
@@ -644,12 +648,50 @@ function tunerRebaseEsc(at){
   at.prevDelta = 0;
   at.carrierApplied = false;
 }
-// 镜像 auto_tuner_suspend：暂停保留模型/中心/基线，清除测量阶段
+// 镜像 oscillation_detector_t（auto_tuner.h:231-254）：航向误差峰-峰幅值估计
+function oscReset(d){
+  d.maxPos = 0; d.minNeg = 0; d.lastPosPeak = 0; d.lastNegPeak = 0;
+  d.amp = 0; d.prevSign = 0;
+}
+function oscUpdate(d, e){
+  const sign = e > 0 ? 1 : (e < 0 ? -1 : 0);
+  if (sign !== 0 && sign !== d.prevSign && d.prevSign !== 0){
+    if (d.prevSign > 0){ d.lastPosPeak = d.maxPos; d.maxPos = e; }
+    else {
+      d.lastNegPeak = d.minNeg; d.minNeg = e;
+      const pp = d.lastPosPeak - d.lastNegPeak;
+      if (pp > d.amp) d.amp = pp; else d.amp = 0.9*d.amp + 0.1*pp;
+    }
+  }
+  if (sign >= 0 && e > d.maxPos) d.maxPos = e;
+  if (sign <= 0 && e < d.minNeg) d.minNeg = e;
+  if (sign !== 0) d.prevSign = sign;
+}
+function oscAmplitude(d){ return d.amp; }
+// 镜像 auto_tuner_suspend（auto_tuner.h:613-621）：暂停保留模型/中心/基线，
+// 清除整个测量阶段（含振荡检测器与参考稳定计时）；模式切换/机动抢占/高速边沿用
 function tunerSuspend(at){
   tunerRebaseEsc(at);
   at.escActive = false;
   at.freezeReason = 'SUSPENDED';
+  oscReset(at.osc);
+  at.refAge = 0; at.prevRef = NaN;
 }
+// 镜像 auto_tuner_suspend_recovery（auto_tuner.h:628-634）：故障恢复路径专用——
+// 丢弃跨故障间隔的窗口/解调/载波因果，保留振荡检测器与参考稳定计时
+// （单拍拒帧不使振荡证据失效，否则稳定门陷入 ≥30s 盲期并周期性跳闸自愈）
+function tunerSuspendRecovery(at){
+  tunerRebaseEsc(at);
+  at.escActive = false;
+  at.freezeReason = 'SUSPENDED';
+}
+// 镜像 auto_tuner_osc_unsafe_/gate_osc_（auto_tuner.h:641-649）：
+// 振荡幅值是工况量而非候选增益的属性；超阈时按 0 传入逐候选代数门
+function tunerOscUnsafe(at){
+  const osc = oscAmplitude(at.osc);
+  return Number.isFinite(osc) && Number.isFinite(at.oscMax) && osc > at.oscMax;
+}
+function tunerGateOsc(at){ return tunerOscUnsafe(at) ? 0 : oscAmplitude(at.osc); }
 // 镜像 auto_tuner_freeze_
 function tunerFreeze(at, reason){
   if (at.escActive || at.carrierApplied || at.windowSamples > 0 ||
@@ -672,6 +714,8 @@ function tunerResetRuntime(at){
   at.carrierApplied = false; at.appliedPhase = 0;
   at.escActive = false;
   at.freezeReason = 'NO_BASELINE';
+  oscReset(at.osc);
+  at.refAge = 0; at.prevRef = 0;
 }
 // 镜像 auto_tuner_clamp_update（P11：|old|·frac 与绝对下限取大，防 old=0 锁死）
 function tunerClampUpdate(at, newV, oldV){
@@ -682,14 +726,14 @@ function tunerClampUpdate(at, newV, oldV){
   return oldV + d;
 }
 // 镜像 auto_tuner_envelope_check：矩形包络保守覆盖整个 sin/cos 周期
-function tunerEnvelopeCheck(at, K, T, Kp, Kd){
+function tunerEnvelopeCheck(at, K, T, Kp, Kd, osc){
   const a = at.escAmp;
   return Number.isFinite(a) && a >= 0 && a < 1 &&
-    stabilityCheck(K, T, Kp, Kd, 0, at) &&
-    stabilityCheck(K, T, Kp*(1+a), Kd*(1-a), 0, at);
+    stabilityCheck(K, T, Kp, Kd, osc, at) &&
+    stabilityCheck(K, T, Kp*(1+a), Kd*(1-a), osc, at);
 }
 // 镜像 auto_tuner_apply_estimate：P12 漂移门 + 极点配置 + 稳定门 + ESC 重锚
-function tunerApplyEstimate(at, K, T, driftGate){
+function tunerApplyEstimate(at, K, T, osc, driftGate){
   if (driftGate && at.baselineEstablished){
     const kDenom = Math.max(Math.abs(at.baseK), 0.05);
     const tDenom = Math.max(Math.abs(at.baseT), 1.0);
@@ -698,7 +742,7 @@ function tunerApplyEstimate(at, K, T, driftGate){
   }
   const pp = polePlacement(K, T, at.zeta, at.wn);
   if (!pp) return false;
-  if (!stabilityCheck(K, T, pp[0], pp[1], 0, at)) return false;
+  if (!stabilityCheck(K, T, pp[0], pp[1], osc, at)) return false;
   at.baselineKp = pp[0]; at.baselineKd = pp[1];
   at.baselineEstablished = true;
   at.curKp = pp[0]; at.curKd = pp[1];
@@ -763,7 +807,7 @@ function tunerSettleWindow(at, idSnap){
   let newKd = tunerClampUpdate(at, at.curKd - at.escStep*at.gradKd, at.curKd);
   newKp = Math.max(0, newKp); newKd = Math.max(0, newKd);
   tunerClearWindow(at);
-  if (idSnap.valid && tunerEnvelopeCheck(at, idSnap.K, idSnap.T, newKp, newKd)){
+  if (idSnap.valid && tunerEnvelopeCheck(at, idSnap.K, idSnap.T, newKp, newKd, oscAmplitude(at.osc))){
     at.curKp = newKp; at.curKd = newKd;
     log(`ESC 更新: Kp=${newKp.toFixed(3)} Kd=${newKd.toFixed(3)} J=${at.lastJ.toFixed(2)}`, 'info');
     return true;
@@ -773,16 +817,21 @@ function tunerSettleWindow(at, idSnap){
   log(`ESC 回退基线: Kp=${at.curKp.toFixed(3)} Kd=${at.curKd.toFixed(3)}`, 'warn');
   return false;
 }
-// 镜像 auto_tuner_prepare_output_：验证中心增益并决定载波是否可以工作
+// 镜像 auto_tuner_prepare_output_（auto_tuner.h:653-693，排查发现2整改）：
+// 振荡超阈且模型已知时确定性回退（基线优先、调度值兜底），输出保持有效并冻结
+// ESC（OSCILLATION）；逐候选代数门与最终输出门一律改用 gateOsc
 function tunerPrepareOutput(at, inp){
   const known = at.enabled && at.baselineEstablished && inp.idValid &&
     Number.isFinite(inp.idK) && Number.isFinite(inp.idT) && inp.idK > 0 && inp.idT > 0;
+  const oscUnsafe = tunerOscUnsafe(at);
+  const gateOsc = tunerGateOsc(at);
   const finiteCenter = Number.isFinite(at.curKp) && Number.isFinite(at.curKd) &&
                        at.curKp > 0 && at.curKd >= 0;
-  if (!finiteCenter || (known && !stabilityCheck(inp.idK, inp.idT, at.curKp, at.curKd, 0, at))){
-    if (known && stabilityCheck(inp.idK, inp.idT, at.baselineKp, at.baselineKd, 0, at)){
+  if (!finiteCenter || (oscUnsafe && known) ||
+      (known && !stabilityCheck(inp.idK, inp.idT, at.curKp, at.curKd, gateOsc, at))){
+    if (known && stabilityCheck(inp.idK, inp.idT, at.baselineKp, at.baselineKd, gateOsc, at)){
       at.curKp = at.baselineKp; at.curKd = at.baselineKd;
-    } else if (known && stabilityCheck(inp.idK, inp.idT, inp.schedKp, inp.schedKd, 0, at)){
+    } else if (known && stabilityCheck(inp.idK, inp.idT, inp.schedKp, inp.schedKd, gateOsc, at)){
       at.curKp = inp.schedKp; at.curKd = inp.schedKd;
     } else {
       tunerFreeze(at, 'UNSAFE_CENTER');
@@ -794,13 +843,16 @@ function tunerPrepareOutput(at, inp){
   else if (!at.baselineEstablished) tunerFreeze(at, 'NO_BASELINE');
   else if (!known) tunerFreeze(at, 'NO_MODEL');
   else if (at.escAmp === 0 || at.escFreq === 0) tunerFreeze(at, 'DISABLED');
-  else if (!tunerEnvelopeCheck(at, inp.idK, inp.idT, at.curKp, at.curKd))
+  else if (oscUnsafe) tunerFreeze(at, 'OSCILLATION');
+  else if (!tunerEnvelopeCheck(at, inp.idK, inp.idT, at.curKp, at.curKd, gateOsc))
     tunerFreeze(at, 'ENVELOPE');
   else { at.escActive = true; at.freezeReason = 'NONE'; }
   return true;
 }
-// 镜像 auto_tuner_tick：速度/用户门控 → 基线未建立时调度直通 → 漂移评估 →
-// 测量与真实时间窗结算 → 输出中心增益 + ESC 载波
+// 镜像 auto_tuner_tick（auto_tuner.h:696-783）：每拍校验覆盖 tick 消费的全部输入与
+// 参数字段（排查发现3整改），违规首拍 INVALID_INPUT 拒帧；速度/用户门控 →
+// 基线未建立时调度直通 → 参考稳定计时与振荡喂入 → 漂移评估 → 测量与真实时间窗结算 →
+// 输出中心增益 + ESC 载波；最终输出门与逐候选门一致使用 gateOsc
 function tunerTick(at, inp){
   if (!Number.isFinite(inp.headingRefDeg) || !Number.isFinite(inp.headingDeg) ||
       !Number.isFinite(inp.rudderDeg) || !Number.isFinite(inp.speedKn) ||
@@ -810,8 +862,20 @@ function tunerTick(at, inp){
       !Number.isFinite(at.escAmp) || at.escAmp < 0 || at.escAmp >= 1 ||
       !Number.isFinite(at.escFreq) || at.escFreq < 0 ||
       !Number.isFinite(at.escFreq*inp.dt) ||
-      !Number.isFinite(at.escHPFtau) || at.escHPFtau < 0 ||
-      !Number.isFinite(at.escLPFtau) || at.escLPFtau < 0){
+      !Number.isFinite(at.escHPFtau) || at.escHPFtau <= 0 ||
+      !Number.isFinite(at.escLPFtau) || at.escLPFtau < 0 ||
+      !Number.isFinite(at.escStep) || at.escStep <= 0 ||
+      !Number.isFinite(at.maxUpd) || at.maxUpd < 0 ||
+      !Number.isFinite(at.absMinUpdate) || at.absMinUpdate < 0 ||
+      !Number.isFinite(at.wU) || at.wU < 0 ||
+      !Number.isFinite(at.wDu) || at.wDu < 0 ||
+      !Number.isFinite(at.zeta) || at.zeta <= 0 ||
+      !Number.isFinite(at.wn) || at.wn <= 0 ||
+      !Number.isFinite(at.zetaMin) || at.zetaMin <= 0 ||
+      !Number.isFinite(at.wnMax) || at.wnMax <= 0 ||
+      at.wn > at.wnMax ||
+      !Number.isFinite(at.oscMax) || at.oscMax <= 0 ||
+      !Number.isFinite(at.hsDeact)){
     tunerFreeze(at, 'INVALID_INPUT');
     return {Kp: at.curKp, Kd: at.curKd, valid: false};
   }
@@ -820,8 +884,14 @@ function tunerTick(at, inp){
   if (wasEnabled && !at.enabled) tunerSuspend(at);
   if (!at.baselineEstablished){ at.curKp = inp.schedKp; at.curKd = inp.schedKd; }
   const e = diffDeg(inp.headingRefDeg, inp.headingDeg);
-  if (at.enabled && inp.idExcited && inp.idValid)
-    tunerApplyEstimate(at, inp.idK, inp.idT, true);
+  if (at.enabled){
+    // 镜像 P12：参考变化重置振荡检测；参考稳定满 30s 才喂入振荡检测
+    if (inp.headingRefDeg !== at.prevRef){ at.prevRef = inp.headingRefDeg; at.refAge = 0; oscReset(at.osc); }
+    else at.refAge += inp.dt;
+    if (at.refAge >= 30) oscUpdate(at.osc, e);
+    if (inp.idExcited && inp.idValid)
+      tunerApplyEstimate(at, inp.idK, inp.idT, oscAmplitude(at.osc), true);
+  }
   if (!tunerPrepareOutput(at, inp))
     return {Kp: at.curKp, Kd: at.curKd, valid: false};
   if (at.escActive && at.carrierApplied){
@@ -842,7 +912,7 @@ function tunerTick(at, inp){
   if (at.escActive) tunerEscDither(at, cmd, inp.dt);
   cmd.valid = Number.isFinite(cmd.Kp) && Number.isFinite(cmd.Kd) && cmd.Kp > 0 && cmd.Kd >= 0;
   if (at.enabled && at.baselineEstablished && inp.idValid)
-    cmd.valid = cmd.valid && stabilityCheck(inp.idK, inp.idT, cmd.Kp, cmd.Kd, 0, at);
+    cmd.valid = cmd.valid && stabilityCheck(inp.idK, inp.idT, cmd.Kp, cmd.Kd, tunerGateOsc(at), at);
   if (!cmd.valid) tunerFreeze(at, 'UNSAFE_CENTER');
   return cmd;
 }
@@ -965,7 +1035,10 @@ function headingControlStep(s, dt){
     speedKn: s.speedKn, dt: dt, schedKp: g.Kp, schedKd: g.Kd,
     idExcited: State.id.excited, idValid: idValid(State.id),
     idK: State.id.K, idT: State.id.T });
-  if (!cmd.valid) return State.sim.deltaCmd;  // 镜像 C 端：调参器故障保持上一拍舵令
+  if (!cmd.valid){  // 调参器故障保持上一拍舵令，下一有效帧走恢复路径（autopilot_core.h:144-147, 352-353）
+    State.recoveryPending = true;
+    return State.sim.deltaCmd;
+  }
   State.pd.Kp = cmd.Kp; State.pd.Kd = cmd.Kd;
   return pdUpdate(State.headingRef, s.headingDeg, State.pd, State.pdState);
 }
@@ -1000,7 +1073,29 @@ function controlStep(){
   if (State.simRunning) simStep(dt);
 
   let rudderCmd = 0;
-  switch (State.mode){
+  const automatic = State.mode === 'AUTO_HEADING' || State.mode === 'AUTO_MANEUVER';
+  // 镜像 autopilot_core.h:264-283：自动模式输入拒帧（保持上一拍有效舵令）；
+  // 恢复帧——PD 状态复位并以实际舵角初始化限速基准、辨识挂起、调参器走
+  // suspend_recovery（振荡检测与参考稳定计时保留）
+  let rejected = false;
+  if (automatic){
+    if (!Number.isFinite(s.headingDeg) || !Number.isFinite(s.rateDegS) ||
+        !Number.isFinite(s.rudderDeg) || !Number.isFinite(s.speedKn) ||
+        Math.abs(s.rudderDeg) > State.pd.dMax || !Number.isFinite(dt) || dt <= 0 ||
+        (State.mode === 'AUTO_HEADING' && !Number.isFinite(State.headingRef))){
+      State.recoveryPending = true;
+      rudderCmd = State.sim.deltaCmd;
+      rejected = true;
+    } else if (State.recoveryPending){
+      Object.assign(State.pdState, {prevErr:0, prevDeriv:0, first:true, status:'OK'});
+      State.pdState.prevOut = s.rudderDeg;  // 输入校验已保证有限
+      idSuspend(State.id);
+      tunerSuspendRecovery(State.at);
+      State.recoveryPending = false;
+    }
+  }
+  if (!rejected){
+    switch (State.mode){
     case 'MANUAL':
       rudderCmd = s.rudderDeg;
       break;
@@ -1034,6 +1129,12 @@ function controlStep(){
     case 'HOLD':
       rudderCmd = 0;
       break;
+    }
+    // 镜像 autopilot_core.h:352-357：本拍输出无效则保持上一拍舵令并标记恢复
+    if (automatic && (!Number.isFinite(rudderCmd) || State.pdState.status !== 'OK')){
+      State.recoveryPending = true;
+      rudderCmd = State.sim.deltaCmd;
+    }
   }
 
   // 浏览器算法仅驱动本地船模；ECU 的控制循环在设备端运行。
@@ -1085,15 +1186,18 @@ function resetOfflineSimulation(){
   Object.assign(State.sim, {psi:0, r:0, delta:0, deltaCmd:0});
   State.sensor = {headingDeg:0, rateDegS:0, rudderDeg:0,
                   speedKn: Number($('sl_spd').value), seaState:Number($('sl_sea').value)};
+  State.recoveryPending = false;
   Object.assign(State.pdState, {prevErr:0, prevDeriv:0, prevOut:0, first:true, status:'OK'});
   Object.assign(State.id, {theta0:0, theta1:0, K:0, T:0, prevR:0, elapsed:0,
                           first:true, excited:false,
                           P:[[State.id.p0,0],[0,State.id.p0]]});
-  // 重启仿真保留人工/辨识基线，只清除测量与载波状态
+  // 重启仿真保留人工/辨识基线，只清除测量与载波状态（含振荡检测与参考稳定计时）
   tunerClearWindow(State.at);
   Object.assign(State.at, {enabled:false, escPhase:0, J:0, lastJ:0, prevDelta:0,
                           gradKp:0, gradKd:0, carrierApplied:false, appliedPhase:0,
-                          escActive:false, freezeReason:'NO_BASELINE'});
+                          escActive:false, freezeReason:'NO_BASELINE',
+                          refAge:0, prevRef:0});
+  oscReset(State.at.osc);
   mvSetLegs([]);
   if (State.mode === 'AUTO_MANEUVER') {
     State.mode = 'AUTO_HEADING';
@@ -1122,7 +1226,8 @@ function updateStatusUI(){
   $('at_z').textContent = zeta.toFixed(2);
   $('at_w').textContent = wn.toFixed(2);
   $('at_exc').textContent = State.id.excited ? '是' : '否';
-  $('atStatus').value = State.at.enabled ? '启用' : '禁用';
+  $('atStatus').value = (State.at.enabled ? '启用' : '禁用') +
+    (State.at.freezeReason === 'NONE' ? '' : '·' + State.at.freezeReason);
   $('ps_ver').textContent = State.ps.version;
   $('ps_crc').textContent = 'OK';
   $('ps_ts').textContent  = State.ps.timestamp ? new Date(State.ps.timestamp*1000).toLocaleString() : '-';

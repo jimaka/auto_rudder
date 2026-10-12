@@ -8,6 +8,7 @@
 import argparse
 import math
 import os
+import select
 import subprocess
 import sys
 
@@ -26,13 +27,28 @@ def check(name, cond, detail=""):
 
 class Cli:
     def __init__(self, exe):
+        if not os.path.isfile(exe):
+            sys.exit(f"找不到 ar_tuner_debug：{exe}\n"
+                     f"先执行：cd control/build && cmake .. && make ar_tuner_debug")
         self.p = subprocess.Popen([exe], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, text=True, bufsize=1)
 
-    def cmd(self, line):
-        self.p.stdin.write(line + "\n")
-        self.p.stdin.flush()
-        return self.p.stdout.readline().strip()
+    def cmd(self, line, timeout=5.0):
+        try:
+            self.p.stdin.write(line + "\n")
+            self.p.stdin.flush()
+        except (BrokenPipeError, OSError):
+            sys.exit(f"FATAL: 子进程通道已断开（命令：{line}）")
+        if os.name != "nt":
+            # 挂起的子进程不得永久阻塞验收（对照组 DebugLink 有完整超时处理）
+            r, _, _ = select.select([self.p.stdout], [], [], timeout)
+            if not r:
+                self.p.kill()
+                sys.exit(f"FATAL: 子进程响应超时（>{timeout:.0f}s）：{line}")
+        resp = self.p.stdout.readline()
+        if not resp:
+            sys.exit(f"FATAL: 子进程未响应即 EOF（命令：{line}）")
+        return resp.strip()
 
     def fields(self, line):
         resp = self.cmd(line)
@@ -48,8 +64,18 @@ class Cli:
         return out
 
     def close(self):
-        self.cmd("quit")
-        self.p.wait(timeout=3)
+        # quit 以 EOF 结束、没有响应行；卡住的子进程 kill 回收，不吞码不挂起
+        if self.p.poll() is None:
+            try:
+                self.p.stdin.write("quit\n")
+                self.p.stdin.flush()
+            except (BrokenPipeError, OSError):
+                pass
+            try:
+                self.p.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.p.kill()
+                self.p.wait(timeout=3)
 
 
 def main():
@@ -90,8 +116,8 @@ def main():
 
     # ========== 组 3：ESC 各环节 ==========
     print("[组3] ESC 载波/累积/结算/裁决/限幅")
-    f = c.fields("dither 1 1")  # enabled_=false（reset 后未开）
-    check("dither 未开 enabled 不动", f["Kp"] == 1.0 and f["Kd"] == 1.0, str(f))
+    r = c.cmd("dither 1 1")  # enabled_=false（reset 后未开）→ 拒绝执行
+    check("dither 未开 enabled 拒绝", r.startswith("ERR"), r)
     c.cmd("forceenabled 1")
     f = c.fields("dither 1 1")  # phase=0 → sin=0, cos=1
     check("dither 相位0: Kp 不变 Kd+5%", abs(f["Kp"] - 1.0) < 1e-9 and abs(f["Kd"] - 1.05) < 1e-9, str(f))
@@ -99,7 +125,8 @@ def main():
     f = c.fields("dither 1 1")
     check("dither 相位π/2: Kp+5% Kd 不变", abs(f["Kp"] - 1.05) < 1e-9 and abs(f["Kd"] - 1.0) < 1e-6, str(f))
     c.cmd("forcephase 0")
-    for k in range(600):  # 600 拍 e=3°·sin(2πk/1000), δ=1.5（相位保持 0 → 全部进 Kd 通道）
+    c.fields("dither 1 1")  # accum 解调相位与在线同因果（取实际施加相位）：先打一拍 φ=0 载波
+    for k in range(600):  # 600 拍 e=3°·sin(2πk/1000), δ=1.5（施加相位 0 → 全部进 Kd 通道）
         c.cmd(f"accum {3.0 * math.sin(2 * math.pi * k / 1000.0):.4f} 1.5 1")
     s = c.fields("status")
     check("accum 600 拍入窗", s["samples"] == 600 and s["demodN"] == 600, str(s))
@@ -111,14 +138,17 @@ def main():
     check("step 限幅内", 8.6 - f["Kd"] <= 0.86 + 1e-9, str(f))
     s = c.fields("status")
     check("step 后窗口清空", s["samples"] == 0 and s["demodN"] == 0, str(s))
+    for _ in range(10):  # step 已清窗：空窗 settle 是空操作（"无数据不动作"守卫），补样本再裁决
+        c.cmd("accum 1.0 1.0 1")
     f = c.fields("settle 1 0.2 8")
-    check("settle 接受路径: 增益持久化", abs(f["curKp"] - 1.6) < 1e-6 and f["curKd"] < 8.6, str(f))
+    check("settle 接受路径: 增益持久化",
+          abs(f["curKp"] - 1.6) < 1e-6 and f["curKd"] < 8.6 and f["accepted"] == 1, str(f))
     c.cmd("forcegains 1000000 1000000")
     c.cmd("forcegrad 1000000 1000000")
     for _ in range(10):
         c.cmd("accum 1.0 1.0 1")
     f = c.fields("settle 1 0.2 8")
-    check("settle 回退路径: 坏增益被拦下", f["curKp"] < 100.0, str(f))
+    check("settle 回退路径: 坏增益被拦下", f["curKp"] < 100.0 and f["accepted"] == 0, str(f))
     check("clamp 比例上限", abs(c.fields("clamp 5.0 1.0")["value"] - 1.1) < 1e-9)
     check("clamp 绝对下限防锁死", abs(c.fields("clamp 1.0 0.0")["value"] - 1e-3) < 1e-12)
 

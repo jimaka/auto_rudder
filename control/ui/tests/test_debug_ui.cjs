@@ -417,3 +417,127 @@ test('ECU monitoring: apply-heading and mode-select send set_params mode scope (
   assert.equal(ws.sent.length, 2);   // 非法输入既不入状态也不下发
   assert.equal(h.state().headingRef, 30);
 });
+
+// 以下为包J（auto_tuner.h 语义重构）的 JS 镜像回归
+
+test('tuner window default is one carrier period 2π/escFreq (auto_tuner_default_params)', () => {
+  const h = harness();
+  assert.ok(Math.abs(h.state().at.window - 2*Math.PI/0.05) < 1e-12);  // 旧默认 60（仅 0.477 个载波周期）
+  assert.ok(Math.abs(Number(h.elements.get('at_window').value) - 125.66) < 0.01);
+});
+
+test('tunerTick validates every consumed param field on the first tick (auto_tuner.h:704-724)', () => {
+  const h = harness();
+  const good = JSON.parse(h.evaluate(`(function(){
+    tunerResetRuntime(State.at); State.at.userEnabled = true;
+    const c = tunerTick(State.at, {headingRefDeg:0, headingDeg:0, rudderDeg:0, speedKn:10, dt:0.02,
+      schedKp:1.371, schedKd:0.557, idExcited:false, idValid:false, idK:0, idT:0});
+    return JSON.stringify([c.valid, State.at.freezeReason]);
+  })()`));
+  assert.deepEqual(good, [true, 'NO_BASELINE']);
+  const results = JSON.parse(h.evaluate(`(function(){
+    const fields = ['escHPFtau', 'escStep', 'maxUpd', 'absMinUpdate', 'wU', 'wDu',
+                    'zeta', 'wn', 'zetaMin', 'wnMax', 'oscMax', 'hsDeact', 'escLPFtau'];
+    const values = [0, 0, NaN, -1, -0.01, NaN, 0, 0.6, 0, -0.5, 0, NaN, -1];
+    // wn=0.6 命中 wn>wnMax(0.5)；wnMax=-0.5 命中 wnMax<=0；escHPFtau=0 命中 HPFtau<=0
+    const out = [];
+    for (let i = 0; i < fields.length; i++){
+      tunerResetRuntime(State.at); State.at.userEnabled = true;
+      const keep = State.at[fields[i]];
+      State.at[fields[i]] = values[i];
+      const c = tunerTick(State.at, {headingRefDeg:0, headingDeg:0, rudderDeg:0, speedKn:10, dt:0.02,
+        schedKp:1.371, schedKd:0.557, idExcited:false, idValid:false, idK:0, idT:0});
+      out.push([fields[i], c.valid, State.at.freezeReason]);
+      State.at[fields[i]] = keep;
+    }
+    return JSON.stringify(out);
+  })()`));
+  for (const [field, valid, reason] of results){
+    assert.equal(valid, false, field);              // 旧实现漏检这些字段，输出 valid
+    assert.equal(reason, 'INVALID_INPUT', field);
+  }
+});
+
+test('oscillation above oscMax deterministically falls back to baseline and freezes ESC as OSCILLATION', () => {
+  const h = harness();
+  h.click('simStartBtn');
+  const r = JSON.parse(h.evaluate(`(function(){
+    State.hist.maxLen = 5; drawPlots = function(){};
+    State.id.K = 0.18; State.id.T = 8.5;
+    tunerManualBaseline(State.at, 1.89, 10.5);
+    State.simRunning = false; State.headingRef = 0;
+    const drive = (hdg, n) => { State.sensor.headingDeg = hdg; for (let i = 0; i < n; i++) controlStep(); };
+    drive(-6, 100); drive(6, 100); drive(-6, 100);   // 参考稳定未满 30s，振荡不喂入
+    const gatedAmp = State.at.osc.amp, activeWhenCalm = State.at.escActive;
+    drive(0, 1250);                                   // 喂满 30s
+    drive(-6, 60); drive(6, 60); drive(-6, 60);       // ±6° 振荡，峰-峰 12 > oscMax 5
+    return JSON.stringify([gatedAmp, activeWhenCalm, State.at.osc.amp, State.at.freezeReason,
+                           State.at.escActive, State.pd.Kp, State.pd.Kd, State.recoveryPending]);
+  })()`));
+  assert.equal(r[0], 0);          // 30s 参考稳定门前振荡证据为零（旧实现无振荡检测器）
+  assert.equal(r[1], true);       // 平静期 ESC 正常工作
+  assert.ok(r[2] > 5);            // 峰-峰 12° 被测出
+  assert.equal(r[3], 'OSCILLATION');
+  assert.equal(r[4], false);      // ESC 冻结
+  assert.ok(Math.abs(r[5] - 1.89) < 1e-9 && Math.abs(r[6] - 10.5) < 1e-9);  // 输出=基线增益且保持有效
+  assert.equal(r[7], false);      // 无拒帧（旧语义同值否决全部候选 → invalid）
+  assert.match(h.elements.get('atStatus').value, /OSCILLATION/);   // 冻结原因展示同步
+});
+
+test('oscillation fallback tiers: baseline unsafe -> sched; all unsafe -> UNSAFE_CENTER invalid', () => {
+  const h = harness();
+  let r = JSON.parse(h.evaluate(`(function(){
+    tunerResetRuntime(State.at); State.at.userEnabled = true;
+    tunerManualBaseline(State.at, 9.9, 1.1);   // ζ≈0.25（K=0.1,T=5 下），不安全
+    State.at.osc.amp = 12;
+    const c = tunerTick(State.at, {headingRefDeg:0, headingDeg:0, rudderDeg:0, speedKn:10, dt:0.02,
+      schedKp:1.371, schedKd:0.557, idExcited:false, idValid:true, idK:0.1, idT:5});
+    return JSON.stringify([c.valid, c.Kp, c.Kd, State.at.freezeReason]);
+  })()`));
+  assert.equal(r[0], true);                     // 调度值兜底，输出保持有效
+  assert.ok(Math.abs(r[1] - 1.371) < 1e-12 && Math.abs(r[2] - 0.557) < 1e-12);
+  assert.equal(r[3], 'OSCILLATION');
+  r = JSON.parse(h.evaluate(`(function(){
+    tunerResetRuntime(State.at); State.at.userEnabled = true;
+    tunerManualBaseline(State.at, 9.9, 1.1);
+    State.at.osc.amp = 12;
+    const c = tunerTick(State.at, {headingRefDeg:0, headingDeg:0, rudderDeg:0, speedKn:10, dt:0.02,
+      schedKp:1.371, schedKd:0.557, idExcited:false, idValid:true, idK:0.18, idT:8.5});
+    return JSON.stringify([c.valid, State.at.freezeReason]);
+  })()`));
+  assert.deepEqual(r, [false, 'UNSAFE_CENTER']);   // 三候选 ζ 均 <0.6，代数条件全不过
+});
+
+test('recovery path mirrors autopilot_core.h:274-283: reject keeps last cmd; suspend_recovery preserves oscillation evidence', () => {
+  const h = harness();
+  h.click('simStartBtn');
+  const r = JSON.parse(h.evaluate(`(function(){
+    State.hist.maxLen = 5; drawPlots = function(){};
+    State.id.K = 0.18; State.id.T = 8.5;
+    tunerManualBaseline(State.at, 1.89, 10.5);
+    State.simRunning = false; State.headingRef = 0;
+    const drive = (hdg, n) => { State.sensor.headingDeg = hdg; for (let i = 0; i < n; i++) controlStep(); };
+    drive(0, 1550);                                   // 参考稳定满 30s
+    drive(-6, 60); drive(6, 60); drive(-6, 60);       // 振荡证据 amp≈12
+    const ampBefore = State.at.osc.amp, refAgeBefore = State.at.refAge;
+    State.sensor.rudderDeg = 3.3;
+    State.headingRef = NaN; controlStep();            // 单拍拒帧（保持上一拍舵令）
+    const rejected = [State.recoveryPending, State.sim.deltaCmd];
+    State.headingRef = 0; controlStep();              // 恢复帧
+    return JSON.stringify([rejected, ampBefore, refAgeBefore, State.at.osc.amp, State.at.refAge,
+                           State.at.windowSamples, State.at.carrierApplied,
+                           State.pdState.prevOut, State.pdState.first, State.recoveryPending]);
+  })()`));
+  assert.equal(r[0][0], true);      // 拒帧标记恢复（旧实现无此路径）
+  assert.equal(r[3], r[1]);         // 振荡证据保留（suspend_recovery 不清零）
+  assert.ok(r[4] >= r[2]);          // 参考稳定计时保留
+  assert.equal(r[5], 0);            // 跨故障间隔的窗口/解调丢弃
+  assert.equal(r[6], false);
+  // 恢复帧以实际舵角 3.3 初始化舵速限幅基准，当拍限速推进到 3.5（旧实现无恢复，沿用旧基准）
+  assert.ok(Math.abs(r[7] - 3.5) < 1e-9);
+  assert.equal(r[8], false);        // 首拍微分复位后本拍正常闭环
+  assert.equal(r[9], false);
+  const cleared = JSON.parse(h.evaluate(
+    '(function(){ setMode("HOLD"); return JSON.stringify([State.at.osc.amp, Number.isNaN(State.at.prevRef)]); })()'));
+  assert.deepEqual(cleared, [0, true]);   // 对照：模式切换走全清 suspend
+});

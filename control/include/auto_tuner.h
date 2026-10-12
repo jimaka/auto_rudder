@@ -47,7 +47,9 @@
 extern "C" {
 #endif
 
-/* 环形缓冲容量：60 s / 0.02 s = 3000 点（原 RingBuffer<double, WIN_N> 的编译期容量） */
+/* 环形缓冲容量：60 s / 0.02 s = 3000 点（原 RingBuffer<double, WIN_N> 的编译期容量）。
+ * 仅供诊断回看最近样本；真实窗口统计（window_elapsed_sec_/window_j_ 等）与其独立，
+ * 默认窗长 125.66 s 时环形数组只保留窗尾最近 60 s——回绕语义不变。 */
 #define AUTO_TUNER_WIN_N 3000
 
 /* P12 策略常量（R1 随迁，原类内 constexpr：行为不变，不新增可调面）：
@@ -99,7 +101,11 @@ typedef enum {
     ESC_FROZEN_ENVELOPE,
     ESC_FROZEN_UNSAFE_CENTER,
     ESC_FROZEN_INVALID_INPUT,
-    ESC_FROZEN_DISABLED
+    ESC_FROZEN_DISABLED,
+    /* 排查发现2整改：振荡超阈（osc>oscMax）——已确定性回退基线/调度值并冻结 ESC，
+     * 输出保持有效（旧语义对全部候选同值否决，回退不可达，只能 UNSAFE_CENTER+invalid）。
+     * 追加在枚举末尾，既有取值不变。 */
+    ESC_FROZEN_OSCILLATION
 } esc_freeze_reason_t;
 
 /* P2 整改：固定容量环形数组（无堆分配）（原 RingBuffer<double, 3000>） */
@@ -131,7 +137,7 @@ typedef struct {
     /* 高速去激活 */
     double highSpeedDeactivateKn;/* = 15.0 */
     /* 评估窗口 */
-    double windowSec;            /* = 60.0 */
+    double windowSec;            /* = 2π/0.05 ≈ 125.66 s（恰 1 个默认载波周期，见默认值处注释） */
     double dt;                   /* 控制周期 (s)：内部系数（HPF/ITAE/载波相位/窗口拍数）的时基，= 0.02 */
 } auto_tuner_params_t;
 
@@ -271,7 +277,12 @@ static inline auto_tuner_params_t auto_tuner_default_params(void) {
     p.wnMax    = 0.5;        /* rad/s */
     p.oscMax   = 5.0;       /* 振荡幅值阈值 (deg) */
     p.highSpeedDeactivateKn = 15.0;
-    p.windowSec = 60.0;
+    /* 排查发现1整改：默认窗长 = 1 个默认载波周期（2π/escFreq ≈ 125.66 s）——
+     * 解调 Σ hpf_y·sin/cos 只在整周期窗上正交；旧默认 60 s 仅 0.477 个周期，
+     * 非整周期泄漏（ITAE 斜坡过 HPF 的稳态分量与载波相关）主导梯度，
+     * 实测恒定误差开环下伪梯度每窗搬动 Kp ±2~3%。自定义 escFreq 时调用方
+     * 应同步把 windowSec 取为载波周期整数倍。 */
+    p.windowSec = 2.0 * AR_PI / p.escFreq;
     p.dt = 0.02;           /* 控制周期 (s)：内部系数（HPF/ITAE/载波相位/窗口拍数）的时基 */
     return p;
 }
@@ -376,7 +387,11 @@ static inline bool auto_tuner_pole_placement(double K, double T,
 
 /* §3.10.7 稳定性监控：四条件全满足才接受
  * P4 整改：osc_amp 由 oscillation_detector_t 实测，调用方可传
- * oscillation_detector_amplitude() 的读数 */
+ * oscillation_detector_amplitude() 的读数。
+ * 排查发现2整改：osc 是工况量而非候选增益的属性——tick 内部逐候选门与
+ * 最终输出门在振荡超阈时以 0 传入（auto_tuner_gate_osc_），超阈处置
+ * （回退基线 + 冻结 ESC）由 prepare_output_ 承担；直接调用方（基线建立、
+ * 窗口结算裁决、调试 CLI check）仍应传实测读数。 */
 static inline bool auto_tuner_stability_check(const auto_tuner_t* self,
                                               double K, double T,
                                               double Kp, double Kd,
@@ -605,24 +620,55 @@ static inline void auto_tuner_suspend(auto_tuner_t* self) {
     self->prev_ref_ = NAN;
 }
 
-/* 验证中心并决定整个载波周期是否可以工作；未知模型明确冻结 ESC。 */
+/* 故障恢复挂起（autopilot_core 拒帧恢复路径专用）：与 auto_tuner_suspend 一样
+ * 丢弃跨故障间隔的窗口/解调/载波因果，但保留振荡检测器与参考稳定计时——
+ * 单拍拒帧不使已测振荡证据失效；若一并清零，稳定门会进入 ≥30 s 盲期，
+ * 振荡跳闸→清零→自愈循环（排查发现2整改）。模式切换/机动抢占开始新测量
+ * 阶段，仍用 auto_tuner_suspend 全清。 */
+static inline void auto_tuner_suspend_recovery(auto_tuner_t* self) {
+    self->enabled_ = false;
+    auto_tuner_rebase_esc(self);
+    self->esc_active_ = false;
+    self->freeze_reason_ = ESC_FROZEN_SUSPENDED;
+    /* 振荡检测器、ref_age_sec_、prev_ref_ 保留 */
+}
+
+/* 排查发现2整改：振荡幅值是工况量而非候选增益的属性——同一 osc 对 center/baseline/sched
+ * 三个候选同值否决会让"振荡→回退基线"分支数学不可达（输出只能转 invalid）。
+ * 现改为：osc 超阈时 prepare_output_ 走确定性回退（基线优先、调度值兜底）并冻结
+ * ESC（ESC_FROZEN_OSCILLATION）；逐候选代数门与最终输出门一律改用 gate_osc
+ * （超阈时按 0 传入，osc 条件已在上游回退路径处置）。 */
+static inline bool auto_tuner_osc_unsafe_(const auto_tuner_t* self) {
+    const double osc = oscillation_detector_amplitude(&self->osc_detector_);
+    return isfinite(osc) && isfinite(self->p_.oscMax) && osc > self->p_.oscMax;
+}
+
+static inline double auto_tuner_gate_osc_(const auto_tuner_t* self) {
+    return auto_tuner_osc_unsafe_(self) ? 0.0
+                                        : oscillation_detector_amplitude(&self->osc_detector_);
+}
+
+/* 验证中心并决定整个载波周期是否可以工作；未知模型明确冻结 ESC。
+ * 振荡超阈且模型已知时中心（可能由 ESC 扰动推出）不再可信，让位于基线回退路径。 */
 static inline bool auto_tuner_prepare_output_(auto_tuner_t* self, const tuner_input_t* in) {
     /* 标定调度表与显式停用模式不归 ESC 接管，瞬态辨识不能否决其增益。
      * 已启用且已建立自主基线后，最新有效模型才是最终稳定门的适用模型。 */
     const bool known = self->enabled_ && self->baseline_established_ &&
                        in->id.valid && isfinite(in->id.K) && isfinite(in->id.T) &&
                        in->id.K > 0.0 && in->id.T > 0.0;
-    const double osc = oscillation_detector_amplitude(&self->osc_detector_);
+    const bool osc_unsafe = auto_tuner_osc_unsafe_(self);
+    const double gate_osc = auto_tuner_gate_osc_(self);
     bool finite_center = isfinite(self->cur_kp_) && isfinite(self->cur_kd_) &&
                          self->cur_kp_ > 0.0 && self->cur_kd_ >= 0.0;
-    if (!finite_center || (known && !auto_tuner_stability_check(self, in->id.K, in->id.T,
-                                                               self->cur_kp_, self->cur_kd_, osc))) {
+    if (!finite_center || (osc_unsafe && known) ||
+        (known && !auto_tuner_stability_check(self, in->id.K, in->id.T,
+                                              self->cur_kp_, self->cur_kd_, gate_osc))) {
         if (known && self->baseline_established_ &&
             auto_tuner_stability_check(self, in->id.K, in->id.T,
-                                       self->baseline_kp_, self->baseline_kd_, osc)) {
+                                       self->baseline_kp_, self->baseline_kd_, gate_osc)) {
             self->cur_kp_ = self->baseline_kp_; self->cur_kd_ = self->baseline_kd_;
         } else if (known && auto_tuner_stability_check(self, in->id.K, in->id.T,
-                                                      in->schedKp, in->schedKd, osc)) {
+                                                      in->schedKp, in->schedKd, gate_osc)) {
             self->cur_kp_ = in->schedKp; self->cur_kd_ = in->schedKd;
         } else {
             auto_tuner_freeze_(self, ESC_FROZEN_UNSAFE_CENTER);
@@ -635,8 +681,9 @@ static inline bool auto_tuner_prepare_output_(auto_tuner_t* self, const tuner_in
     else if (!known) auto_tuner_freeze_(self, ESC_FROZEN_NO_MODEL);
     else if (self->p_.escAmp == 0.0 || self->p_.escFreq == 0.0)
         auto_tuner_freeze_(self, ESC_FROZEN_DISABLED);
+    else if (osc_unsafe) auto_tuner_freeze_(self, ESC_FROZEN_OSCILLATION);
     else if (!auto_tuner_envelope_check(self, in->id.K, in->id.T,
-                                        self->cur_kp_, self->cur_kd_, osc))
+                                        self->cur_kp_, self->cur_kd_, gate_osc))
         auto_tuner_freeze_(self, ESC_FROZEN_ENVELOPE);
     else {
         self->esc_active_ = true;
@@ -650,6 +697,10 @@ static inline gain_command_t auto_tuner_tick(auto_tuner_t* self, const tuner_inp
     gain_command_t cmd = auto_tuner_current_gains(self);
     double e;
     const bool was_enabled = self->enabled_;
+    /* 每拍校验覆盖 tick 实际消费的全部输入与参数字段（排查发现3整改：旧清单
+     * 遗漏半数参数字段——NaN absMinUpdate 静默解除 10% 安全钳制、负 escStep
+     * 变梯度上升、NaN wU 使成本非有限隔拍拒帧、escHPFtau=0 让 HPF 恒零停摆、
+     * wn>wnMax 使基线永远建不起来，均无报错；现一律首拍 INVALID_INPUT 拒绝）。 */
     if (!in || !isfinite(in->headingRefDeg) || !isfinite(in->headingDeg) ||
         !isfinite(in->rudderDeg) || !isfinite(in->speedKn) || !isfinite(in->dt) || in->dt <= 0.0 ||
         !isfinite(self->p_.windowSec) || self->p_.windowSec <= 0.0 ||
@@ -657,8 +708,20 @@ static inline gain_command_t auto_tuner_tick(auto_tuner_t* self, const tuner_inp
         !isfinite(self->p_.escAmp) || self->p_.escAmp < 0.0 || self->p_.escAmp >= 1.0 ||
         !isfinite(self->p_.escFreq) || self->p_.escFreq < 0.0 ||
         !isfinite(self->p_.escFreq * in->dt) ||
-        !isfinite(self->p_.escHPFtau) || self->p_.escHPFtau < 0.0 ||
-        !isfinite(self->p_.escLPFtau) || self->p_.escLPFtau < 0.0) {
+        !isfinite(self->p_.escHPFtau) || self->p_.escHPFtau <= 0.0 ||
+        !isfinite(self->p_.escLPFtau) || self->p_.escLPFtau < 0.0 ||
+        !isfinite(self->p_.escStep) || self->p_.escStep <= 0.0 ||
+        !isfinite(self->p_.maxUpdateFrac) || self->p_.maxUpdateFrac < 0.0 ||
+        !isfinite(self->p_.absMinUpdate) || self->p_.absMinUpdate < 0.0 ||
+        !isfinite(self->p_.wU) || self->p_.wU < 0.0 ||
+        !isfinite(self->p_.wDu) || self->p_.wDu < 0.0 ||
+        !isfinite(self->p_.zeta) || self->p_.zeta <= 0.0 ||
+        !isfinite(self->p_.wn) || self->p_.wn <= 0.0 ||
+        !isfinite(self->p_.zetaMin) || self->p_.zetaMin <= 0.0 ||
+        !isfinite(self->p_.wnMax) || self->p_.wnMax <= 0.0 ||
+        self->p_.wn > self->p_.wnMax ||
+        !isfinite(self->p_.oscMax) || self->p_.oscMax <= 0.0 ||
+        !isfinite(self->p_.highSpeedDeactivateKn)) {
         auto_tuner_freeze_(self, ESC_FROZEN_INVALID_INPUT);
         cmd.valid = false;
         return cmd;
@@ -710,9 +773,11 @@ static inline gain_command_t auto_tuner_tick(auto_tuner_t* self, const tuner_inp
     cmd = auto_tuner_current_gains(self);
     if (self->esc_active_) auto_tuner_esc_dither_dt_(self, &cmd.Kp, &cmd.Kd, in->dt);
     cmd.valid = isfinite(cmd.Kp) && isfinite(cmd.Kd) && cmd.Kp > 0.0 && cmd.Kd >= 0.0;
+    /* 最终输出门与逐候选门一致使用 gate_osc：振荡超阈已由 prepare_output_
+     * 回退基线/调度值并冻结 ESC（无载波叠加），此处只做代数条件复核。 */
     if (self->enabled_ && self->baseline_established_ && in->id.valid)
         cmd.valid = cmd.valid && auto_tuner_stability_check(self, in->id.K, in->id.T,
-                          cmd.Kp, cmd.Kd, oscillation_detector_amplitude(&self->osc_detector_));
+                          cmd.Kp, cmd.Kd, auto_tuner_gate_osc_(self));
     if (!cmd.valid) auto_tuner_freeze_(self, ESC_FROZEN_UNSAFE_CENTER);
     return cmd;
 }

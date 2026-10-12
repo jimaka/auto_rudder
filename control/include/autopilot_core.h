@@ -274,9 +274,11 @@ static inline autopilot_output_t autopilot_core_step_checked(autopilot_core_t* s
         if (self->recovery_pending_) {
             pd_controller_reset(&self->pd_);
             pd_controller_init_baseline(&self->pd_, s->rudderDeg);
-            /* 保留辨识模型与调参基线，丢弃跨故障间隔的采样/微分历史。 */
+            /* 保留辨识模型与调参基线，丢弃跨故障间隔的采样/微分历史。
+             * 调参器走 suspend_recovery：振荡检测与参考稳定计时保留——单拍拒帧
+             * 不使振荡证据失效（清零会让稳定门陷入 ≥30 s 盲期并周期性跳闸自愈）。 */
             nomoto_identifier_suspend(&self->identifier_);
-            auto_tuner_suspend(&self->tuner_);
+            auto_tuner_suspend_recovery(&self->tuner_);
             self->recovery_pending_ = false;
         }
         /* 两种自动模式共用入口，HEADING/RUDDER 航段及辨识首拍均覆盖。 */

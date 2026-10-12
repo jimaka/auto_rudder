@@ -218,6 +218,9 @@ TEST(AutopilotCore, NoBaselinePassesScheduleGainsThrough) {
     EXPECT_NEAR(pd_controller_params(autopilot_core_pd(&ap))->Kp, 1.2, 1e-9);
     EXPECT_NEAR(pd_controller_params(autopilot_core_pd(&ap))->Kd, 0.5, 1e-9);
     EXPECT_FALSE(autopilot_core_tuner(&ap)->baseline_established_);  // 无激励，基线不建立
+    // 空洞#6 整改：精确冻结原因——基线缺失时 ESC 以 NO_BASELINE 冻结（直通不受影响）
+    EXPECT_EQ(autopilot_core_tuner(&ap)->freeze_reason_, ESC_FROZEN_NO_BASELINE);
+    EXPECT_FALSE(autopilot_core_tuner(&ap)->esc_active_);
 }
 
 // P12 整改回归：ESC 拥有增益后，辨识更新不再盲目覆写；
@@ -294,9 +297,11 @@ TEST(AutopilotCore, IdentUpdatesDoNotOverwriteEscGains) {
 // P12 整改回归：稳定门回退路径保留——ESC 更新被四条件检查拒绝时，
 //               增益必须回到极点配置基线（而不是停在 ESC 试出界的位置）
 // 时序：基线收敛后先注入与 Kp 载波负相关的成本（e 恒正，不触发振荡检测），
-//   ESC 更新被接受、Kp 上移；再改注零均值振荡误差（峰-峰 12° > oscMax 5°），
-//   窗口结算被稳定门拒绝 → revert 回基线。
-TEST(AutopilotCore, UnsafeOscillationHoldsLastCommand) {
+//   ESC 更新被接受、Kp 上移；再改注零均值振荡误差（峰-峰 12° > oscMax 5°）。
+// 排查发现2整改：振荡超阈不再对全部候选同值否决（旧实现每拍 TUNER_ERROR、
+//   保持上拍舵令、回退不可达），而是确定性回退基线 + 冻结 ESC
+//   （ESC_FROZEN_OSCILLATION）——输出保持有效、状态 AP_CONTROL_OK。
+TEST(AutopilotCore, UnsafeOscillationRevertsToBaselineAndFreezesEsc) {
     autopilot_core_t ap;
     autopilot_core_init(&ap);
     auto_tuner_params_t tp = *auto_tuner_params(autopilot_core_tuner(&ap));
@@ -358,22 +363,28 @@ TEST(AutopilotCore, UnsafeOscillationHoldsLastCommand) {
     gainCenter(KpUp, KdUp);
     EXPECT_GT(KpUp, KpB * 1.04) << "ESC 未能在稳定门放行时上调 Kp";
 
-    // 峰-峰超门时旧基线也不能通过同一检查：明确报错并保持上拍舵令。
-    bool rejected = false;
-    for (int k = 0; k < 250 && !rejected; ++k) {
+    // 发现2整改：峰-峰超门时确定性地回退基线并冻结 ESC——输出保持有效，
+    // 不再报 AP_CONTROL_TUNER_ERROR、不再"保持上拍舵令"。
+    bool frozen = false;
+    for (int k = 0; k < 250; ++k) {
         s.headingDeg = -6.0 * std::sin(2.0 * M_PI * k / 50.0);
-        const double previous = ap.last_rudder_cmd_;
         const auto out = autopilot_core_step_checked(&ap, &s, 0.02);
-        if (out.status == AP_CONTROL_TUNER_ERROR) {
-            rejected = true;
-            EXPECT_DOUBLE_EQ(out.rudderCmdDeg, previous);
-            EXPECT_TRUE(out.valid);
-            EXPECT_EQ(ap.tuner_.freeze_reason_, ESC_FROZEN_UNSAFE_CENTER);
+        EXPECT_EQ(out.status, AP_CONTROL_OK) << "k=" << k;
+        EXPECT_TRUE(out.valid) << "k=" << k;
+        if (!frozen && ap.tuner_.freeze_reason_ == ESC_FROZEN_OSCILLATION) {
+            frozen = true;
+            EXPECT_GT(oscillation_detector_amplitude(&ap.tuner_.osc_detector_),
+                      ap.tuner_.p_.oscMax);
+            EXPECT_DOUBLE_EQ(ap.tuner_.cur_kp_, ap.tuner_.baseline_kp_);  // 精确回退基线
+            EXPECT_DOUBLE_EQ(ap.tuner_.cur_kd_, ap.tuner_.baseline_kd_);
             EXPECT_FALSE(ap.tuner_.esc_active_);
             EXPECT_EQ(ap.tuner_.window_sample_count_, 0u);
         }
     }
-    EXPECT_TRUE(rejected);
+    ASSERT_TRUE(frozen);
+    // 冻结期间无载波叠加：PD 实际增益钉在基线
+    EXPECT_DOUBLE_EQ(pd_controller_params(autopilot_core_pd(&ap))->Kp, ap.tuner_.baseline_kp_);
+    EXPECT_DOUBLE_EQ(pd_controller_params(autopilot_core_pd(&ap))->Kd, ap.tuner_.baseline_kd_);
 
 }
 
@@ -561,6 +572,38 @@ TEST(AutopilotCore, FaultRecoveryRateLimitsFromActualRudder) {
     // 修复前恢复拍以旧舵令 +35° 为基准输出 35.0°，与实际舵面脱节 55°。
     EXPECT_NEAR(out.rudderCmdDeg, -19.8, 1e-12);
     EXPECT_LE(std::abs(out.rudderCmdDeg - s.rudderDeg), .2 + 1e-12);
+}
+
+// 排查发现2整改：拒帧恢复路径不再清除振荡检测状态——旧实现 suspend 清零
+// 振荡检测器与 ref_age，稳定门陷入 ≥30 s 盲期并周期性跳闸自愈。
+// 本用例在振荡证据建立后注入单拍故障，验证恢复拍后 amp/ref_age 原样保留。
+TEST(AutopilotCore, FaultRecoveryPreservesOscillationEvidence) {
+    autopilot_core_t ap;
+    autopilot_core_init(&ap);
+    autopilot_core_set_mode(&ap, AP_MODE_AUTO_HEADING);
+    autopilot_core_set_heading_ref(&ap, 0.0);
+    sensor_input_t s = {0, 0, 0, 10, 0};
+    // 参考稳定 31 s，跨过 30 s 喂入门限（无基线 → 调度直通，输出始终有效）
+    for (int k = 0; k < 1550; ++k) autopilot_core_step(&ap, &s, 0.02);
+    // ±6° 振荡（峰-峰 ≈12° > oscMax=5）积累振荡证据
+    for (int k = 0; k < 150; ++k) {
+        s.headingDeg = 6.0 * std::sin(2.0 * M_PI * k / 50.0);
+        autopilot_core_step(&ap, &s, 0.02);
+    }
+    const double ampBefore =
+        oscillation_detector_amplitude(&autopilot_core_tuner(&ap)->osc_detector_);
+    const double refAgeBefore = autopilot_core_tuner(&ap)->ref_age_sec_;
+    ASSERT_GT(ampBefore, autopilot_core_tuner(&ap)->p_.oscMax);
+    // 单拍故障（转向率 NaN）→ 拒帧并置 recovery_pending_；次拍走恢复路径
+    s.rateDegS = std::numeric_limits<double>::quiet_NaN();
+    ASSERT_EQ(autopilot_core_step_checked(&ap, &s, .02).status, AP_CONTROL_INVALID_INPUT);
+    s.rateDegS = 0.0;
+    s.headingDeg = 6.0 * std::sin(2.0 * M_PI * 150.0 / 50.0);  // e=0：本拍不结算峰-峰
+    ASSERT_EQ(autopilot_core_step_checked(&ap, &s, .02).status, AP_CONTROL_OK);
+    // 旧实现此处 amp/ref_age 被清零；现原样保留（ref_age 照常 +dt 累积）
+    EXPECT_DOUBLE_EQ(oscillation_detector_amplitude(&autopilot_core_tuner(&ap)->osc_detector_),
+                     ampBefore);
+    EXPECT_DOUBLE_EQ(autopilot_core_tuner(&ap)->ref_age_sec_, refAgeBefore + 0.02);
 }
 
 TEST(AutopilotCore, StartupInvalidOutputIsNotUsable) {

@@ -85,6 +85,7 @@ typedef struct {
 
 /* 原默认构造：空序列，done=true */
 static inline void maneuver_sequencer_init(maneuver_sequencer_t* self) {
+    memset(self->legs, 0, sizeof(self->legs));
     self->leg_count    = 0;
     self->idx          = 0;
     self->leg_elapsed  = 0.0;
