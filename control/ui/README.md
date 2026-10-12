@@ -181,7 +181,7 @@ ECU 收到参数后回复确认：
 | ωn max | `auto_tuner_params_t.wnMax` | 0.5 |
 | 振荡° | `auto_tuner_params_t.oscMax` | 5 |
 | 高速去激活 | `auto_tuner_params_t.highSpeedDeactivateKn` | 15 |
-| 窗口 | `auto_tuner_params_t.windowSec` | 60 |
+| 窗口 | `auto_tuner_params_t.windowSec` | 125.66（= 2π/escFreq，恰 1 个载波周期） |
 
 > 注：表中为 C 结构体默认值（由各模块 `*_default_params()` 函数返回）；UI 自身的初始值 Kp=1.5、Kd=0.6 与之不同（见 `debug_ui.html` 中 `State.pd`），辨识器初始值已与 C 端对齐。
 
