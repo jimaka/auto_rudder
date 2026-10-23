@@ -385,6 +385,64 @@ def fig08():
     save(fig, 'fig08_accuracy_roadmap.png')
 
 
+# ---------------------------------------------------------------- fig12
+def _tag_box(ax, x, y, w, h, tag, content, fs=8.2, fc=LGRAY, ec=MAIN, lw=1.4):
+    """带左上角类别标签的内容框（fig12 专用）。"""
+    ax.add_patch(FancyBboxPatch((x, y), w, h,
+                                boxstyle='round,pad=0,rounding_size=0.9',
+                                fc=fc, ec=ec, lw=lw, zorder=2))
+    ax.text(x + 2.2, y + h - 2.0, tag, ha='left', va='top',
+            fontsize=8.0, fontweight='bold', color=MAIN, zorder=3)
+    ax.text(x + w / 2, y + (h - 3.0) / 2, content, ha='center', va='center',
+            fontsize=fs, color=INK, linespacing=1.55, zorder=3)
+
+
+def fig12():
+    W, H = 168, 100
+    fig, ax = new_canvas(W, H)
+    title(ax, W, H, 'MMG 升级三阶段实施路线图', dy=2.4)
+
+    cols = [
+        (2,  '阶段一（近期）\nMMG 内核替换',
+         '3-DOF MMG 替换 Nomoto 被控对象\n场景 / 可视化 / Web 链路复用',
+         '新增 control/sim/mmg_plant.h\n（mmg_plant_t / mmg_plant_step）\n'
+         'KVLCC2 公开参数集落地\nar_sim 增 --plant nomoto|mmg 开关\n'
+         'CSV 增补 u/v/x/y/nps 状态列\nshipmmg / pymaneuvering 交叉验证',
+         'ctest 全绿；35° 旋回与\n10°/10°、20°/20° Z 形对标\n误差 ≤15%；单拍 ≤4×Nomoto',
+         '约 20 人日\n（含验证环境搭建）'),
+        (59, '阶段二（中期）\n参数获取与在线辨识',
+         '参数标定—微调链闭环\n经验公式 / CFD 取初值\n+ 在线辨识导数子集',
+         '经验公式估算器 + CFD 虚拟 PMM\n（线性导数误差 <10% 量级）\n'
+         'RLS 链扩展：(K,T) → MMG 导数子集\n激励门 / 物理门限 / 自降频复用\n'
+         'VIF 共线性诊断 + 不确定度报告\n激励升级：大角 Z 形 + 旋回 + PRBS',
+         '在线辨识线性导数收敛误差 ≤10%\n闭环指标沿用 §1.5 / §10.2\n判据体系全 PASS',
+         '约 30 人日\n（CFD 算力另计）'),
+        (116, '阶段三（远期·可选演进）\n灰箱混合与可视化升级',
+         'MMG + NN 灰箱混合模型\nWeb 三维 / 数字孪生可视化',
+         '力/力矩级 NN 残差补偿\n+ 20% 输出约束\nkNN 距离 OOD 检测\n'
+         'Three.js 3D 姿态 + Plotly.js\n时序 + WebSocket 推送\nHIL 实时部署评估',
+         '较纯 MMG 精度提升 30~50%\n（文献量级复现）\nOOD 检出有效、无误伤',
+         '立项后评估\n（数据积累为前提）'),
+    ]
+    CW = 50
+    for x0, head, goal, tasks, gate, cost in cols:
+        box(ax, x0, 88, CW, 8, head, fs=10.5, fc=MAIN, ec=DARK,
+            lw=1.6, color='white', bold=True)
+        _tag_box(ax, x0, 74, CW, 12, '【目标】', goal, fs=8.2, fc=LIGHT)
+        _tag_box(ax, x0, 34, CW, 38, '【关键任务】', tasks, fs=8.0, fc=LGRAY)
+        _tag_box(ax, x0, 18, CW, 14, '【验收门】', gate, fs=8.0, fc='white', lw=2.0)
+        _tag_box(ax, x0, 6, CW, 10, '【工作量】', cost, fs=8.2, fc=LIGHT)
+
+    arr(ax, (52.5, 53), (58.5, 53), lw=2.2, ms=18)
+    arr(ax, (109.5, 53), (115.5, 53), lw=2.2, ms=18)
+
+    seg(ax, [(141, 6), (141, 2.8), (27, 2.8)], color=GRAY, lw=1.6, ls='--')
+    arr(ax, (27, 2.8), (27, 5.4), color=GRAY, lw=1.6, ls='--', ms=14)
+    ax.text(84, 4.0, '验证数据回注 · 辨识结果反馈 · 模型迭代修正',
+            fontsize=8.5, color=GRAY, ha='center', va='center', style='italic')
+    save(fig, 'fig12_impl_roadmap.png')
+
+
 if __name__ == '__main__':
     fig01()
     fig02()
@@ -394,4 +452,5 @@ if __name__ == '__main__':
     fig06()
     fig07()
     fig08()
+    fig12()
     print('all done')
