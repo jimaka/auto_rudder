@@ -443,6 +443,139 @@ def fig12():
     save(fig, 'fig12_impl_roadmap.png')
 
 
+# ---------------------------------------------------------------- fig13
+def fig13():
+    """MMG 内核模块架构与数据流：simulator → 植物分发 → nomoto/mmg 双实现。"""
+    W, H = 168, 104
+    fig, ax = new_canvas(W, H)
+    title(ax, W, H, 'MMG 内核模块架构与数据流（--plant 植物抽象）', dy=2.4)
+
+    box(ax, 44, 92, 80, 8,
+        'simulator.h 七形态 runner\nstep / ident / trial / esc / tune / validate / maneuver',
+        fs=8.5, fc=LIGHT, bold=False)
+    box(ax, 54, 79, 60, 9,
+        '植物分发层\nsimulator_plant_step_() 等静态内联助手\n按 plant_kind_t 标签分发',
+        fs=8.0, fc='white', lw=2.0)
+    arr(ax, (84, 92), (84, 88.6), lw=2.0, ms=15)
+
+    # 左：既有 nomoto 分支
+    box(ax, 4, 56, 52, 16,
+        'nomoto_plant.h（既有，零改动）\n'
+        'T·(dr/dt) + r = K·(δ_act + disturb)\n状态：r_ / psi_ / delta_act_\n舵机一阶惯性 + 限幅',
+        fs=8.0, fc=LGRAY)
+    arr(ax, (66, 79), (40, 72.6), rad=0.15, lw=1.8, ms=15)
+    ax.text(46, 76.5, 'PLANT_NOMOTO（默认）', fontsize=8, color=GRAY, ha='center')
+
+    # 右：mmg 容器
+    ax.add_patch(FancyBboxPatch((62, 8), 102, 64,
+                                boxstyle='round,pad=0,rounding_size=1.2',
+                                fc='#f7fafd', ec=MAIN, lw=2.0, zorder=1))
+    ax.text(113, 69.0, 'mmg_plant.h（新增，C99 header-only static inline）',
+            fontsize=9.5, color=DARK, ha='center', fontweight='bold')
+    arr(ax, (102, 79), (84, 72.6), rad=-0.15, lw=1.8, ms=15)
+    ax.text(102, 76.5, 'PLANT_MMG', fontsize=8, color=GRAY, ha='center')
+
+    # 容器内：舵机（行A）
+    box(ax, 66, 57, 44, 9,
+        '舵机子模型（移植 nomoto_plant.h:52-57）\n一阶惯性 τ_s + 舵速/舵角限幅',
+        fs=7.8, fc=LIGHT)
+    # 容器内：三力模块（行B）
+    box(ax, 66, 40, 30, 13,
+        '舵力模块\nβ_R→γ_R 分段\nu_R/v_R→α_R→F_N\nX_R,Y_R,N_R（t_R/a_H/x_H）',
+        fs=7.8, fc=LIGHT)
+    box(ax, 99, 40, 30, 13,
+        '桨模块\nw_P(β_P) 指数修正\nJ→K_T 二次拟合\nX_P=(1−t_P)T',
+        fs=7.8, fc=LIGHT)
+    box(ax, 132, 40, 30, 13,
+        '船体模块\nX_H/Y_H/N_H\nv′,r′ 三阶多项式\n含直航阻力 R_0′',
+        fs=7.8, fc=LIGHT)
+    # 行C：质量阵
+    box(ax, 84, 26, 60, 10,
+        '合力组装 ΣF = F_H + F_P + F_R + 离心项\n质量阵消元（含 x_G 耦合）→ du,dv,dr',
+        fs=7.8, fc='white', lw=2.0)
+    # 行D：积分与状态
+    box(ax, 66, 11, 44, 11,
+        '显式欧拉积分 dt=0.02\n位姿积分 x,y,ψ\nψ 归一化 (−180,180]',
+        fs=7.8, fc=LIGHT)
+    box(ax, 114, 11, 48, 11,
+        '状态 (u,v,r,ψ,x,y,δ_act)\nIO 换算 deg↔rad\n→ sample_t 增列 u,v,x,y,nps',
+        fs=7.8, fc=LIGHT)
+
+    # 容器内数据流箭头
+    arr(ax, (88, 57), (84, 53.6), rad=0.12, lw=1.6, ms=13)      # 舵机→舵力
+    arr(ax, (81, 40), (96, 36.2), rad=0.15, lw=1.6, ms=13)      # 舵力→ΣF
+    arr(ax, (114, 40), (114, 36.6), lw=1.6, ms=13)              # 桨→ΣF
+    arr(ax, (147, 40), (132, 36.2), rad=-0.15, lw=1.6, ms=13)   # 船体→ΣF
+    arr(ax, (106, 26), (94, 22.6), rad=0.15, lw=1.6, ms=13)     # ΣF→积分
+    arr(ax, (110, 16.5), (114, 16.5), lw=1.6, ms=13)            # 积分→状态
+    arr(ax, (150, 22), (150, 40), color=MID, lw=1.4, ls='--', ms=12)   # 状态反馈→船体
+    arr(ax, (138, 22), (120, 40), color=MID, lw=1.4, ls='--', ms=12)   # 状态反馈→桨/舵力
+    ax.text(151.5, 31, '状态反馈\n(u,v,r)', fontsize=7.2, color=MID, ha='left')
+
+    # 扰动注入
+    box(ax, 4, 26, 52, 12,
+        'disturbances.h（复用，零改动）\n等效扰动舵角 δ_eff = δ_act + disturb\n风/浪/噪声，海况 0~3 映射',
+        fs=8.0, fc=LGRAY)
+    arr(ax, (56, 34), (80, 57), color=GRAY, lw=1.5, ls='--', rad=-0.25, ms=13)
+    ax.text(58, 47, '扰动注入点\n（舵机输出后）', fontsize=7.5, color=GRAY, ha='center')
+
+    # 底部：复用链路
+    box(ax, 4, 1.5, 160, 5.5,
+        '复用不变：CSV 11 列 / plot_sim.py / plot_convergence.py / animate_sim.py / esc_monitor.py / Web UI / tuner_debug 链',
+        fs=8.5, fc='#eef1f5', ec=GRAY, lw=1.2)
+    arr(ax, (138, 11), (120, 7.2), lw=1.5, ms=12)
+    save(fig, 'fig13_mmg_kernel_arch.png')
+
+
+# ---------------------------------------------------------------- fig14
+def fig14():
+    """mmg_plant_step 单步执行序列。"""
+    W, H = 128, 110
+    fig, ax = new_canvas(W, H)
+    title(ax, W, H, 'mmg_plant_step_disturb() 单步执行序列', dy=2.2)
+
+    steps_l = [
+        '① IO 换算：δ_cmd deg→rad；读取状态 (u,v,r,ψ,x,y,δ_act)',
+        '② 舵机：ddot=(δ−δ_act)/τ_s，舵速/舵角限幅，欧拉更新 δ_act',
+        '③ 扰动叠加：δ_eff = δ_act + disturb（与 nomoto 同口径）',
+        '④ 运动学预处理：U=√(u²+v_m²)，β=asin(−v_m/U)，v′=v/U，r′=rL/U\n    （U < U_min 走低速保护分支，见下方注记）',
+        '⑤ 船体力：X_H,Y_H,N_H（三阶多项式，含 −R_0′）',
+    ]
+    steps_r = [
+        '⑥ 桨推力：β_P=β−x_P′r′；w_P=w_P0·exp(−4β_P²)\n    J=(1−w_P)u/(n_P·D_P)；K_T=k_2J²+k_1J+k_0\n    X_P=(1−t_P)·ρ·n_P²·D_P⁴·K_T',
+        '⑦ 舵力链：β_R=β−l_R′r′→γ_R 分段；v_R=Uγ_Rβ_R\n    u_R=εu(1−w_P)√(η(1+κ(√(1+8K_T/πJ²)−1))²+(1−η))\n    α_R=δ_eff−atan2(v_R,u_R)；F_N=½ρA_RU_R²f_α sinα_R',
+        '⑧ 合力与消元：ΣF=F_H+F_P+F_R + 离心项\n    2×2 消元解 d_v,d_r（含 x_G 耦合）；d_u 直接解',
+        '⑨ 欧拉积分：u,v,r += (d_u,d_v,d_r)·dt',
+        '⑩ 位姿积分与收尾：x,y += R(ψ)·(u,v)·dt；ψ += r·dt\n    ψ 归一化 (−180,180]；IO 换算回 deg；返回 ψ(deg)',
+    ]
+    y = 92
+    for s in steps_l:
+        box(ax, 4, y - 8.6, 76, 8.6, s, fs=7.9, fc=LIGHT, ha='left', ls=1.5)
+        y -= 12.4
+    y = 92
+    for s in steps_r:
+        box(ax, 84, y - 10.4, 42, 10.4, s, fs=7.9, fc=LGRAY, ha='left', ls=1.5)
+        y -= 14.2
+    # 左列竖向箭头
+    for i in range(4):
+        arr(ax, (42, 92 - 12.4 * i - 8.8), (42, 92 - 12.4 * (i + 1) + 0.2), lw=1.6, ms=12)
+    # 左列末（⑤ 右缘）→ 右列首（⑥ 左缘）
+    arr(ax, (80.4, 38.1), (83.6, 86.8), rad=-0.2, lw=1.6, ms=12)
+    # 右列竖向箭头
+    for i in range(4):
+        arr(ax, (105, 92 - 14.2 * i - 10.6), (105, 92 - 14.2 * (i + 1) + 0.2), lw=1.6, ms=12)
+
+    # 低速保护注记（虚线经两列间隙引向 ④ 右缘，避免穿越框体）
+    box(ax, 4, 2.5, 76, 12,
+        '低速/除零保护（U < U_min 或 n_P ≤ 0 时）：\n'
+        'U_eff=max(U,U_min) 仅用于力求解与无因次化，位姿积分仍用真实 (u,v)；\n'
+        'J→0 时 u_R 退化为桨尾流经验保底式；所有分支保持输出有限',
+        fs=7.9, fc='white', lw=1.8)
+    seg(ax, [(60, 14.9), (82, 14.9), (82, 50.5)], color=GRAY, lw=1.3, ls='--')
+    arr(ax, (82, 50.5), (80.4, 50.5), color=GRAY, lw=1.3, ls='--', ms=11)
+    save(fig, 'fig14_step_seq.png')
+
+
 if __name__ == '__main__':
     fig01()
     fig02()
@@ -453,4 +586,6 @@ if __name__ == '__main__':
     fig07()
     fig08()
     fig12()
+    fig13()
+    fig14()
     print('all done')
