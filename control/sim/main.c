@@ -35,6 +35,8 @@ static void print_help(void) {
     printf("  --leg <val>         覆盖 Z 形参考翻转周期 (s，须为 0.02 整数倍，仅 --tune/--esc 激励相关；默认按 4T 与 4/(ζωn) 自适应)\n");
     printf("  --sea <val>         覆盖海况 (0-3)，缩放风/浪/噪声扰动强度（1=基准）\n");
     printf("  --dist              启用风/浪/噪声干扰\n");
+    printf("  --plant <name>      选择被控对象 nomoto|mmg（默认 nomoto；mmg 为 KVLCC2 MMG 三自由度内核，\n");
+    printf("                      --trial/--esc/--tune 在 mmg 模式属阶段二范围，入口拒绝）\n");
     printf("  --seconds <val>     覆盖总时长 (0.02..86400 s，须为 0.02 整数倍)\n");
     printf("  --out <path>        导出 CSV 路径\n");
     printf("退出码: 0=PASS  1=FAIL(性能不达标)  2=INVALID(用法/参数错误或试验未有效执行)  3=IO 错误\n");
@@ -127,6 +129,7 @@ int main(int argc, char** argv) {
     int    seaOverride = -1;
     bool   distOverride = false;
     bool   hasDistOverride = false;
+    bool   plantMmg = false;   /* --plant mmg：MMG 三自由度内核（默认 nomoto） */
     bool ioOk = true;
 
     /* 统一的位置无关参数解析：所有模式标志与选项顺序任意；
@@ -142,6 +145,12 @@ int main(int argc, char** argv) {
         else if (strcmp(a, "--tune") == 0) runTuneMode = true;
         else if (strcmp(a, "--validate") == 0) runValidateMode = true;
         else if (strcmp(a, "--dist") == 0) { distOverride = true; hasDistOverride = true; }
+        else if (strcmp(a, "--plant") == 0) {
+            if (!take_val(argc, argv, &i, "--plant", &v)) { print_help(); return 2; }
+            if (strcmp(v, "nomoto") == 0) plantMmg = false;
+            else if (strcmp(v, "mmg") == 0) plantMmg = true;
+            else { fprintf(stderr, "INVALID: --plant 仅支持 nomoto|mmg\n"); return 2; }
+        }
         else if (strcmp(a, "--maneuver") == 0) {
             if (!take_val(argc, argv, &i, "--maneuver", &v)) { print_help(); return 2; }
             runManeuverMode = true; maneuverName = v;
@@ -199,6 +208,13 @@ int main(int argc, char** argv) {
         }
     }
 
+    /* MMG 模式范围门：--trial/--esc/--tune 依赖"辨识→极点配置"闭环，
+     * KVLCC2 等效 T<0 使该链断裂（方案 §4.4/§6.2），阶段一明确拒绝 */
+    if (plantMmg && (runTrial || runEscMode || runTuneMode)) {
+        fprintf(stderr, "INVALID: --trial/--esc/--tune 在 MMG 模式属阶段二范围，暂不支持\n");
+        return 2;
+    }
+
     scenario_t matrix[3];  /* 默认矩阵固定 3 项 */
     const size_t matrixCount = scenarios_default_matrix(matrix, sizeof(matrix) / sizeof(matrix[0]));
 
@@ -211,10 +227,12 @@ int main(int argc, char** argv) {
         /* RLS 闭环辨识场景 */
         simulator_t sim;
         simulator_init(&sim);
+        sim.plantKind = plantMmg ? PLANT_MMG : PLANT_NOMOTO;
         sim.dt = 0.02;
         double K = (Koverride > 0) ? Koverride : 0.2;
         double T = (Toverride > 0) ? Toverride : 8.0;
-        if (!pole_placement_ok(K, T)) {
+        /* MMG 模式跳过极点配置门槛（等效 T<0 会被误拒，增益改走等效桥接 |K|,|T|） */
+        if (!plantMmg && !pole_placement_ok(K, T)) {
             fprintf(stderr, "INVALID: K/T 无法产生有限、非负的极点配置增益\n");
             simulator_free(&sim);
             return 2;
@@ -223,7 +241,10 @@ int main(int argc, char** argv) {
         ident_result_t r = simulator_run_ident(&sim, K, T, speedOverride >= 0 ? speedOverride : 10.0, sec);
         printf("RLS 辨识结果: K=%.4f (真值 %.2f), T=%.4f (真值 %.2f), valid=%d excited=%d\n",
                r.Khat, K, r.That, T, r.valid, r.excited);
-        bool ok = r.valid && fabs(r.Khat - K) < 0.05 && fabs(r.That - T) < 2.0;
+        /* MMG 模式为报告制（方案 §6.2）：辨识器物理门限拒负 T，容差判据 N/A，
+         * PASS = 试验有效执行（有激励且数值有限） */
+        bool ok = plantMmg ? r.excited
+                           : r.valid && fabs(r.Khat - K) < 0.05 && fabs(r.That - T) < 2.0;
         /* 全程无有效激励样本（时长不足以构成一次有效试验）判 INVALID，
          * 与 esc/tune 的"无完整窗口"口径对齐，不再混入性能 FAIL */
         const bool invalid = !r.excited;
@@ -380,6 +401,7 @@ int main(int argc, char** argv) {
             /* 每次新建仿真器以隔离状态 */
             simulator_t s;
             simulator_init(&s);
+            s.plantKind = plantMmg ? PLANT_MMG : PLANT_NOMOTO;
             s.dt = 0.02;
             validation_result_t r = simulator_run_validation(&s, vs[vi].K, vs[vi].T, 10.0,
                                                              vs[vi].dist ? 1 : 0, 30.0,
@@ -387,6 +409,7 @@ int main(int argc, char** argv) {
             printf("%-22s %7.2f%% %7.2fs %7.3f %7.3f %7.2f %9.1f %s\n",
                    vs[vi].name, r.overshootPct, r.settlingTime, r.ess1Sigma, r.essBias,
                    r.rudderFreq, r.maxStepMicros, simulator_status_name(r.status));
+            if (plantMmg) printf("  mmg: plantStep max=%.1fμs\n", r.maxPlantMicros);
             if (r.status == SIM_INVALID) { anyInvalid = true; printf("  reason: %s\n", r.reason); }
             if (outPath && *outPath) {
                 char* p = suffix_path(outPath, vs[vi].name);
@@ -406,15 +429,19 @@ int main(int argc, char** argv) {
     if (runManeuverMode) {
         simulator_t sim;
         simulator_init(&sim);
+        sim.plantKind = plantMmg ? PLANT_MMG : PLANT_NOMOTO;
         sim.dt = 0.02;
         double K = (Koverride > 0) ? Koverride : 0.2;
         double T = (Toverride > 0) ? Toverride : 8.0;
-        if (!pole_placement_ok(K, T)) {
+        if (!plantMmg && !pole_placement_ok(K, T)) {
             fprintf(stderr, "INVALID: K/T 无法产生有限、非负的极点配置增益\n");
             simulator_free(&sim);
             return 2;
         }
-        double sec = (secOverride > 0) ? secOverride : default_maneuver_sec(maneuverName);
+        /* MMG（KVLCC2 模型尺度）响应慢于 nomoto 典型船：缺省时长加倍，
+         * 保证机动序列在时长内真实执行完毕（--seconds 可覆盖） */
+        double sec = (secOverride > 0) ? secOverride
+                     : default_maneuver_sec(maneuverName) * (plantMmg ? 2.0 : 1.0);
         double speedKn = (speedOverride >= 0) ? speedOverride : 10.0;
         bool   dist = hasDistOverride ? distOverride : false;
         /* 未显式指定海况时：带干扰默认海况 1（基准扰动幅值），无干扰为 0 */
@@ -468,8 +495,9 @@ int main(int argc, char** argv) {
         if (!found) { fprintf(stderr, "INVALID: 场景未找到: %s\n", scenarioName); return 2; }
     }
 
-    /* 默认矩阵/单场景模式读 K/T 覆盖值，入口先过极点配置门槛（--list/--validate 不在此列） */
-    if (!pole_placement_ok(Koverride > 0.0 ? Koverride : 0.2, Toverride > 0.0 ? Toverride : 8.0)) {
+    /* 默认矩阵/单场景模式读 K/T 覆盖值，入口先过极点配置门槛（--list/--validate 不在此列）;
+     * MMG 模式跳过（等效 T<0 会被误拒，增益由等效桥接求解） */
+    if (!plantMmg && !pole_placement_ok(Koverride > 0.0 ? Koverride : 0.2, Toverride > 0.0 ? Toverride : 8.0)) {
         fprintf(stderr, "INVALID: K/T 无法产生有限、非负的极点配置增益\n");
         return 2;
     }
@@ -488,6 +516,7 @@ int main(int argc, char** argv) {
 
         simulator_t sim;
         simulator_init(&sim);
+        sim.plantKind = plantMmg ? PLANT_MMG : PLANT_NOMOTO;
         sim.plant.K = sc.K;
         sim.plant.T = sc.T;
         sim.dt = 0.02;

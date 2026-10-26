@@ -26,6 +26,7 @@
 #define SIMULATOR_H
 
 #include "nomoto_plant.h"     /* 同目录（原 "nomoto_plant.hpp"） */
+#include "mmg_plant.h"        /* 同目录：MMG 三自由度被控对象（阶段一新增） */
 #include "disturbances.h"     /* 同目录（原 "disturbances.hpp"） */
 #include <autopilot_core.h>   /* include 路径由编译命令 -I 提供（原 ar_headers INTERFACE 目标） */
 #include <tuner_debug_api.h>  /* 仿真遥测只读快照，不调用调试写接口 */
@@ -42,13 +43,18 @@
 extern "C" {
 #endif
 
-/* 采样行（原 struct Sample，字段名保持原样） */
+/* 采样行（原 struct Sample，字段名保持原样；u/v/x/y/nps 为 MMG 植物扩展列，
+ * nomoto 模式下恒为 0 且不写出 CSV——见 simulator_export_samples_csv_） */
 typedef struct {
     double t;
     double psi, psiRef, rudderCmd, rudderAct, rate, err;
     double Kp, Kd;
     int    mode;
+    double u, v, x, y, nps;  /* MMG 扩展状态（m/s, m/s, m, m, rps） */
 } sample_t;
+
+/* 被控对象选择（--plant nomoto|mmg；默认 nomoto 行为逐字节不变） */
+typedef enum { PLANT_NOMOTO = 0, PLANT_MMG = 1 } plant_kind_t;
 
 typedef enum { SIM_INVALID, SIM_PASS, SIM_FAIL } sim_status_t;
 
@@ -153,6 +159,8 @@ static inline bool simulator_double_push_(double** arr, size_t* count, size_t* c
 /* 仿真器（原 class Simulator，公开字段名保持原样） */
 typedef struct {
     nomoto_plant_t  plant;
+    mmg_plant_t     mmg;            /* MMG 植物实例（plantKind==PLANT_MMG 时生效） */
+    plant_kind_t    plantKind;      /* 默认 PLANT_NOMOTO */
     disturbances_t  dist;
     autopilot_core_t ap;
     double dt;                      /* = 0.02，50 Hz */
@@ -172,6 +180,13 @@ typedef struct {
 /* 原默认构造：各成员默认初始化 */
 static inline void simulator_init(simulator_t* self) {
     nomoto_plant_init(&self->plant, 0.2, 8.0);  /* 原默认 K=0.2, T=8.0 */
+    {
+        /* MMG 植物默认装 KVLCC2 参数集（plantKind 仍默认 nomoto，不影响既有路径） */
+        mmg_params_t mp;
+        mmg_params_kvlcc2(&mp);
+        mmg_plant_init(&self->mmg, &mp, mp.u0, mp.nps0);
+    }
+    self->plantKind = PLANT_NOMOTO;
     disturbances_init(&self->dist);
     autopilot_core_init(&self->ap);
     self->dt = 0.02;                    /* 50 Hz */
@@ -221,7 +236,72 @@ static inline bool simulator_valid_run_(const simulator_t* self, double K, doubl
  * 辨识器无对应自动路径，与 start_identify_trial 的既有做法对齐）。 */
 static inline void simulator_reset_trial_(simulator_t* self) {
     nomoto_plant_reset(&self->plant, 0.0);
+    mmg_plant_reset(&self->mmg, 0.0);
     nomoto_identifier_reset(&self->ap.identifier_);
+}
+
+/* ---- 植物分发层（尾随下划线 = 内部助手；nomoto 分支直读原字段，零开销零变化） ---- */
+
+static inline double simulator_plant_step_(simulator_t* self, double cmd,
+                                           double dt, double disturb) {
+    if (self->plantKind == PLANT_MMG)
+        return mmg_plant_step_disturb(&self->mmg, cmd, dt, disturb);
+    return nomoto_plant_step_disturb(&self->plant, cmd, dt, disturb);
+}
+
+static inline double simulator_plant_psi_(const simulator_t* self) {
+    return self->plantKind == PLANT_MMG ? mmg_plant_psi_deg(&self->mmg)
+                                        : self->plant.psi_;
+}
+
+static inline double simulator_plant_rate_(const simulator_t* self) {
+    return self->plantKind == PLANT_MMG ? mmg_plant_rate_deg_s(&self->mmg)
+                                        : self->plant.r_;
+}
+
+static inline double simulator_plant_rudder_(const simulator_t* self) {
+    return self->plantKind == PLANT_MMG ? mmg_plant_rudder_deg(&self->mmg)
+                                        : self->plant.delta_act_;
+}
+
+/* 填充采样行扩展列：MMG 填实际状态，nomoto 填 0（不写出 CSV，仅内存占位） */
+static inline void simulator_plant_fill_ext_(const simulator_t* self, sample_t* sm) {
+    if (self->plantKind == PLANT_MMG) {
+        sm->u = mmg_plant_u_mps(&self->mmg);
+        sm->v = mmg_plant_v_mps(&self->mmg);
+        sm->x = mmg_plant_x_m(&self->mmg);
+        sm->y = mmg_plant_y_m(&self->mmg);
+        sm->nps = mmg_plant_nps(&self->mmg);
+    } else {
+        sm->u = 0.0; sm->v = 0.0; sm->x = 0.0; sm->y = 0.0; sm->nps = 0.0;
+    }
+}
+
+/* MMG 参数变体选择：--K/--T 三档映射（0.5/3→fast，0.1/20→slow，其余→KVLCC2 基准），
+ * 与 scenarios.h 默认矩阵三档一一对应（方案 §5.2/§6.1） */
+static inline void simulator_mmg_select_(simulator_t* self, double K, double T) {
+    mmg_params_t mp;
+    if (self->plantKind != PLANT_MMG) return;
+    if (K == 0.5 && T == 3.0) mmg_params_kvlcc2_fast(&mp);
+    else if (K == 0.1 && T == 20.0) mmg_params_kvlcc2_slow(&mp);
+    else mmg_params_kvlcc2(&mp);
+    self->mmg.p = mp;
+    mmg_plant_reset(&self->mmg, 0.0);
+}
+
+/* 闭环增益求解：nomoto 用传入 K/T 极点配置（数值与既有序列逐位一致）；
+ * MMG 用等效桥接值 |K|,|T|（KVLCC2 为弱不稳定船、等效 T<0，取绝对值得正增益族，
+ * 闭环由 PD 自身镇定——方案 §4.4/§6.2 口径） */
+static inline bool simulator_gains_for_plant_(const simulator_t* self, double K, double T,
+                                              double* Kp, double* Kd) {
+    if (self->plantKind == PLANT_MMG) {
+        double ek, et;
+        if (!mmg_nomoto_equivalent(&self->mmg.p, self->mmg.p.u0, &ek, &et)) return false;
+        K = fabs(ek); T = fabs(et);
+    }
+    *Kp = self->wnTarget * self->wnTarget * T / K;
+    *Kd = (2.0 * self->zetaTarget * self->wnTarget * T - 1.0) / K;
+    return isfinite(*Kp) && *Kp > 0.0 && isfinite(*Kd) && *Kd >= 0.0;
 }
 
 /* tStepSec：实际阶跃施加时刻；stepDeg 是参考变化量，允许非零初始参考。
@@ -317,13 +397,19 @@ static inline sim_result_t simulator_run_step(simulator_t* self, double speedKn,
     }
     autopilot_core_set_mode(&self->ap, AP_MODE_AUTO_HEADING);
     autopilot_core_set_heading_ref(&self->ap, 0.0);
+    if (self->plantKind == PLANT_MMG)
+        simulator_mmg_select_(self, self->plant.K, self->plant.T);  /* K/T 三档→变体映射 */
     simulator_reset_trial_(self);
 
     /* 用已知 K/T 极点配置增益安装调度表（覆盖全速段与全部海况行，
-     * 避免按海况查询无匹配行时回退到默认增益 Kp=1/Kd=0.5） */
+     * 避免按海况查询无匹配行时回退到默认增益 Kp=1/Kd=0.5）
+     * MMG 模式：增益由等效桥接 |K|,|T| 求解（simulator_gains_for_plant_） */
     if (self->usePolePlacementGains) {
-        const double Kp = self->wnTarget * self->wnTarget * self->plant.T / self->plant.K;
-        const double Kd = (2.0 * self->zetaTarget * self->wnTarget * self->plant.T - 1.0) / self->plant.K;
+        double Kp, Kd;
+        if (!simulator_gains_for_plant_(self, self->plant.K, self->plant.T, &Kp, &Kd)) {
+            res.reason = "mmg equivalent K/T unavailable or degenerate gains";
+            return res;
+        }
         const gain_point_t tbl[] = {{0.0, 100.0, 0, Kp, Kd},
                                     {0.0, 100.0, 1, Kp, Kd},
                                     {0.0, 100.0, 2, Kp, Kd},
@@ -361,32 +447,33 @@ static inline sim_result_t simulator_run_step(simulator_t* self, double speedKn,
             if (k == stepStep) autopilot_core_set_heading_ref(&self->ap, stepDeg);
 
             s.headingDeg = self->enableDisturbance
-                         ? disturbances_noisy_heading(&self->dist, self->plant.psi_)
-                         : self->plant.psi_;
+                         ? disturbances_noisy_heading(&self->dist, simulator_plant_psi_(self))
+                         : simulator_plant_psi_(self);
             s.rateDegS   = self->enableDisturbance
-                         ? disturbances_noisy_rate(&self->dist, self->plant.r_)
-                         : self->plant.r_;
-            s.rudderDeg  = self->plant.delta_act_;
+                         ? disturbances_noisy_rate(&self->dist, simulator_plant_rate_(self))
+                         : simulator_plant_rate_(self);
+            s.rudderDeg  = simulator_plant_rudder_(self);
             s.speedKn    = speedKn;
             s.seaState   = seaState;
 
             cmd = simulator_control_step_(&self->ap, &s, self->dt);
-            nomoto_plant_step_disturb(&self->plant, cmd, self->dt,
-                                      self->enableDisturbance
-                                      ? disturbances_disturb_angle(&self->dist, t) : 0.0);
+            simulator_plant_step_(self, cmd, self->dt,
+                                  self->enableDisturbance
+                                  ? disturbances_disturb_angle(&self->dist, t) : 0.0);
 
             {
                 sample_t sm;
                 sm.t = t;
-                sm.psi = self->plant.psi_;
+                sm.psi = simulator_plant_psi_(self);
                 sm.psiRef = (k >= stepStep) ? stepDeg : 0.0;
                 sm.rudderCmd = cmd;
-                sm.rudderAct = self->plant.delta_act_;
-                sm.rate = self->plant.r_;
+                sm.rudderAct = simulator_plant_rudder_(self);
+                sm.rate = simulator_plant_rate_(self);
                 sm.err = ar_angle_diff_deg(sm.psiRef, sm.psi);
                 sm.Kp = pd_controller_params(autopilot_core_pd(&self->ap))->Kp;
                 sm.Kd = pd_controller_params(autopilot_core_pd(&self->ap))->Kd;
                 sm.mode = (int)autopilot_core_mode(&self->ap);
+                simulator_plant_fill_ext_(self, &sm);
                 if (simulator_sample_push_(&res.samples, &res.samples_count,
                                            &res.samples_cap, &sm))
                     simulator_sample_push_(&self->lastSamples, &self->lastSamplesCount,
@@ -397,34 +484,57 @@ static inline sim_result_t simulator_run_step(simulator_t* self, double speedKn,
 
             /* 阶跃后稳态段（最后 20 s）收集误差 */
             if (k > totalSteps - (int)(20.0 / self->dt) && k >= stepStep) {
-                const double e = ar_angle_diff_deg(k >= stepStep ? stepDeg : 0.0, self->plant.psi_);
+                const double e = ar_angle_diff_deg(k >= stepStep ? stepDeg : 0.0,
+                                                   simulator_plant_psi_(self));
                 simulator_double_push_(&errSteady, &errSteadyCount, &errSteadyCap, e);
             }
         }
 
         simulator_compute_metrics(&res, stepDeg, holdSteps * self->dt, totalSteps * self->dt, dirChanges,
                                   errSteady, errSteadyCount);
+        /* MMG 模式（方案 §6.2 门禁档）：性能指标只记录不设门限，
+         * PASS = 全程数值有限（INVALID 口径不变），闭环性能待增益标定成熟后升档 */
+        if (self->plantKind == PLANT_MMG && res.status != SIM_INVALID) {
+            res.pass = isfinite(simulator_plant_psi_(self))
+                    && isfinite(simulator_plant_rate_(self)) && !self->mmg.fault_;
+            res.status = res.pass ? SIM_PASS : SIM_FAIL;
+            res.reason = res.pass ? "mmg gate: finite closed-loop run"
+                                  : "mmg gate: non-finite state or plant fault";
+        }
         free(errSteady);
     }
     return res;
 }
 
 /* 原 void exportCsv(const std::vector<Sample>&, const std::string&)
- * （内部函数，数组版 CSV 导出） */
+ * （内部函数，数组版 CSV 导出）
+ * kind==PLANT_NOMOTO 时表头与行格式与既有基线逐字节一致（11 列）；
+ * PLANT_MMG 时列尾追加 u,v,x,y,nps（16 列，绘图工具按列名取数天然兼容） */
 static inline bool simulator_export_samples_csv_(const sample_t* samples, size_t count,
-                                                 const char* path) {
+                                                 const char* path, plant_kind_t kind) {
     FILE* f = fopen(path, "w");
     size_t i;
     if (!f) {
         fprintf(stderr, "警告: 无法写入 CSV 文件: %s\n", path);
         return false;
     }
-    fprintf(f, "index,t,heading,headingRef,rudderCmd,rudderAct,rate,error,Kp,Kd,mode\n");
+    if (kind == PLANT_MMG)
+        fprintf(f, "index,t,heading,headingRef,rudderCmd,rudderAct,rate,error,Kp,Kd,mode,"
+                   "u,v,x,y,nps\n");
+    else
+        fprintf(f, "index,t,heading,headingRef,rudderCmd,rudderAct,rate,error,Kp,Kd,mode\n");
     for (i = 0; i < count; ++i) {
         const sample_t* s = &samples[i];
-        fprintf(f, "%zu,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%d\n",
-                i, s->t, s->psi, s->psiRef, s->rudderCmd, s->rudderAct,
-                s->rate, s->err, s->Kp, s->Kd, s->mode);
+        if (kind == PLANT_MMG)
+            fprintf(f, "%zu,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%d,"
+                       "%.17g,%.17g,%.17g,%.17g,%.17g\n",
+                    i, s->t, s->psi, s->psiRef, s->rudderCmd, s->rudderAct,
+                    s->rate, s->err, s->Kp, s->Kd, s->mode,
+                    s->u, s->v, s->x, s->y, s->nps);
+        else
+            fprintf(f, "%zu,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%d\n",
+                    i, s->t, s->psi, s->psiRef, s->rudderCmd, s->rudderAct,
+                    s->rate, s->err, s->Kp, s->Kd, s->mode);
     }
     {
         bool ok = ferror(f) == 0;
@@ -435,16 +545,19 @@ static inline bool simulator_export_samples_csv_(const sample_t* samples, size_t
     }
 }
 
-/* 原 void exportCsv(const SimResult&, const std::string&) */
+/* 原 void exportCsv(const SimResult&, const std::string&)
+ * self 允许为 NULL（test_simulation_metrics 夹具直调），NULL 按 PLANT_NOMOTO 处理 */
 static inline bool simulator_export_csv(const simulator_t* self, const sim_result_t* r,
                                         const char* path) {
-    (void)self;
-    return simulator_export_samples_csv_(r->samples, r->samples_count, path);
+    return simulator_export_samples_csv_(r->samples, r->samples_count, path,
+                                         (self && self->plantKind == PLANT_MMG)
+                                         ? PLANT_MMG : PLANT_NOMOTO);
 }
 
 /* 导出最近一次运行的采样（适用于 ident/esc/maneuver/validation 等不返回 sim_result_t 的模式） */
 static inline bool simulator_export_last_csv(simulator_t* self, const char* path) {
-    return simulator_export_samples_csv_(self->lastSamples, self->lastSamplesCount, path);
+    return simulator_export_samples_csv_(self->lastSamples, self->lastSamplesCount, path,
+                                         self->plantKind);
 }
 
 /* RLS 闭环辨识场景：用 Z 形舵角激励辨识器，验证收敛到真值
@@ -460,13 +573,15 @@ static inline ident_result_t simulator_run_ident(simulator_t* self, double K, do
     int k;
     memset(&r, 0, sizeof r);
     if (!simulator_valid_run_(self, K, T, speedKn, totalSec)) return r;
-    self->plant.K = K; self->plant.T = T; simulator_reset_trial_(self);
+    self->plant.K = K; self->plant.T = T;  /* 名义记录；MMG 模式映射变体 */
+    if (self->plantKind == PLANT_MMG) simulator_mmg_select_(self, K, T);
+    simulator_reset_trial_(self);
     self->lastSamplesCount = 0;
     autopilot_core_set_mode(&self->ap, AP_MODE_MANUAL);  /* 手动注入舵角激励 */
     /* 用极点配置增益保持闭环稳定的同时叠加 Z 形 */
     {
-        const double Kp = self->wnTarget * self->wnTarget * T / K;
-        const double Kd = (2.0 * self->zetaTarget * self->wnTarget * T - 1.0) / K;
+        double Kp, Kd;
+        if (!simulator_gains_for_plant_(self, K, T, &Kp, &Kd)) return r;
         const gain_point_t tbl[] = {{0.0, 100.0, 0, Kp, Kd}};
         /* 调度表拒绝非法增益时失败可见（valid=false），不沿用旧表。 */
         if (!gain_schedule_set_table(autopilot_core_schedule_mut(&self->ap), tbl, 1)) return r;
@@ -486,9 +601,9 @@ static inline ident_result_t simulator_run_ident(simulator_t* self, double K, do
             double zDelta = ((int)(t / 10.0) % 2 == 0) ? 20.0 : -20.0;
             sensor_input_t s;
             double cmd;
-            s.headingDeg = self->plant.psi_;
-            s.rateDegS   = self->plant.r_;
-            s.rudderDeg  = self->plant.delta_act_;
+            s.headingDeg = simulator_plant_psi_(self);
+            s.rateDegS   = simulator_plant_rate_(self);
+            s.rudderDeg  = simulator_plant_rudder_(self);
             s.speedKn    = speedKn;
             s.seaState   = 0;
             /* 手动模式：直接把 zDelta 作为舵指令注入（绕过 PD）
@@ -496,14 +611,17 @@ static inline ident_result_t simulator_run_ident(simulator_t* self, double K, do
             autopilot_core_set_mode(&self->ap, AP_MODE_AUTO_HEADING);
             autopilot_core_set_heading_ref(&self->ap, zDelta * 5);  /* 大幅航向目标产生大舵角 */
             cmd = simulator_control_step_(&self->ap, &s, self->dt);
-            nomoto_plant_step(&self->plant, cmd, self->dt);
+            simulator_plant_step_(self, cmd, self->dt, 0.0);
             if (k % self->recordEvery == 0) {
-                sample_t sm; sm.t = t; sm.psi = self->plant.psi_;
-                sm.psiRef = zDelta * 5; sm.rudderCmd = cmd; sm.rudderAct = self->plant.delta_act_;
-                sm.rate = self->plant.r_; sm.err = ar_angle_diff_deg(sm.psiRef, self->plant.psi_);
+                sample_t sm; sm.t = t; sm.psi = simulator_plant_psi_(self);
+                sm.psiRef = zDelta * 5; sm.rudderCmd = cmd;
+                sm.rudderAct = simulator_plant_rudder_(self);
+                sm.rate = simulator_plant_rate_(self);
+                sm.err = ar_angle_diff_deg(sm.psiRef, sm.psi);
                 sm.Kp = pd_controller_params(autopilot_core_pd(&self->ap))->Kp;
                 sm.Kd = pd_controller_params(autopilot_core_pd(&self->ap))->Kd;
                 sm.mode = (int)autopilot_core_mode(&self->ap);
+                simulator_plant_fill_ext_(self, &sm);
                 simulator_sample_push_(&self->lastSamples, &self->lastSamplesCount,
                                        &self->lastSamplesCap, &sm);
             }
@@ -560,13 +678,18 @@ static inline esc_result_t simulator_run_esc(simulator_t* self, double K, double
     if (!simulator_valid_run_(self, K, T, speedKn, totalSec)) return r;
     if (legSec <= 0.0) legSec = simulator_auto_leg_sec(self, T);
     if (!simulator_step_count(legSec, self->dt, &checkedLegSteps)) return r;
-    self->plant.K = K; self->plant.T = T; simulator_reset_trial_(self);
+    self->plant.K = K; self->plant.T = T;  /* 名义记录；MMG 模式映射变体 */
+    if (self->plantKind == PLANT_MMG) simulator_mmg_select_(self, K, T);
+    simulator_reset_trial_(self);
     self->lastSamplesCount = 0;
     autopilot_core_set_mode(&self->ap, AP_MODE_AUTO_HEADING);
     /* 用极点配置增益作调度表基线 */
     {
-        const double Kp0 = self->wnTarget * self->wnTarget * T / K;
-        const double Kd0 = (2.0 * self->zetaTarget * self->wnTarget * T - 1.0) / K;
+        double Kp0, Kd0;
+        if (!simulator_gains_for_plant_(self, K, T, &Kp0, &Kd0)) {
+            r.reason = "gain schedule rejected pole placement gains";
+            return r;
+        }
         const gain_point_t tbl[] = {{0.0, 100.0, 0, Kp0, Kd0}};
         /* 调度表拒绝非法增益时失败可见（INVALID），不沿用旧表。 */
         if (!gain_schedule_set_table(autopilot_core_schedule_mut(&self->ap), tbl, 1)) {
@@ -630,14 +753,15 @@ static inline esc_result_t simulator_run_esc(simulator_t* self, double K, double
                 curRef = (curRef > 0.0 ? -1.0 : 1.0) * (baselineSeen ? refAmpCalm : refAmp);
                 autopilot_core_set_heading_ref(&self->ap, curRef);
             }
-            s.headingDeg = self->plant.psi_;
-            s.rateDegS   = self->plant.r_;
-            s.rudderDeg  = self->plant.delta_act_;
+            s.headingDeg = simulator_plant_psi_(self);
+            s.rateDegS   = simulator_plant_rate_(self);
+            s.rudderDeg  = simulator_plant_rudder_(self);
             s.speedKn    = speedKn;
             s.seaState   = 0;
             cmd = simulator_control_step_(&self->ap, &s, self->dt);
-            nomoto_plant_step(&self->plant, cmd, self->dt);
-            finite = finite && isfinite(cmd) && isfinite(self->plant.psi_) && isfinite(self->plant.r_);
+            simulator_plant_step_(self, cmd, self->dt, 0.0);
+            finite = finite && isfinite(cmd) && isfinite(simulator_plant_psi_(self))
+                     && isfinite(simulator_plant_rate_(self));
             KpFinal = pd_controller_params(autopilot_core_pd(&self->ap))->Kp;
             KdFinal = pd_controller_params(autopilot_core_pd(&self->ap))->Kd;
             /* 基线建立观测（R1：AutoTuner 提供 auto_tuner_baseline_established() 只读 getter，
@@ -647,11 +771,14 @@ static inline esc_result_t simulator_run_esc(simulator_t* self, double K, double
                 baselineSec  = t;
             }
             if (k % self->recordEvery == 0) {
-                sample_t sm; sm.t = t; sm.psi = self->plant.psi_;
-                sm.psiRef = curRef; sm.rudderCmd = cmd; sm.rudderAct = self->plant.delta_act_;
-                sm.rate = self->plant.r_; sm.err = ar_angle_diff_deg(curRef, self->plant.psi_);
+                sample_t sm; sm.t = t; sm.psi = simulator_plant_psi_(self);
+                sm.psiRef = curRef; sm.rudderCmd = cmd;
+                sm.rudderAct = simulator_plant_rudder_(self);
+                sm.rate = simulator_plant_rate_(self);
+                sm.err = ar_angle_diff_deg(curRef, sm.psi);
                 sm.Kp = KpFinal; sm.Kd = KdFinal;
                 sm.mode = (int)autopilot_core_mode(&self->ap);
+                simulator_plant_fill_ext_(self, &sm);
                 simulator_sample_push_(&self->lastSamples, &self->lastSamplesCount,
                                        &self->lastSamplesCap, &sm);
             }
@@ -668,7 +795,7 @@ static inline esc_result_t simulator_run_esc(simulator_t* self, double K, double
                 || (fabs(KdFinal - r.Kd0) > 0.01 * r.Kd0);
     /* 稳定性：增益与船态有限、Kp 不发散（沿用原有界判据精神，Kd 同法） */
     r.stable = finite && isfinite(KpFinal) && isfinite(KdFinal)
-            && isfinite(self->plant.psi_) && isfinite(self->plant.r_)
+            && isfinite(simulator_plant_psi_(self)) && isfinite(simulator_plant_rate_(self))
             && KpFinal > 0.0 && KpFinal < r.Kp0 * 5.0
             && KdFinal >= 0.0 && KdFinal < r.Kd0 * 5.0;
     {
@@ -809,11 +936,15 @@ static inline tune_result_t simulator_run_tune_convergence(simulator_t* self, do
         return r;
     }
 
-    self->plant.K = K; self->plant.T = T; simulator_reset_trial_(self);
+    self->plant.K = K; self->plant.T = T;  /* 名义记录；MMG 模式映射变体 */
+    if (self->plantKind == PLANT_MMG) simulator_mmg_select_(self, K, T);
+    simulator_reset_trial_(self);
     self->lastSamplesCount = 0;
     autopilot_core_set_mode(&self->ap, AP_MODE_AUTO_HEADING);
-    Kp0 = self->wnTarget * self->wnTarget * T / K;
-    Kd0 = (2.0 * self->zetaTarget * self->wnTarget * T - 1.0) / K;
+    if (!simulator_gains_for_plant_(self, K, T, &Kp0, &Kd0)) {
+        r.reason = "gain schedule rejected pole placement gains";
+        return r;
+    }
     {
         const gain_point_t tbl[] = {{0.0, 100.0, 0, Kp0, Kd0}};
         /* 调度表拒绝非法增益时失败可见（INVALID），不沿用旧表。 */
@@ -858,9 +989,9 @@ static inline tune_result_t simulator_run_tune_convergence(simulator_t* self, do
             curRef = (curRef > 0.0 ? -1.0 : 1.0) * (baselineSeen ? refAmpCalm : refAmp);
             autopilot_core_set_heading_ref(&self->ap, curRef);
         }
-        s.headingDeg = self->plant.psi_;
-        s.rateDegS   = self->plant.r_;
-        s.rudderDeg  = self->plant.delta_act_;
+        s.headingDeg = simulator_plant_psi_(self);
+        s.rateDegS   = simulator_plant_rate_(self);
+        s.rudderDeg  = simulator_plant_rudder_(self);
         s.speedKn    = speedKn;
         s.seaState   = 0;
 
@@ -870,7 +1001,7 @@ static inline tune_result_t simulator_run_tune_convergence(simulator_t* self, do
             KpPre = gpre.Kp; KdPre = gpre.Kd;
         }
         cmd = simulator_control_step_(&self->ap, &s, self->dt);
-        nomoto_plant_step(&self->plant, cmd, self->dt);
+        simulator_plant_step_(self, cmd, self->dt, 0.0);
 
         /* 基线建立事件 */
         if (!baselineSeen && auto_tuner_baseline_established(autopilot_core_tuner(&self->ap))) {
@@ -911,9 +1042,10 @@ static inline tune_result_t simulator_run_tune_convergence(simulator_t* self, do
         if (k % recEvery == 0) {
             tune_sample_t sm;
             memset(&sm, 0, sizeof sm);
-            sm.t = t; sm.psi = self->plant.psi_; sm.psiRef = curRef;
-            sm.rudderCmd = cmd; sm.rudderAct = self->plant.delta_act_;
-            sm.rate = self->plant.r_; sm.err = ar_angle_diff_deg(curRef, self->plant.psi_);
+            sm.t = t; sm.psi = simulator_plant_psi_(self); sm.psiRef = curRef;
+            sm.rudderCmd = cmd; sm.rudderAct = simulator_plant_rudder_(self);
+            sm.rate = simulator_plant_rate_(self);
+            sm.err = ar_angle_diff_deg(curRef, sm.psi);
             sm.Kp = pd_controller_params(autopilot_core_pd(&self->ap))->Kp;
             sm.Kd = pd_controller_params(autopilot_core_pd(&self->ap))->Kd;
             {
@@ -932,15 +1064,20 @@ static inline tune_result_t simulator_run_tune_convergence(simulator_t* self, do
             }
             simulator_tune_sample_push_(&r.samples, &r.samples_count, &r.samples_cap, &sm);
             {
-                /* 原 lastSamples.push_back({...}) 聚合初始化（字段顺序见 sample_t） */
-                const sample_t ls = {sm.t, sm.psi, sm.psiRef, sm.rudderCmd,
-                                     sm.rudderAct, sm.rate, sm.err,
-                                     sm.Kp, sm.Kd, (int)autopilot_core_mode(&self->ap)};
+                /* 原 lastSamples.push_back({...}) 聚合初始化（逐字段赋值 + 扩展列填充） */
+                sample_t ls;
+                memset(&ls, 0, sizeof ls);
+                ls.t = sm.t; ls.psi = sm.psi; ls.psiRef = sm.psiRef;
+                ls.rudderCmd = sm.rudderCmd; ls.rudderAct = sm.rudderAct;
+                ls.rate = sm.rate; ls.err = sm.err;
+                ls.Kp = sm.Kp; ls.Kd = sm.Kd;
+                ls.mode = (int)autopilot_core_mode(&self->ap);
+                simulator_plant_fill_ext_(self, &ls);
                 simulator_sample_push_(&self->lastSamples, &self->lastSamplesCount,
                                        &self->lastSamplesCap, &ls);
             }
         }
-        finite = finite && isfinite(self->plant.psi_) && isfinite(self->plant.r_)
+        finite = finite && isfinite(simulator_plant_psi_(self)) && isfinite(simulator_plant_rate_(self))
                       && isfinite(cmd) && isfinite(KpPost) && isfinite(KdPost);
     }
 
@@ -1076,15 +1213,17 @@ static inline maneuver_result_t simulator_run_maneuver(simulator_t* self,
     if (legs == NULL || legCount == 0
         || !simulator_valid_run_(self, K, T, speedKn, totalSec)
         || seaState < 0 || seaState > 3) return r;
-    self->plant.K = K; self->plant.T = T; simulator_reset_trial_(self);
+    self->plant.K = K; self->plant.T = T;  /* 名义记录；MMG 模式映射变体 */
+    if (self->plantKind == PLANT_MMG) simulator_mmg_select_(self, K, T);
+    simulator_reset_trial_(self);
     self->lastSamplesCount = 0;
     autopilot_core_set_mode(&self->ap, AP_MODE_MANUAL);
     autopilot_core_start_maneuver(&self->ap, legs, legCount);
     disturbances_set_sea_state(&self->dist, seaState);
     /* 用极点配置增益（覆盖全部海况行，避免查询回退默认增益） */
     {
-        const double Kp = self->wnTarget * self->wnTarget * T / K;
-        const double Kd = (2.0 * self->zetaTarget * self->wnTarget * T - 1.0) / K;
+        double Kp, Kd;
+        if (!simulator_gains_for_plant_(self, K, T, &Kp, &Kd)) return r;
         const gain_point_t tbl[] = {{0.0, 100.0, 0, Kp, Kd},
                                     {0.0, 100.0, 1, Kp, Kd},
                                     {0.0, 100.0, 2, Kp, Kd},
@@ -1105,27 +1244,29 @@ static inline maneuver_result_t simulator_run_maneuver(simulator_t* self,
         double cmd;
         double absPsi, absCmd;
         s.headingDeg = self->enableDisturbance
-                     ? disturbances_noisy_heading(&self->dist, self->plant.psi_)
-                     : self->plant.psi_;
+                     ? disturbances_noisy_heading(&self->dist, simulator_plant_psi_(self))
+                     : simulator_plant_psi_(self);
         s.rateDegS   = self->enableDisturbance
-                     ? disturbances_noisy_rate(&self->dist, self->plant.r_)
-                     : self->plant.r_;
-        s.rudderDeg = self->plant.delta_act_; s.speedKn = speedKn; s.seaState = seaState;
+                     ? disturbances_noisy_rate(&self->dist, simulator_plant_rate_(self))
+                     : simulator_plant_rate_(self);
+        s.rudderDeg = simulator_plant_rudder_(self); s.speedKn = speedKn; s.seaState = seaState;
         cmd = simulator_control_step_(&self->ap, &s, self->dt);
-        nomoto_plant_step_disturb(&self->plant, cmd, self->dt,
-                                  self->enableDisturbance
-                                  ? disturbances_disturb_angle(&self->dist, t) : 0.0);
-        absPsi = fabs(self->plant.psi_);
+        simulator_plant_step_(self, cmd, self->dt,
+                              self->enableDisturbance
+                              ? disturbances_disturb_angle(&self->dist, t) : 0.0);
+        absPsi = fabs(simulator_plant_psi_(self));
         absCmd = fabs(cmd);
         maxH = maxH > absPsi ? maxH : absPsi;
         maxR = maxR > absCmd ? maxR : absCmd;
         if (k % self->recordEvery == 0) {
-            sample_t sm; sm.t = t; sm.psi = self->plant.psi_;
-            sm.psiRef = 0.0; sm.rudderCmd = cmd; sm.rudderAct = self->plant.delta_act_;
-            sm.rate = self->plant.r_; sm.err = 0.0;
+            sample_t sm; sm.t = t; sm.psi = simulator_plant_psi_(self);
+            sm.psiRef = 0.0; sm.rudderCmd = cmd;
+            sm.rudderAct = simulator_plant_rudder_(self);
+            sm.rate = simulator_plant_rate_(self); sm.err = 0.0;
             sm.Kp = pd_controller_params(autopilot_core_pd(&self->ap))->Kp;
             sm.Kd = pd_controller_params(autopilot_core_pd(&self->ap))->Kd;
             sm.mode = (int)autopilot_core_mode(&self->ap);
+            simulator_plant_fill_ext_(self, &sm);
             simulator_sample_push_(&self->lastSamples, &self->lastSamplesCount,
                                    &self->lastSamplesCap, &sm);
         }
@@ -1170,7 +1311,9 @@ static inline trial_result_t simulator_run_ident_trial(simulator_t* self, double
     int totalSteps;
     /* 与其他 runner 一致：非法参数拒绝执行（结果保持全零，applied=false）。 */
     if (!simulator_valid_run_(self, K, T, speedKn, maxSec)) return r;
-    self->plant.K = K; self->plant.T = T; simulator_reset_trial_(self);
+    self->plant.K = K; self->plant.T = T;  /* 名义记录；MMG 模式映射变体 */
+    if (self->plantKind == PLANT_MMG) simulator_mmg_select_(self, K, T);
+    simulator_reset_trial_(self);
     self->lastSamplesCount = 0;
     /* 模拟未标定冷启动：调度表给保守默认增益（覆盖全海况行） */
     {
@@ -1194,18 +1337,20 @@ static inline trial_result_t simulator_run_ident_trial(simulator_t* self, double
         const double t = k * self->dt;
         sensor_input_t s;
         double cmd;
-        s.headingDeg = self->plant.psi_; s.rateDegS = self->plant.r_;
-        s.rudderDeg = self->plant.delta_act_; s.speedKn = speedKn; s.seaState = 0;
+        s.headingDeg = simulator_plant_psi_(self); s.rateDegS = simulator_plant_rate_(self);
+        s.rudderDeg = simulator_plant_rudder_(self); s.speedKn = speedKn; s.seaState = 0;
         cmd = simulator_control_step_(&self->ap, &s, self->dt);
-        nomoto_plant_step(&self->plant, cmd, self->dt);  /* 原 plant.step(cmd, dt)，disturb 取默认 0 */
+        simulator_plant_step_(self, cmd, self->dt, 0.0);
         r.trialSec = t;
         if (k % self->recordEvery == 0) {
-            sample_t sm; sm.t = t; sm.psi = self->plant.psi_;
-            sm.psiRef = 0.0; sm.rudderCmd = cmd; sm.rudderAct = self->plant.delta_act_;
-            sm.rate = self->plant.r_; sm.err = 0.0;
+            sample_t sm; sm.t = t; sm.psi = simulator_plant_psi_(self);
+            sm.psiRef = 0.0; sm.rudderCmd = cmd;
+            sm.rudderAct = simulator_plant_rudder_(self);
+            sm.rate = simulator_plant_rate_(self); sm.err = 0.0;
             sm.Kp = pd_controller_params(autopilot_core_pd(&self->ap))->Kp;
             sm.Kd = pd_controller_params(autopilot_core_pd(&self->ap))->Kd;
             sm.mode = (int)autopilot_core_mode(&self->ap);
+            simulator_plant_fill_ext_(self, &sm);
             simulator_sample_push_(&self->lastSamples, &self->lastSamplesCount,
                                    &self->lastSamplesCap, &sm);
         }
@@ -1224,7 +1369,8 @@ static inline trial_result_t simulator_run_ident_trial(simulator_t* self, double
  * （原嵌套 struct ValidationResult） */
 typedef struct {
     double overshootPct, settlingTime, ess1Sigma, essBias, rudderFreq;
-    double maxStepMicros;  /* 单拍最大耗时 (μs) */
+    double maxStepMicros;   /* 控制律单拍最大耗时 (μs) */
+    double maxPlantMicros;  /* 植物推进单拍最大耗时 (μs)，MMG 模式实测，nomoto 恒 0 */
     bool pass;
     sim_status_t status;
     const char* reason;
@@ -1243,6 +1389,7 @@ static inline validation_result_t simulator_run_validation(simulator_t* self, do
     double* errSteady = NULL;  /* 原 std::vector<double> errSteady */
     size_t errSteadyCount = 0, errSteadyCap = 0;
     double maxStepMicros = 0.0;
+    double maxPlantMicros = 0.0;
 
     memset(&vr, 0, sizeof vr);
     vr.status = SIM_INVALID;
@@ -1251,12 +1398,17 @@ static inline validation_result_t simulator_run_validation(simulator_t* self, do
         || !isfinite(stepDeg) || fabs(stepDeg) < 1e-9 || fabs(stepDeg) > 180.0
         || seaState < 0 || seaState > 3) return vr;
 
-    self->plant.K = K; self->plant.T = T; simulator_reset_trial_(self);
+    self->plant.K = K; self->plant.T = T;  /* 名义记录；MMG 模式映射变体 */
+    if (self->plantKind == PLANT_MMG) simulator_mmg_select_(self, K, T);
+    simulator_reset_trial_(self);
     autopilot_core_set_mode(&self->ap, AP_MODE_AUTO_HEADING);
     autopilot_core_set_heading_ref(&self->ap, 0.0);
     {
-        const double Kp = self->wnTarget * self->wnTarget * T / K;
-        const double Kd = (2.0 * self->zetaTarget * self->wnTarget * T - 1.0) / K;
+        double Kp, Kd;
+        if (!simulator_gains_for_plant_(self, K, T, &Kp, &Kd)) {
+            vr.reason = "gain schedule rejected pole placement gains";
+            return vr;
+        }
         const gain_point_t tbl[] = {{0.0, 100.0, 0, Kp, Kd},
                                     {0.0, 100.0, 1, Kp, Kd},
                                     {0.0, 100.0, 2, Kp, Kd},
@@ -1290,12 +1442,12 @@ static inline validation_result_t simulator_run_validation(simulator_t* self, do
         if (k == holdSteps) autopilot_core_set_heading_ref(&self->ap, stepDeg);
 
         s.headingDeg = withDisturbance
-                     ? disturbances_noisy_heading(&self->dist, self->plant.psi_)
-                     : self->plant.psi_;
+                     ? disturbances_noisy_heading(&self->dist, simulator_plant_psi_(self))
+                     : simulator_plant_psi_(self);
         s.rateDegS   = withDisturbance
-                     ? disturbances_noisy_rate(&self->dist, self->plant.r_)
-                     : self->plant.r_;
-        s.rudderDeg  = self->plant.delta_act_;
+                     ? disturbances_noisy_rate(&self->dist, simulator_plant_rate_(self))
+                     : simulator_plant_rate_(self);
+        s.rudderDeg  = simulator_plant_rudder_(self);
         s.speedKn    = speedKn;
         s.seaState   = seaState;
 
@@ -1306,17 +1458,28 @@ static inline validation_result_t simulator_run_validation(simulator_t* self, do
         us = (double)(t1 - t0) * 1000000.0 / (double)CLOCKS_PER_SEC;
         if (us > maxStepMicros) maxStepMicros = us;
 
-        nomoto_plant_step_disturb(&self->plant, cmd, self->dt,
+        /* MMG 模式新增植物单拍耗时测量（nomoto 恒 0，不改变既有 maxStepMicros 口径） */
+        {
+            const clock_t tp0 = clock();
+            simulator_plant_step_(self, cmd, self->dt,
                                   withDisturbance ? disturbances_disturb_angle(&self->dist, t) : 0.0);
+            const clock_t tp1 = clock();
+            if (self->plantKind == PLANT_MMG) {
+                const double pus = (double)(tp1 - tp0) * 1000000.0 / (double)CLOCKS_PER_SEC;
+                if (pus > maxPlantMicros) maxPlantMicros = pus;
+            }
+        }
 
         {
-            sample_t sm; sm.t = t; sm.psi = self->plant.psi_;
+            sample_t sm; sm.t = t; sm.psi = simulator_plant_psi_(self);
             sm.psiRef = (k >= holdSteps) ? stepDeg : 0.0;
-            sm.rudderCmd = cmd; sm.rudderAct = self->plant.delta_act_; sm.rate = self->plant.r_;
-            sm.err = ar_angle_diff_deg(sm.psiRef, self->plant.psi_);
+            sm.rudderCmd = cmd; sm.rudderAct = simulator_plant_rudder_(self);
+            sm.rate = simulator_plant_rate_(self);
+            sm.err = ar_angle_diff_deg(sm.psiRef, sm.psi);
             sm.Kp = pd_controller_params(autopilot_core_pd(&self->ap))->Kp;
             sm.Kd = pd_controller_params(autopilot_core_pd(&self->ap))->Kd;
             sm.mode = (int)autopilot_core_mode(&self->ap);
+            simulator_plant_fill_ext_(self, &sm);
             if (simulator_sample_push_(&sr.samples, &sr.samples_count, &sr.samples_cap, &sm))
                 simulator_sample_push_(&self->lastSamples, &self->lastSamplesCount,
                                        &self->lastSamplesCap, &sm);
@@ -1324,7 +1487,8 @@ static inline validation_result_t simulator_run_validation(simulator_t* self, do
         simulator_count_reversal(cmd, &lastRudderSign, &dirChanges);
         if (k > totalSteps - (int)(20.0 / self->dt) && k >= holdSteps)
             simulator_double_push_(&errSteady, &errSteadyCount, &errSteadyCap,
-                                   ar_angle_diff_deg(k >= holdSteps ? stepDeg : 0.0, self->plant.psi_));
+                                   ar_angle_diff_deg(k >= holdSteps ? stepDeg : 0.0,
+                                                     simulator_plant_psi_(self)));
     }
     /* 复用 simulator_compute_metrics 逻辑 */
     simulator_compute_metrics(&sr, stepDeg, holdSteps * self->dt, totalSteps * self->dt, dirChanges,
@@ -1336,10 +1500,22 @@ static inline validation_result_t simulator_run_validation(simulator_t* self, do
     vr.essBias = sr.essBias;
     vr.rudderFreq = sr.rudderFreq;
     vr.maxStepMicros = maxStepMicros;
-    /* PASS：指标达标 + 单拍耗时 < 5 ms（50 Hz 周期 20 ms，留 4 倍余量） */
-    vr.pass = sr.pass && maxStepMicros < 5000.0;
-    vr.status = sr.status == SIM_INVALID ? SIM_INVALID : vr.pass ? SIM_PASS : SIM_FAIL;
-    vr.reason = sr.pass && !vr.pass ? "control step runtime exceeded" : sr.reason;
+    vr.maxPlantMicros = maxPlantMicros;
+    /* PASS：指标达标 + 单拍耗时 < 5 ms（50 Hz 周期 20 ms，留 4 倍余量）；
+     * MMG 模式按方案 §6.2 门禁档：性能指标只记录不设门限，
+     * PASS = 全程数值有限且无植物故障 + 植物单拍 < 5 ms */
+    if (self->plantKind == PLANT_MMG) {
+        const bool finiteRun = isfinite(simulator_plant_psi_(self))
+                            && isfinite(simulator_plant_rate_(self)) && !self->mmg.fault_;
+        vr.pass = finiteRun && maxStepMicros < 5000.0 && maxPlantMicros < 5000.0;
+        vr.status = vr.pass ? SIM_PASS : SIM_FAIL;
+        vr.reason = vr.pass ? "mmg gate: finite run, plant step within budget"
+                            : "mmg gate: non-finite/fault or runtime exceeded";
+    } else {
+        vr.pass = sr.pass && maxStepMicros < 5000.0;
+        vr.status = sr.status == SIM_INVALID ? SIM_INVALID : vr.pass ? SIM_PASS : SIM_FAIL;
+        vr.reason = sr.pass && !vr.pass ? "control step runtime exceeded" : sr.reason;
+    }
     sim_result_free(&sr);
     return vr;
 }

@@ -5,6 +5,14 @@ target_link_libraries(ar_sim PRIVATE ar_headers)
 if(AR_HAVE_LIB_M)
     target_link_libraries(ar_sim PRIVATE m)
 endif()
+# MMG 开环操纵性指标 CLI（交叉验证驱动器，独立于 ar_sim 主 CLI）
+add_executable(ar_mmg_xcheck
+    xcheck_mmg.c
+)
+target_link_libraries(ar_mmg_xcheck PRIVATE ar_headers)
+if(AR_HAVE_LIB_M)
+    target_link_libraries(ar_mmg_xcheck PRIVATE m)
+endif()
 # 不强制 -O2：优化等级由 CMAKE_BUILD_TYPE 决定，避免覆盖 Debug/ASan 构建
 target_compile_options(ar_sim PRIVATE
     $<$<COMPILE_LANG_AND_ID:C,GNU,Clang,AppleClang>:-Wall -Wextra -Wpedantic>)
@@ -34,6 +42,9 @@ if(AR_BUILD_TESTS)
     add_test(NAME sim_esc           COMMAND ar_sim --esc)
     add_test(NAME sim_trial         COMMAND ar_sim --trial)
     add_test(NAME sim_maneuver_zigzag COMMAND ar_sim --maneuver zigzag)
+    add_test(NAME sim_mmg_validate  COMMAND ar_sim --plant mmg --validate)
+    add_test(NAME sim_mmg_maneuver_zigzag COMMAND ar_sim --plant mmg --maneuver zigzag)
     set_tests_properties(sim_all sim_validate sim_ident sim_esc sim_trial sim_maneuver_zigzag
+                         sim_mmg_validate sim_mmg_maneuver_zigzag
         PROPERTIES TIMEOUT 120)
 endif()

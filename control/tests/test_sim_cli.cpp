@@ -69,3 +69,22 @@ TEST(SimCliExitCode, DurationMustBeWholeSteps) {
     EXPECT_EQ(RunSimCli({"ar_sim", "--list", "--leg", "0.06"}), 0);
     EXPECT_EQ(RunSimCli({"ar_sim", "--list", "--seconds", "0.02"}), 0);
 }
+
+/* --plant nomoto|mmg 解析（MMG：KVLCC2 MMG 内核，门禁档判据——有限即 PASS） */
+TEST(SimCliExitCode, PlantFlagParses) {
+    EXPECT_EQ(RunSimCli({"ar_sim", "--plant", "nomoto", "--scenario", "step_typical"}), 0);
+    EXPECT_EQ(RunSimCli({"ar_sim", "--plant", "mmg", "--scenario", "step_typical"}), 0);
+}
+
+/* --plant 非法值/缺值拒绝（与既有 CLI 错误口径一致，退出码 2） */
+TEST(SimCliExitCode, PlantFlagRejectsUnknown) {
+    EXPECT_EQ(RunSimCli({"ar_sim", "--plant", "bogus"}), 2);
+    EXPECT_EQ(RunSimCli({"ar_sim", "--plant"}), 2);
+}
+
+/* MMG 模式范围门：--trial/--esc/--tune 属阶段二，拒绝并返回 2（方案 §6.2） */
+TEST(SimCliExitCode, MmgRejectsTunerModes) {
+    EXPECT_EQ(RunSimCli({"ar_sim", "--plant", "mmg", "--trial"}), 2);
+    EXPECT_EQ(RunSimCli({"ar_sim", "--plant", "mmg", "--esc"}), 2);
+    EXPECT_EQ(RunSimCli({"ar_sim", "--plant", "mmg", "--tune"}), 2);
+}

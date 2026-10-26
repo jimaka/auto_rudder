@@ -130,6 +130,20 @@ class AnimateSimTests(unittest.TestCase):
         self.assertIn("INVALID", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
 
+    def test_mmg_extended_columns_csv_accepted(self):
+        """MMG 模式 CSV 在列尾追加 u,v,x,y,nps（16 列）：
+        必需列齐全即被 load_csv 正常加载，增列被静默忽略（不破坏既有工具链）。"""
+        header = STEP_HEADER + ",u,v,x,y,nps"
+        rows = [r + ",1.17,0.0,0.0,0.0,17.95" for r in STEP_ROWS]
+        path = self.dir / "mmg.csv"
+        path.write_text(header + "\n" + "\n".join(rows) + "\n", encoding="utf-8")
+        data = animate_sim.load_csv(path)
+        self.assertEqual(len(data["t"]), 3)
+        self.assertAlmostEqual(data["heading"][1], 0.02)
+        result = run_tool("plot_sim.py", path, "-o", self.dir / "mmg.png")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.dir / "mmg.png").is_file())
+
 
 class PlotConvergenceTests(unittest.TestCase):
     def setUp(self):

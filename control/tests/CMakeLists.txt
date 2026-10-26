@@ -23,6 +23,7 @@ set(AR_TEST_SOURCES
     test_autopilot_core
     test_tuner_debug_api
     test_sim_cli
+    test_mmg_plant
 )
 
 foreach(t ${AR_TEST_SOURCES})
