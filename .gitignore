@@ -26,3 +26,14 @@ graphify-out/
 .codegraph/
 .scratch/tools/
 .scratch/fonts/
+
+# IAR 嵌入式工程构建产物（U2A16_FreeRTOS）
+U2A16_FreeRTOS/**/Obj/
+U2A16_FreeRTOS/**/Lst/
+U2A16_FreeRTOS/**/Exe/
+U2A16_FreeRTOS/**/settings/
+*.pbi
+*.cout
+*.wsdt
+*.wspos
+*.dbgdt
