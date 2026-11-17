@@ -1,0 +1,21 @@
+PAGE 21
+
+[0] (51.0,33.5,544.3,41.9) Journal of Marine Science and Technology (2026) 31:277–297
+297
+
+[1] (50.9,59.6,289.1,127.8) 55. Fujii H, Tuda T (1961) Experimental researches on rudder per-
+formance. (2). j zosen kiokai 1961(110):31, J Jpn Inst Navig 91,
+263
+56. M.H. Kitagawa Y, Tsukada Y (2015) A study on mathematical
+models of propeller and rudder under maneuvering with propeller
+reverse rotation, Conf Proc Jpn Soc Naval Architect Ocean Eng
+117(20)–120
+
+[2] (306.0,59.6,544.3,88.0) 57. N.T. Fujiwara T, Ueno M (1998) Estimation of wind forces and
+moments acting on ships. J Soc Naval Architect Jpn 183: 77–
+90.https://doi.org/10.2534/jjasnaoe1968.1998.77
+
+[3] (306.2,113.7,544.2,132.2) Publisher’s Note Springer Nature remains neutral with regard to juris-
+dictional claims in published maps and institutional afﬁliations.
+
+[4] (504.5,736.0,544.3,751.9) 123

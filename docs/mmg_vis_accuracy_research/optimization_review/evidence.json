@@ -1,0 +1,16 @@
+{
+  "generated_utc": "2026-10-27T06:24:47.259049+00:00",
+  "head": "28fec73466084c5d7849e6b7ff86ca1838459148",
+  "source_sha256": {
+    "control/sim/mmg_plant.h": "4e6dd4a18b4b75ae26ac639e267c6f3916aff260dac4ca22e26b41889c811ec3",
+    "control/sim/simulator.h": "44170269f2e06b72036941c69fdcfc1010c57886205fcb11e6411f8004ebdd22",
+    "control/sim/mmg_xcheck.h": "0f0666cc013ca9da34ffa1eafcf6c298ac3c10c48df965a62e3add4c59a79d05",
+    "control/tools/cross_check_mmg.py": "9df33c1e60377d1363ca531ff91802603d0e9d2d7fd31fc026c5f40bd48b057f"
+  },
+  "c_probe_stdout": "KVLCC2 bridge K=-0.207793699 T=-22.6094595\nfast bridge K=2.13827526 T=108.339353\nu=0 J=0 rudder_N=1.73368819\nu=1e-09 J=1.54750851e-10 rudder_N=70.9845191\nNaN Yv validate=1\ninvalid init resulting Lpp=7 fault=0\nnegative dt x=-0.0234402957 rudder=-0.2 fault=0\n",
+  "nan_reference_probe": {
+    "exit_code": 0,
+    "stdout": "case       metric                       ours    shipmmg  rel_err\nturn35     advance_m                  1.0000        nan    nan%  <-- 超差\nturn35     tactical_m                 1.0000        nan    nan%  <-- 超差\nturn35     steady_diameter_m          1.0000        nan    nan%  <-- 超差\nturn35     r_prime_steady             1.0000        nan    nan%  <-- 超差\nturn35     u_steady_mps               1.0000        nan    nan%  <-- 超差\nzigzag10   first_overshoot_deg        1.0000        nan    nan%  <-- 超差\nzigzag10   second_overshoot_deg       1.0000        nan    nan%  <-- 超差\nzigzag20   first_overshoot_deg        1.0000        nan    nan%  <-- 超差\nzigzag20   second_overshoot_deg       1.0000        nan    nan%  <-- 超差\nPASS: 全部指标相对误差 ≤15%\n"
+  },
+  "scope": "Function-level C probes and injected Python reference metrics, not sea trials."
+}

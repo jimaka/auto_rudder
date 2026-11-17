@@ -1,0 +1,74 @@
+{
+  "status": "passed",
+  "source_sha256": "dd2281103183ed4a9c2fc2f582d1e5251c07ece75f3ab1204fef6f1e7a0cb881",
+  "python_blocks_syntax_checked": 5,
+  "synthetic_checks": {
+    "origin_velocity_mps": 0.33999999999999997,
+    "origin_moment_Nm": 300,
+    "origin_power_W": 40.0,
+    "twin_thrust_N_N_Nm": [
+      1800.0,
+      0.0,
+      -200.0
+    ],
+    "diagonal_mass_acceleration": [
+      0.1,
+      0.05,
+      0.01
+    ],
+    "east_motion_mps": [
+      6.123233995736766e-16,
+      10.0
+    ],
+    "horizon_seconds": 2.0,
+    "rhs_evaluations": 800,
+    "network_parameters": 1539,
+    "reference_banks_two_slots_KiB": 344.0,
+    "masked_loss": 2.8,
+    "loss_analytic_gradient": [
+      [
+        [
+          0.4,
+          0.2
+        ],
+        [
+          2.4,
+          0.0
+        ]
+      ]
+    ],
+    "loss_finite_difference_gradient": [
+      [
+        [
+          0.40000000003370667,
+          0.2000000000057511
+        ],
+        [
+          2.3999999999579913,
+          0.0
+        ]
+      ]
+    ],
+    "wrapped_heading_error_deg": -1.9999999999999918,
+    "knn_mean_euclidean": 1.0,
+    "knn_mean_squared": 1.6666666666666667,
+    "smoothstep_gate": [
+      1.0,
+      1.0,
+      0.5,
+      0.0,
+      0.0
+    ],
+    "float32_gate_endpoint_values": [
+      1.0,
+      0.0
+    ],
+    "float32_gate_points_checked": 10001,
+    "rk4_constant_derivative": [
+      1.2,
+      1.7
+    ]
+  },
+  "pytorch_execution": "not_performed_dependency_not_installed",
+  "model_or_hardware_validation": "not_performed_document_only"
+}

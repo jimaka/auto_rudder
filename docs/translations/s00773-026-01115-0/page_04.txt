@@ -1,0 +1,80 @@
+PAGE 4
+
+[0] (51.0,33.5,544.3,41.9) 280
+Journal of Marine Science and Technology (2026) 31:277–297
+
+[2] (51.0,293.3,289.1,321.8) Fig.1 Prediction ﬂow of the proposed model: The state at a given step is
+usedasinput,andtheﬂuidforcesarecalculatedbytheMMGmodel.The
+complementary module are added by the trained FNN. These results are
+
+[3] (306.2,293.4,544.2,311.8) subsequently incorporated into the right-hand side of the maneuvering
+equations, and the predicted state for the next step is output
+
+[5] (51.0,554.7,138.9,563.2) Fig. 2 Coordinate system
+
+[6] (51.0,574.9,289.1,597.4) the current state variables as input. The external forces calcu-
+lated by the MMG model and the FNN are deﬁned as follows:
+
+[7] (53.4,609.2,215.7,633.3) FMMG ≡(XMMG, YMMG, NMMG)T ∈R3
+
+[8] (61.4,622.9,289.1,650.2) FNN ≡(XNN, YNN, NNN)T ∈R3.
+(3)
+
+[9] (51.0,651.2,275.1,661.2) In this case, the maneuvering equations are expressed as
+
+[10] (51.0,670.0,57.7,711.6) ⎧
+⎪⎨
+
+[11] (51.0,695.4,57.7,729.4) ⎪⎩
+
+[12] (60.6,671.2,253.4,705.2) (m + mx) ˙u −(m + my)vmr −xGmr2 = XMMG + XNN
+(m + my)˙vm + (m + mx)ur + xGm˙r = YMMG + YNN
+
+[13] (68.1,688.7,289.1,720.0) (Iz + Jz + x2
+Gm)˙r + xGm (˙vm + ur) = NMMG + NNN.
+(4)
+
+[14] (306.2,343.1,484.9,351.7) Table 1 Symbols and their meanings used in Eq. (4)
+
+[15] (306.2,359.3,401.2,367.8) Symbol
+Description
+
+[16] (306.2,378.2,417.4,386.7) m
+Mass of the ship
+
+[17] (306.2,391.1,498.9,400.4) mx
+Added mass in the ship’s surge direction
+
+[18] (306.2,404.1,498.0,413.4) my
+Added mass in the ship’s sway direction
+
+[19] (306.4,417.0,544.3,426.4) xG
+Position of the center of gravity from the ship’s origin
+
+[20] (306.8,430.0,461.2,439.3) Iz
+Moment of inertia of the ship
+
+[21] (307.0,442.9,447.1,452.2) Jz
+Added moment of inertia
+
+[22] (306.2,481.6,544.3,641.0) This integration method clariﬁes the distinct contributions
+of the hull, propeller, rudder, wind, and FNN corrections
+at the force and moment level, thereby facilitating analysis.
+Unlike conventional models that apply corrections directly to
+position [13, 14] or velocity [12, 24, 28], this approach offers
+a simple and highly compatible integration that preserves
+the traditional advantages of the MMG model. Furthermore,
+since the proposed method explicitly solves the equations of
+motion, it ensures kinematic continuity in velocity and posi-
+tion. This approach maintains consistency with the ship’s
+mass and moment of inertia, thereby avoiding the physi-
+cal inconsistencies often observed in data-driven models that
+directly correct state variables.
+
+[23] (306.2,655.5,422.4,666.5) 3.3 MMG model structure
+
+[24] (306.2,681.3,544.3,716.2) In this study, the MMG model is adopted as the physical
+model. The MMG model mathematically represents ship
+maneuvering motions by modularizing the dynamic contri-
+
+[25] (52.7,736.0,92.5,751.9) 123

@@ -1,0 +1,352 @@
+{
+  "source_sha256": "b067b0373a810167c14c1ce4acd1d91d4104b73edc0adbac735b867f8ca054cc",
+  "output": "pdf_output/s00773-026-01115-0_中文译本_排版优化版.pdf",
+  "source_pages": 21,
+  "output_pages": 21,
+  "translated_regions": 208,
+  "min_effective_font_pt": 6.753551296505073,
+  "source_translation_regions": 271,
+  "image_checks": [
+    {
+      "page": 1,
+      "source_images": 1,
+      "unchanged": true
+    },
+    {
+      "page": 2,
+      "source_images": 0,
+      "unchanged": true
+    },
+    {
+      "page": 3,
+      "source_images": 0,
+      "unchanged": true
+    },
+    {
+      "page": 4,
+      "source_images": 2,
+      "unchanged": true
+    },
+    {
+      "page": 5,
+      "source_images": 0,
+      "unchanged": true
+    },
+    {
+      "page": 6,
+      "source_images": 0,
+      "unchanged": true
+    },
+    {
+      "page": 7,
+      "source_images": 0,
+      "unchanged": true
+    },
+    {
+      "page": 8,
+      "source_images": 0,
+      "unchanged": true
+    },
+    {
+      "page": 9,
+      "source_images": 0,
+      "unchanged": true
+    },
+    {
+      "page": 10,
+      "source_images": 1,
+      "unchanged": true
+    },
+    {
+      "page": 11,
+      "source_images": 2,
+      "unchanged": true
+    },
+    {
+      "page": 12,
+      "source_images": 4,
+      "unchanged": true
+    },
+    {
+      "page": 13,
+      "source_images": 5,
+      "unchanged": true
+    },
+    {
+      "page": 14,
+      "source_images": 5,
+      "unchanged": true
+    },
+    {
+      "page": 15,
+      "source_images": 2,
+      "unchanged": true
+    },
+    {
+      "page": 16,
+      "source_images": 0,
+      "unchanged": true
+    },
+    {
+      "page": 17,
+      "source_images": 0,
+      "unchanged": true
+    },
+    {
+      "page": 18,
+      "source_images": 0,
+      "unchanged": true
+    },
+    {
+      "page": 19,
+      "source_images": 0,
+      "unchanged": true
+    },
+    {
+      "page": 20,
+      "source_images": 0,
+      "unchanged": true
+    },
+    {
+      "page": 21,
+      "source_images": 0,
+      "unchanged": true
+    }
+  ],
+  "protected_character_checks": [
+    {
+      "page": 1,
+      "protected": 204,
+      "missing": []
+    },
+    {
+      "page": 2,
+      "protected": 57,
+      "missing": []
+    },
+    {
+      "page": 3,
+      "protected": 104,
+      "missing": []
+    },
+    {
+      "page": 4,
+      "protected": 228,
+      "missing": []
+    },
+    {
+      "page": 5,
+      "protected": 337,
+      "missing": []
+    },
+    {
+      "page": 6,
+      "protected": 289,
+      "missing": []
+    },
+    {
+      "page": 7,
+      "protected": 228,
+      "missing": []
+    },
+    {
+      "page": 8,
+      "protected": 300,
+      "missing": []
+    },
+    {
+      "page": 9,
+      "protected": 232,
+      "missing": []
+    },
+    {
+      "page": 10,
+      "protected": 769,
+      "missing": []
+    },
+    {
+      "page": 11,
+      "protected": 747,
+      "missing": []
+    },
+    {
+      "page": 12,
+      "protected": 57,
+      "missing": []
+    },
+    {
+      "page": 13,
+      "protected": 57,
+      "missing": []
+    },
+    {
+      "page": 14,
+      "protected": 57,
+      "missing": []
+    },
+    {
+      "page": 15,
+      "protected": 57,
+      "missing": []
+    },
+    {
+      "page": 16,
+      "protected": 267,
+      "missing": []
+    },
+    {
+      "page": 17,
+      "protected": 595,
+      "missing": []
+    },
+    {
+      "page": 18,
+      "protected": 509,
+      "missing": []
+    },
+    {
+      "page": 19,
+      "protected": 652,
+      "missing": []
+    },
+    {
+      "page": 20,
+      "protected": 57,
+      "missing": []
+    },
+    {
+      "page": 21,
+      "protected": 57,
+      "missing": []
+    }
+  ],
+  "page_sizes_equal": true,
+  "chinese_text_checks": [
+    {
+      "page": 1,
+      "expected_characters": 804,
+      "missing": {},
+      "extra": {}
+    },
+    {
+      "page": 2,
+      "expected_characters": 1024,
+      "missing": {},
+      "extra": {}
+    },
+    {
+      "page": 3,
+      "expected_characters": 873,
+      "missing": {},
+      "extra": {}
+    },
+    {
+      "page": 4,
+      "expected_characters": 324,
+      "missing": {},
+      "extra": {}
+    },
+    {
+      "page": 5,
+      "expected_characters": 638,
+      "missing": {},
+      "extra": {}
+    },
+    {
+      "page": 6,
+      "expected_characters": 764,
+      "missing": {},
+      "extra": {}
+    },
+    {
+      "page": 7,
+      "expected_characters": 808,
+      "missing": {},
+      "extra": {}
+    },
+    {
+      "page": 8,
+      "expected_characters": 751,
+      "missing": {},
+      "extra": {}
+    },
+    {
+      "page": 9,
+      "expected_characters": 688,
+      "missing": {},
+      "extra": {}
+    },
+    {
+      "page": 10,
+      "expected_characters": 317,
+      "missing": {},
+      "extra": {}
+    },
+    {
+      "page": 11,
+      "expected_characters": 218,
+      "missing": {},
+      "extra": {}
+    },
+    {
+      "page": 12,
+      "expected_characters": 210,
+      "missing": {},
+      "extra": {}
+    },
+    {
+      "page": 13,
+      "expected_characters": 361,
+      "missing": {},
+      "extra": {}
+    },
+    {
+      "page": 14,
+      "expected_characters": 379,
+      "missing": {},
+      "extra": {}
+    },
+    {
+      "page": 15,
+      "expected_characters": 715,
+      "missing": {},
+      "extra": {}
+    },
+    {
+      "page": 16,
+      "expected_characters": 733,
+      "missing": {},
+      "extra": {}
+    },
+    {
+      "page": 17,
+      "expected_characters": 397,
+      "missing": {},
+      "extra": {}
+    },
+    {
+      "page": 18,
+      "expected_characters": 268,
+      "missing": {},
+      "extra": {}
+    },
+    {
+      "page": 19,
+      "expected_characters": 498,
+      "missing": {},
+      "extra": {}
+    },
+    {
+      "page": 20,
+      "expected_characters": 905,
+      "missing": {},
+      "extra": {}
+    },
+    {
+      "page": 21,
+      "expected_characters": 74,
+      "missing": {},
+      "extra": {}
+    }
+  ]
+}

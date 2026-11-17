@@ -1,0 +1,7 @@
+KVLCC2 bridge K=-0.207793699 T=-22.6094595
+fast bridge K=2.13827526 T=108.339353
+u=0 J=0 rudder_N=1.73368819
+u=1e-09 J=1.54750851e-10 rudder_N=70.9845191
+NaN Yv validate=1
+invalid init resulting Lpp=7 fault=0
+negative dt x=-0.0234402957 rudder=-0.2 fault=0

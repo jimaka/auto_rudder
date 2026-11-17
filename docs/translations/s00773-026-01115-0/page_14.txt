@@ -1,0 +1,58 @@
+PAGE 14
+
+[0] (51.0,33.5,544.3,41.9) 290
+Journal of Marine Science and Technology (2026) 31:277–297
+
+[2] (51.0,178.1,289.1,197.4) Fig. 15 kNN distance and OOD detection for the Random maneuver
+(trained with D1)
+
+[4] (51.0,333.5,289.1,352.8) Fig. 16 kNN distance and OOD detection for the Random maneuver
+(trained with D2)
+
+[5] (51.0,377.3,289.2,437.0) Figure21 shows a scatter plot of the relationship between
+the absolute value of FNN and velocity prediction errors in
+the Hybrid model trained with D2. This demonstrates the
+effectiveness of the FNN as a corrective component within
+the model.
+
+[6] (51.0,468.0,117.7,479.9) 5 Discussion
+
+[7] (51.0,494.5,289.2,716.2) Based on the results of numerical experiments, this section
+discusses the advantages of the proposed MMG+FNN hybrid
+model over the MMG-only model and the NN-only model.
+Speciﬁcally, we compare these models in terms of prediction
+accuracy, data dependency, and interpretability.
+As shown in Tables 7 and 8, the proposed model achieves
+anaverageimprovementofapproximately30–50%inpredic-
+tion accuracy compared to the MMG-only model. The 30-s
+prediction results show a clear improvement in terms of accu-
+racy. This is especially evident in the Turning 20◦test (trained
+with D2), where the RMSE values for the u, vm, andr compo-
+nents are reduced by 50.3%, 70.0%, and 66.7%, respectively.
+Similarly, a signiﬁcant reduction in errors was observed in
+the Turning 35◦test, conﬁrming that the FNN complement
+effectively corrects the MMG model. Furthermore, from the
+error distribution shown in Figs.3 to 5, compared to the NN-
+only model, the quartiles and mean are smaller in many cases.
+This suggests that the Hybrid model, which is based on the
+
+[9] (306.2,203.8,544.3,225.4) Fig. 17 External forces (by module) in the Turning 20◦test (trained
+with D2)
+
+[11] (306.2,383.8,544.3,405.5) Fig. 18 External forces (by internal model) in the Turning 20◦test
+(trained with D2)
+
+[13] (306.2,563.9,544.3,585.5) Fig. 19 External forces (by module) in the Zigzag 30◦/30◦test (trained
+with D2)
+
+[14] (306.2,606.6,544.3,716.2) MMG model, can produce more stable predictions with less
+variation in error.
+The 100-s prediction results (from Table 8) also conﬁrm
+that the Hybrid model shows improved prediction accuracy
+in many test conditions compared to the MMG-only model.
+Speciﬁcally, in tests involving signiﬁcant actuator operations
+such as the Turning 20◦and Zigzag 30◦/30◦the Hybrid
+model outperforms the NN-only model. This indicates that
+the Hybrid model remains effective across a broad opera-
+
+[15] (52.7,736.0,92.5,751.9) 123

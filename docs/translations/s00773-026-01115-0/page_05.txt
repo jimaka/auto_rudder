@@ -1,0 +1,146 @@
+PAGE 5
+
+[0] (51.0,33.5,544.3,41.9) Journal of Marine Science and Technology (2026) 31:277–297
+281
+
+[1] (51.0,58.5,289.2,155.6) butions of the hull, propeller, and rudder, taking into account
+their respective ﬂuid forces [4, 29]. Since the physical con-
+tributions of each component are clearly separated in this
+model, it is easy to analyze and extend, making it widely
+used in many studies aimed at evaluating ship design and
+maneuvering performance.
+The total force FMMG is deﬁned as the sum of ﬂuid forces
+acting on each component
+
+[2] (51.0,163.0,58.9,212.0) ⎧
+⎪⎨
+
+[3] (51.0,192.9,58.9,232.9) ⎪⎩
+
+[4] (63.8,169.6,196.0,220.5) XMMG = XH + XP + XR + XA
+YMMG = YH + YP + YR + YA
+NMMG = NH + NP + NR + NA,
+
+[5] (277.5,186.4,289.1,196.4) (5)
+
+[6] (51.0,226.6,289.2,373.6) where the subscripts H, P, R, and A denote the hull, pro-
+peller, rudder, and wind (air), respectively. In this study, the
+uniﬁed models are utilized for the hull and wind forces to
+cover the entire maneuvering range. In contrast, the propeller
+and rudder forces are calculated using the varying models
+that switch equations depending on the operating conditions,
+such as forward/reverse rotation. The detailed mathemati-
+cal formulation and speciﬁc equations for each component
+of the MMG model used in this study are provided in A.1.
+The model structure follows the standard MMG model with
+extensions for wind effects and propeller reverse rotation,
+based on the work of Miyauchi et al. [29].
+
+[7] (51.0,389.2,162.7,400.1) 3.4 FNN model structure
+
+[8] (51.0,414.9,289.2,549.4) In this study, the hybrid model uses Artiﬁcial Neural Net-
+works (ANN) [30], a type of machine learning, to realize a
+complementary FNN module. ANN is a mathematical model
+inspired by the human brain’s neural system, known for its
+strong function-approximation ability. In this study, a fully
+connected FNN is used. The advantage of a FNN, compared
+to time-series models such as RNN and LSTM, is its simpler
+structure and superior computational efﬁciency. Addition-
+ally, considering the limited amount of training data available
+in this study, the FNN was selected as it is less prone to over-
+ﬁtting compared to complex time-series models.
+
+[9] (51.0,565.8,143.3,575.7) 3.4.1 Input parameters
+
+[10] (51.0,590.7,289.2,613.2) The input vector s used for predicting the correction of the
+ship motion is deﬁned as the following 9-dimensional vector:
+
+[11] (51.4,622.5,289.1,659.6) s ≡
+
+
+u, vm, r, δr, np, ωu, ωv, cos ψ, sin ψ
+T ∈R9.
+(6)
+
+[12] (51.0,656.4,289.2,724.8) The input vector includes velocity vectors, actuator states,
+attitude angles, and relative wind states. To avoid disconti-
+nuities from the 360◦periodicity of angles [31], the cosine
+and sine of the attitude angle ψ and the relative wind state
+ωA = (ωu, ωv) ∈R2 are transformed. ωu and ωv are the
+
+[13] (306.2,58.4,544.3,80.9) components x and y of the relative wind speed in the ship-
+ﬁxed coordinate system, and are calculated as follows:
+
+[14] (306.2,88.7,544.3,132.0) 
+ωu = UA × cos γA
+ωv = UA × sin γA.
+(7)
+
+[15] (306.2,139.9,544.3,212.2) The input vectors involve variables with different scales;
+all variables are standardized to improve the stability and
+optimization performance of the training. All input variables
+are then standardized using the mean and standard deviation
+from the training dataset D(train). For each component j of
+the input vector, the standardized value is deﬁned as
+
+[16] (306.2,226.6,544.3,260.5) ¯s j =
+s j −μ(train)
+s, j
+σ (train)
+s, j
+.
+(8)
+
+[17] (306.2,273.1,544.3,296.9) The standardized input vector ¯s is then used as the ﬁnal input
+to the FNN
+
+[18] (306.5,305.6,544.3,342.7) ¯s =
+
+
+¯u, ¯vm, ¯r, ¯δr, ¯n p, ¯ωu, ¯ωv, cos ψ, sin ψ
+T ∈R9.
+(9)
+
+[19] (306.2,338.9,544.3,376.6) The FNN produces a 3-dimensional output vector FNN ∈
+R3 (representing predicted force/moment corrections). Each
+component FNN, j is then rescaled to physical units as
+
+[20] (306.9,390.4,544.3,412.1) FNN, j = σ (train)
+F, j
+· y j + μ(train)
+F, j
+,
+(10)
+
+[21] (306.2,418.5,544.3,484.3) where y
+∈R3 is the j-th output of the FNN’s ﬁnal
+layer (in standardized form), and μ(train)
+F, j
+and σ (train)
+F, j
+are
+the training data mean and standard deviation for the j-th
+force/moment component, respectively. Therefore, the FNN
+model is expressed as the function f NN as shown in Eq. (11)
+
+[22] (307.5,497.2,544.3,515.7) y = f NN (¯s; θ) ,
+(11)
+
+[23] (306.2,523.8,544.3,560.1) where ¯s is the standardized input vector deﬁned in the pre-
+vious section, and θ represents the parameters of the neural
+network.
+
+[24] (306.2,577.1,382.0,587.1) 3.4.2 Loss function
+
+[25] (306.2,602.1,544.3,694.0) The optimization of model parameters during the training of
+the data-driven model is generally formulated as the mini-
+mization of the loss function. Given the dataset D during
+training, the loss function is evaluated and the model param-
+eters θ are adjusted to minimize it. The optimized parameters
+are denoted as θopt, and the loss function is denoted as
+L (θ; D). The optimization problem is then expressed as
+
+[26] (306.2,704.9,544.3,724.8) θopt = argmin L (θ; D) .
+(12)
+
+[27] (504.5,736.0,544.3,751.9) 123

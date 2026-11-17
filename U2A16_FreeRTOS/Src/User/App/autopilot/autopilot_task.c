@@ -2,8 +2,9 @@
  * 自动舵控制任务：20 ms 周期闭环，故障闭锁不复位。
  * 流程与失效语义参照 control/embedded/main.c 骨架，差异：
  *   - xTaskCreateStatic 静态创建（本工程 configSUPPORT_DYNAMIC_ALLOCATION=0）；
- *   - 输入失效/周期抖动经连续故障计数（阈值 AP_FAULT_LATCH_LIMIT）后闭锁，
- *     控制/输出/计算超时属硬故障，单次即闭锁（与骨架一致）；
+ *   - 输入失效/周期抖动立即禁止输出并转 MANUAL，经连续故障计数
+ *     （阈值 AP_FAULT_LATCH_LIMIT）后闭锁；恢复 AUTO 前须重新观察到 MANUAL；
+ *   - 控制/输出/计算超时属硬故障，单次即闭锁（与骨架一致）；
  *   - 闭锁后任务驻留于 MANUAL 监控循环（保持禁止输出），不删除不自动复位。
  * 安全前提：本任务不含独立的操舵安全/授权系统，装船前必须另行配备并验证。
  */
@@ -11,7 +12,6 @@
 #include "task.h"
 
 #include "autopilot_task.h"
-#include "autopilot_bridge.h"   /* ship_platform 钩子 + ap_bridge_* */
 #include "ship_platform.h"
 
 #include <math.h>
@@ -76,23 +76,28 @@ static bool input_valid(const ship_input_t *in)
 
 static void ap_control_task(void *arg)
 {
-    TickType_t last_wake, period_ticks;
-    uint32_t previous_us;
+    TickType_t last_wake, period_ticks = 0;
+    uint32_t previous_us = 0;
     bool running = false, saw_manual = false, latched = false;
     unsigned int fault_count = 0;
     (void)arg;
 
     memset(&config, 0, sizeof(config));
-    if (!ship_platform_load_config(&config) || !config_valid(&config)) {
+    if (!ship_platform_init()) {
+        fail(SHIP_FAULT_INIT);
+        latched = true;
+    }
+    if (!latched && (!ship_platform_load_config(&config) || !config_valid(&config))) {
         fail(SHIP_FAULT_CONFIG);
         latched = true;
     }
-    period_ticks = pdMS_TO_TICKS(config.period_us / 1000U);
-    if (!latched &&
-        (!period_ticks || (uint64_t)period_ticks * 1000000ULL !=
-                          (uint64_t)config.period_us * configTICK_RATE_HZ)) {
-        fail(SHIP_FAULT_CONFIG);
-        latched = true;
+    if (!latched) {
+        period_ticks = pdMS_TO_TICKS(config.period_us / 1000U);
+        if (!period_ticks || (uint64_t)period_ticks * 1000000ULL !=
+                             (uint64_t)config.period_us * configTICK_RATE_HZ) {
+            fail(SHIP_FAULT_CONFIG);
+            latched = true;
+        }
     }
     if (!period_ticks) period_ticks = pdMS_TO_TICKS(20u);  /* 配置无效时闭锁监控的固定节拍 */
     if (!latched) {
@@ -108,11 +113,9 @@ static void ap_control_task(void *arg)
         p.highSpeedDeactivateKn = -1.0;
         autopilot_core_set_tuner_params(&ap, &p);
     }
-    /* TODO: 标定参数固化读取待 data flash 驱动就绪后接入
-     *       （ap_bridge_param_store_init + param_store_load，覆盖前须过 config_valid）。 */
     ship_platform_inhibit();
     last_wake = xTaskGetTickCount();
-    previous_us = ship_platform_monotonic_us();
+    if (!latched) previous_us = ship_platform_monotonic_us();
     for (;;) {
         ship_input_t in;
         autopilot_output_t out;
@@ -127,11 +130,19 @@ static void ap_control_task(void *arg)
         elapsed = now - previous_us;
         previous_us = now;
         if (elapsed < config.min_cycle_us || elapsed > config.max_cycle_us) {
+            ship_platform_inhibit();
+            autopilot_core_set_mode(&ap, AP_MODE_MANUAL);
+            running = false;
+            saw_manual = false;
             if (++fault_count >= AP_FAULT_LATCH_LIMIT) { fail(SHIP_FAULT_TIMING); latched = true; }
             continue;
         }
         memset(&in, 0, sizeof(in));
         if (!ship_platform_read(&in)) {
+            ship_platform_inhibit();
+            autopilot_core_set_mode(&ap, AP_MODE_MANUAL);
+            running = false;
+            saw_manual = false;
             if (++fault_count >= AP_FAULT_LATCH_LIMIT) { fail(SHIP_FAULT_INPUT); latched = true; }
             continue;
         }
@@ -143,8 +154,15 @@ static void ap_control_task(void *arg)
             fault_count = 0;
             continue;
         }
-        if (!saw_manual || !in.operator_authorized || !in.steering_ready ||
-            !input_valid(&in)) {
+        if (!saw_manual) {
+            ship_platform_inhibit();
+            continue;
+        }
+        if (!in.operator_authorized || !in.steering_ready || !input_valid(&in)) {
+            ship_platform_inhibit();
+            autopilot_core_set_mode(&ap, AP_MODE_MANUAL);
+            running = false;
+            saw_manual = false;
             if (++fault_count >= AP_FAULT_LATCH_LIMIT) { fail(SHIP_FAULT_INPUT); latched = true; }
             continue;
         }
@@ -184,6 +202,7 @@ bool autopilot_task_init(void)
                           AP_CONTROL_TASK_STACK_WORDS, NULL,
                           AP_CONTROL_TASK_PRIORITY,
                           ap_stack, &ap_tcb) == NULL) {
+        fail(SHIP_FAULT_INIT);
         return false;
     }
     created = true;

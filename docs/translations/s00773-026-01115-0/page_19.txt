@@ -1,0 +1,228 @@
+PAGE 19
+
+[0] (51.0,33.5,544.3,41.9) Journal of Marine Science and Technology (2026) 31:277–297
+295
+
+[1] (51.0,59.5,512.2,78.0) Table 9 MMG model
+parameters
+Parameter
+Value
+Parameter
+Value
+Parameter
+Value
+
+[2] (178.6,81.9,511.9,98.0) mx/(0.5ρL2
+ppd)
+0.0467
+A3
+−0.00493
+aH
+0.393
+
+[3] (178.6,95.9,514.6,112.0) my/(0.5ρL2
+ppd)
+0.2579
+A4
+−0.00587
+xH/Lpp
+−0.45
+
+[4] (178.6,109.9,514.5,127.2) (Izz + Jzz)/(0.5ρL4
+ppd)
+0.0286
+A5
+−0.000558
+lR/Lpp
+−1.08
+
+[5] (179.3,122.7,511.9,135.3) X′
+vr
+0.4535
+A6
+0.00508
+kx
+0.288
+
+[6] (178.6,135.6,511.9,152.6) Y ′
+v
+−0.3728
+A7
+0.0017
+kx P R
+0.144
+
+[7] (178.6,148.6,507.7,163.6) Y ′
+r
+0.116
+A8
+0.000916
+ε
+1.42
+
+[8] (179.2,161.5,518.8,178.5) N ′
+v
+−0.1458
+B1
+−0.00317
+CP R
+−0.176
+
+[9] (179.2,174.5,516.2,191.4) N ′
+r
+−0.04849
+B2
+−0.000558
+γN
+0.4406
+
+[10] (178.6,189.7,516.2,199.1) CD
+0.9665
+B3
+0.00916
+γp
+0.3506
+
+[11] (178.6,201.6,544.2,217.3) CrY
+2.217
+B4
+0.00233
+X0
+−0.010466205
+
+[12] (178.6,214.6,544.2,230.3) Cr N
+0.8097
+B5
+0.000225
+X1
+−0.821991956
+
+[13] (179.3,226.2,537.3,243.2) X′
+0(A)
+−0.03189
+B6
+−0.00216
+X3
+0.060273613
+
+[14] (178.6,241.5,537.3,257.2) tp
+0.22
+B7
+6.27E −05
+X5
+0.044558221
+
+[15] (178.6,254.4,537.3,270.1) wp0
+0.614
+B8
+6.27E −05
+Y1
+1.058172083
+
+[16] (178.6,267.4,537.3,283.1) τ
+0.871
+C3
+−0.251
+Y3
+0.002321463
+
+[17] (178.6,279.1,544.2,296.0) C′
+p
+−0.359
+C6
+−0.175
+Y5
+−0.015293452
+
+[18] (178.8,292.7,544.2,309.7) x′
+p
+0.517
+C7
+0.33
+N1
+−0.030727798
+
+[19] (179.4,307.6,533.1,323.3) A1
+−7.90E −05
+C10
+−0.233
+N2
+0.10411637
+
+[20] (179.4,320.5,544.2,336.2) A2
+0.00799
+tR
+0.19
+N3
+−0.000880301
+
+[21] (51.0,361.0,293.0,409.4) Acknowledgements This work was supported by The Shipbuilders’
+Association of Japan (SAJ), The Organization for Promoting Research
+andDevelopmentinShipbuilding(REDAS),underGrantNo.REDAS25-
+5(9). The authors would like to express our sincere gratitude to the
+organization for their support.
+
+[22] (51.0,420.9,284.3,429.5) Funding Open Access funding provided by The University of Osaka
+
+[23] (51.0,440.7,289.1,469.2) Data Availability The datasets used and/or analyzed during the cur-
+rent study are available in the GitHub repository at https://github.com/
+NAOE-5thLab/FRT-DS-ESSO.
+
+[24] (51.0,480.3,289.2,608.5) Open Access This article is licensed under a Creative Commons
+Attribution 4.0 International License, which permits use, sharing, adap-
+tation, distribution and reproduction in any medium or format, as
+long as you give appropriate credit to the original author(s) and the
+source, provide a link to the Creative Commons licence, and indi-
+cate if changes were made. The images or other third party material
+in this article are included in the article’s Creative Commons licence,
+unless indicated otherwise in a credit line to the material. If material
+is not included in the article’s Creative Commons licence and your
+intended use is not permitted by statutory regulation or exceeds the
+permitteduse,youwillneedtoobtainpermissiondirectlyfromthecopy-
+right holder. To view a copy of this licence, visit http://creativecomm
+ons.org/licenses/by/4.0/.
+
+[25] (51.0,662.2,109.6,674.2) References
+
+[26] (55.1,687.4,289.1,715.8) 1. NationalMaritimeResearchInstitute(NMRI),
+Development
+of
+autonomous navigation technology - meguri2040 unmanned
+navigation demonstration project, NMRI News (119), 2 (2021)
+
+[27] (306.0,361.1,544.3,698.4) 2. Shimizu E (2021) Recent trends and challenges for the practi-
+cal application of autonomous ships. ClassNK Technical Research
+Institute Report 8:1
+3. Abudu R, Bridgelall R (2024) Autonomous ships: a thematic
+review. World 5(2):347
+4. Hiroshi Y, Yuichi Y (2014) Introduction of mmg standard method
+for ship maneuvering predictions. J Mar Sci Technol 20(1):37
+5. Abkowitz M (1964) Lectures on ship hydrodynamics: Steering and
+manoeuvrability
+6. Abkowitz M (1980) Measurement of hydrodynamic characteristics
+from ship maneuvering trials by system identiﬁcation. Trans Soc
+Naval Architects Marine Eng 88:283
+7. Rajesh G, Bhattacharyya S (2008) System identiﬁcation for nonlin-
+ear maneuvering of large tankers using artiﬁcial neural networks.
+Appl Ocean Res 30(3):144
+8. Zhang X, Zou Z (2013) Neural network identiﬁcation of marine
+ship dynamics. J Mar Sci Technol 18:1
+9. Liu Y, Wang H, Zhang X (2024) Research on lstm-based maneu-
+vering motion prediction for usvs. J Marine Sci Eng 12(9):1661
+10. Zhang Y, Soares C (2019) Real-time parameter estimation of a
+nonlinear vessel steering model using a support vector machine. J
+Offshore Mech Arct Eng 141(6):061606
+11. Jiang L, Shang X, Qi X, Ouyang Z, Zhang Z (2025) Variance-tuned
+ensemble gaussian process regression for learning and prediction
+of ship maneuvering motion. Ocean Eng 285:116234
+12. Mei B, Sun L, Shi G, Liu X (2019) Ship maneuvering prediction
+using grey box framework via adaptive rm-svm with minor rudder.
+Polish Maritime Res 26(3):115
+13. Skulstad R, Li G, Fossen T, Vik B, Zhang H (2020) A hybrid
+approach to motion prediction for ship docking-integration of a
+neural network model into the ship dynamic model. IEEE Trans
+Instrum Meas 70:1
+14. Wang T, Li G, Hatledal L, Skulstad R, Æsøy V, Zhang H (2022)
+Incorporating approximate dynamics into data-driven calibrator: A
+
+[28] (504.5,736.0,544.3,751.9) 123

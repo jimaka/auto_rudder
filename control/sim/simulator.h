@@ -84,6 +84,9 @@ static inline void simulator_count_reversal(double cmd, int* lastSign, int* coun
 static inline double simulator_control_step_(autopilot_core_t* ap,
                                                const sensor_input_t* sensor, double dt) {
     const autopilot_output_t out = autopilot_core_step_checked(ap, sensor, dt);
+#ifdef AR_SIM_STEP_OBSERVER
+    AR_SIM_STEP_OBSERVER(ap, sensor, dt, &out);
+#endif
     return out.valid && out.status == AP_CONTROL_OK ? out.rudderCmdDeg : NAN;
 }
 
@@ -133,7 +136,12 @@ static inline bool simulator_sample_push_(sample_t** arr, size_t* count, size_t*
     if (*count >= *cap) {
         const size_t ncap = (*cap == 0) ? 64 : (*cap * 2);
         sample_t* p = (sample_t*)realloc(*arr, ncap * sizeof(sample_t));
-        if (p == NULL) return false;
+        if (p == NULL) {
+#ifdef AR_SIM_ALLOCATION_FAILURE
+            AR_SIM_ALLOCATION_FAILURE();
+#endif
+            return false;
+        }
         *arr = p;
         *cap = ncap;
     }
@@ -147,7 +155,12 @@ static inline bool simulator_double_push_(double** arr, size_t* count, size_t* c
     if (*count >= *cap) {
         const size_t ncap = (*cap == 0) ? 64 : (*cap * 2);
         double* p = (double*)realloc(*arr, ncap * sizeof(double));
-        if (p == NULL) return false;
+        if (p == NULL) {
+#ifdef AR_SIM_ALLOCATION_FAILURE
+            AR_SIM_ALLOCATION_FAILURE();
+#endif
+            return false;
+        }
         *arr = p;
         *cap = ncap;
     }
@@ -897,7 +910,12 @@ static inline bool simulator_tune_sample_push_(tune_sample_t** arr, size_t* coun
     if (*count >= *cap) {
         const size_t ncap = (*cap == 0) ? 64 : (*cap * 2);
         tune_sample_t* p = (tune_sample_t*)realloc(*arr, ncap * sizeof(tune_sample_t));
-        if (p == NULL) return false;
+        if (p == NULL) {
+#ifdef AR_SIM_ALLOCATION_FAILURE
+            AR_SIM_ALLOCATION_FAILURE();
+#endif
+            return false;
+        }
         *arr = p;
         *cap = ncap;
     }

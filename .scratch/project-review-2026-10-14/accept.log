@@ -1,0 +1,60 @@
+[组1] 极点配置 / 稳定门
+  PASS pole 默认值 Kp=1.6 Kd=8.6
+  PASS pole 自定义 ζ=1.0 ωn=0.25 → Kp=2.5 Kd=15
+  PASS pole 退化输入拒绝
+  PASS check 标称过门
+  PASS check Kp<0 拒绝
+  PASS check 带宽超限拒绝
+  PASS check 低阻尼拒绝
+  PASS check 振荡超限拒绝
+[组2] 基线管理
+  PASS baseline 建立
+  PASS status 基线一致
+  PASS eval 漂移 10% 在阈值内拒绝
+  PASS eval 漂移 40% 超阈值接受
+  PASS 重基线后 baseK=0.28 且梯度清零
+  PASS baseline 退化 K 拒绝
+[组3] ESC 载波/累积/结算/裁决/限幅
+  PASS dither 未开 enabled 拒绝
+  PASS dither 相位0: Kp 不变 Kd+5%
+  PASS dither 相位π/2: Kp+5% Kd 不变
+  PASS accum 600 拍入窗
+  PASS demod 单通道: demodKp=0 demodKd>0
+  PASS J 累积为正且量级合理
+  PASS step 梯度下降: Kd 减小、Kp 不变
+  PASS step 限幅内
+  PASS step 后窗口清空
+  PASS settle 接受路径: 增益持久化
+  PASS settle 回退路径: 坏增益被拦下
+  PASS clamp 比例上限
+  PASS clamp 绝对下限防锁死
+[组4] 振荡检测
+  PASS 方波 ±2° → 峰-峰 ≈4°
+  PASS oscreset 清零
+[组5] 回退 / 重锚 / suspend / reset
+  PASS revert 返回基线
+  PASS rebase 清梯度清窗留基线
+  PASS suspend 清测量留基线
+  PASS reset 全量复位
+[组6] 参数读写
+  PASS params 默认值 escAmp=0.05
+  PASS setparam 生效
+  PASS setparam 复位状态（基线清空）
+  PASS setparam 未知名报 ERR
+[组7] 强制注入
+  PASS forcegains 旁路稳定门
+  PASS forcegains 不污染基线
+  PASS revert 恢复
+  PASS forcephase 控制载波
+  PASS forcegrad 写入积分器
+[组8] tick 主流程编排
+  PASS 高速去激活 enabled=0
+  PASS 无基线跟随调度值
+  PASS tick 辨识评估建基线
+  PASS 基线建立后不跟随调度
+[组9] 输出协议
+  PASS 未知命令报 ERR
+  PASS 参数不足报 ERR 用法
+  PASS accum 缺参报 ERR
+
+==== 验收结果: 49 PASS / 0 FAIL ====

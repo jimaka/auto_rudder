@@ -1,0 +1,113 @@
+PAGE 2
+
+[0] (51.0,33.5,544.3,41.9) 278
+Journal of Marine Science and Technology (2026) 31:277–297
+
+[1] (51.0,58.5,289.2,280.1) data-driven models. By complementing the prediction errors
+of physical models with data-driven components, these mod-
+els can achieve higher accuracy than physical models while
+requiring less data than purely data-driven models [12–17].
+However, several challenges remain for hybrid models. As
+the model structure becomes more complex during integra-
+tion, there is a risk that the internal computational processes
+may become black-boxed again [15, 18]. Furthermore, if the
+data quality or quantity is insufﬁcient, the data-driven com-
+ponent may lose its complementary capability, potentially
+leading to a signiﬁcant degradation in prediction accuracy.
+Therefore, ensuring compatibility between the physical and
+data-driven components and optimizing the balance of their
+contributions are crucial.
+In this study, we propose a hybrid model that integrates the
+MMG model with an FNN in a novel way. The advantages of
+the proposed model compared to previously proposed hybrid
+models are as follows:
+
+[2] (56.0,298.1,289.2,432.6) – To ensure high interpretability and physical consis-
+tency, a complementary FNN module is integrated at the
+force/moment level with output constraints. This design
+preserves the original MMG structure, enabling force
+decomposition and causal analysis while maximizing the
+use of physical insights.
+– To avoid accuracy degradation, an Out-of-Distribution
+(OOD) detection mechanism based on k-Nearest Neigh-
+bor (kNN) distance is introduced. This prevents per-
+formance degradation by suppressing the FNN output
+whenever an input falls outside the training distribution.
+
+[3] (51.0,450.6,289.2,522.8) Overall, the proposed approach achieves high prediction
+accuracy with reduced reliance on datasets, all while preserv-
+ing the physical interpretability of the original MMG model.
+The effectiveness of this method in addressing the limita-
+tions of conventional hybrid models is validated through
+free-running scale model experiments.
+
+[4] (51.0,539.7,131.2,551.6) 2 Related work
+
+[5] (51.0,566.2,289.2,613.5) This section classiﬁes and summarizes existing methods for
+a maneuvering model into three categories: physical models,
+data-driven models, and hybrid models that integrate both
+approaches.
+
+[6] (51.0,630.6,140.9,641.6) 2.1 Physical models
+
+[7] (51.0,656.4,289.1,716.2) Physical models are constructed based on ﬂuid dynamic
+knowledge regarding ship motions, and their high inter-
+pretability has led to their widespread use in research and
+practical applications. Representative approaches include the
+MMG model [4, 19] and the Abkowitz model [5, 6].
+
+[8] (306.2,58.5,544.3,230.3) The MMG model [4, 19] is a maneuvering model that sep-
+arates and modularizes the forces and moments that act on the
+ship into components, such as the hull, propeller, and rudder.
+This model explicitly handles each contribution, allowing for
+the evaluation of individual effects. This approach also facil-
+itates giving physical meaning to each parameter and force
+component, and it is advantageous for scalability.
+The Abkowitz model [5, 6] is a linear maneuvering model
+based on dynamic parameters, which allows for a simple
+analysis of turning performance and steering responses. This
+model has been widely used in the past due to its merits.
+While these physical models are excellent in terms of
+interpretabilityandscalability,theymaynotaccuratelyrepre-
+sent highly nonlinear maneuvers, such as those at low speeds.
+
+[9] (306.2,244.5,413.3,255.4) 2.2 Data-driven models
+
+[10] (306.2,270.3,544.3,616.5) Data-driven models predict ship motions based on motion
+data obtained directly from real ships or model ships, without
+relying on physical assumptions. Machine learning methods
+such as ANN and SVM are commonly used.
+Data-driven models can learn ﬂexibly nonlinear ship
+motions that may not be fully captured by physical mod-
+els, demonstrating high prediction accuracy. Early studies
+by Yamato (1990) [20] and Hasegawa et al. (1993) [21]
+proposed steering models using ANN. Subsequently, Rajesh
+(2008) [7] and Zhang et al. (2013) [22] successfully repli-
+cated the nonlinear dynamic characteristics of maneuvering
+using FNN models. In recent years, attention has shifted
+to time-dependent models like Recurrent Neural Networks
+(RNN) and Long-Short Term Memory (LSTM). Wakita et
+al. (2021) [23] and Liu et al. (2024) [9] reported high accu-
+racy in predicting low-speed maneuvers and trajectory using
+these models. Additionally, approaches using SVM [10] and
+ensemble Gaussian Process Regression (GPR) [11] have
+been proposed, all of which surpass physical models in terms
+of prediction accuracy.
+However, data-driven models have several challenges.
+First, achieving high prediction accuracy requires large quan-
+tities of high-quality data. Second, they often show a large
+drop in accuracy with OOD inputs, making it hard to adapt
+to unknown situations. Third, the internal workings of these
+models are not transparent, which makes it difﬁcult to under-
+stand the causal relationships behind their predictions and
+behaviors of the model.
+
+[11] (306.2,630.6,390.1,641.6) 2.3 Hybrid models
+
+[12] (306.2,656.4,544.3,716.2) Hybrid models are gaining attention for combining the phys-
+ical knowledges of physical models with the ﬂexibility of
+data-driven models. Physical models, based on ﬂuid dynam-
+ics, offer clear understanding but often show lower accuracy
+for nonlinear ship motions. In contrast, data-driven models
+
+[13] (52.7,736.0,92.5,751.9) 123

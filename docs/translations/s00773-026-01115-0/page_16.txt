@@ -1,0 +1,170 @@
+PAGE 16
+
+[0] (51.0,33.5,544.3,41.9) 292
+Journal of Marine Science and Technology (2026) 31:277–297
+
+[1] (51.0,58.5,289.2,217.9) computation time is lower than that of sequence-dependent
+architectures like RNNs, and the kNN-based OOD detec-
+tion is computationally lightweight. These factors make our
+approach suitable for real-time applications.
+As a future prospect, the adoption of time-series models
+(e.g., RNN, LSTM, or Transformer) instead of the FNN could
+improve performance by capturing temporal dependencies.
+Additionally, introducing water depth and the distance to
+the quay as inputs would help compensate for unmod-
+eled dynamics in the MMG framework. Nevertheless, these
+extensions necessitate a substantially larger dataset than is
+currently available, making their immediate implementation
+difﬁcult.
+
+[2] (51.0,243.8,120.0,255.8) 6 Conclusion
+
+[3] (51.0,270.4,289.2,716.2) In this study, we proposed a hybrid maneuvering model that
+integrates the MMG model with a force/moment-level FNN
+module, incorporating output constraints. The goal was to
+achieve a maneuvering model with high prediction accuracy
+including low data dependence and maintaining the inter-
+pretability of the MMG model.
+We speciﬁcally designed the hybrid model to maintain
+the MMG model’s modular structure, through the addi-
+tion of complementary FNN module to account for those
+force/moment contributions that the MMG formulation can-
+not fully capture. This design keeps the model highly
+interpretable, as each module’s role is clear and it is easy
+to understand the contribution of each module to the over-
+all prediction. In addition, to prevent the FNN output from
+becoming dominant and correcting the motion by ignoring
+the MMG model’s output, a conditional regularization term
+based on the MMG output is introduced during the FNN
+learning process. This reﬂects the design philosophy that
+the MMG model serves as the main predictor, and correc-
+tions are preferentially performed only within the range of
+the predicted error. Furthermore, the signiﬁcant deterioration
+of predictability for out-of-distribution data, often seen in
+conventional models, is suppressed by OOD detection using
+kNN distance.
+Numerical experiments conﬁrmed that the hybrid model
+improves predictive accuracy substantially: in middle-term
+(30-s) predictions, it reduced RMSE by roughly 30–50%
+relative to the MMG-only model, and in highly nonlinear
+scenarios, it achieved error reductions up to about 70%.
+The hybrid model also maintained stable performance over
+long-term predictions (100 s), whereas the NN-only model’s
+accuracy degraded in such cases. Particularly, in tests involv-
+ing strong nonlinear maneuvering motions, such as the
+Turning test and Random maneuver, an RMSE reduction of
+up to 70% was achieved. Overall, the proposed approach suc-
+cessfully leverages the strengths of both the physical model
+
+[4] (306.2,58.5,544.3,168.1) and data-driven model, resulting in a maneuvering model
+that offers improved accuracy, reduced data dependency, and
+maintained high interpretability.
+Based on these ﬁndings, this study presents an effective
+approach for the design of maneuvering models that integrate
+the advantages of physical models and data-driven models.
+In the future, the model is expected to be applied to real-
+time autonomous navigation support systems, providing a
+technical foundation for its practical implementation.
+
+[5] (306.2,194.2,369.4,206.1) A Appendix
+
+[6] (306.2,219.9,453.1,230.8) A.1 Structure of the MMG model
+
+[7] (306.2,245.6,544.3,392.6) In this study, the MMG model is adopted as the physical
+model. The MMG model mathematically represents ship
+maneuvering motions by modularizing dynamic elements,
+such as the hull, propeller, and rudder, considering the ﬂuid
+forces acting on each [4]. Since the physical contributions of
+each component are clearly separated, this model is easy to
+analyze and extend, and has been utilized in many studies
+aimed at evaluating ship design and maneuvering perfor-
+mance. In this study, the model is constructed based on the
+MMG model used by Miyauchi et al. (2021) [29], which
+incorporates wind conditions and propeller reverse rota-
+tion [49] into the standard MMG model [4].
+
+[8] (306.2,407.0,506.0,418.0) A.2 Fluid forces and moments acting on hull
+
+[9] (306.2,432.7,544.3,467.7) The ﬂuid force terms acting on the hull (XH, YH, NH) are
+calculated based on Yoshimura’s estimation model [50] as
+follows:
+
+[10] (308.3,473.2,343.4,506.6) XH =
+ρ
+
+[11] (339.0,489.5,343.5,498.5) 2
+
+[12] (345.2,473.2,510.6,506.6) 
+Lppd
+
+{X′
+0(F) + (X′
+0(A) −X′
+0(F))(β/π)}uU
+
+[13] (323.2,494.0,384.3,527.4) +X′
+vr Lpp · vmr
+
+
+[14] (309.5,508.9,343.4,542.3) YH =
+ρ
+
+[15] (339.0,525.2,343.5,534.2) 2
+
+[16] (322.0,508.9,405.3,563.1) 
+Lppd
+
+Y ′
+vvm|u| + Y ′
+r Lpp · ru
+
+[17] (323.2,547.2,351.6,580.7) −
+ CD
+
+[18] (339.4,566.2,352.7,576.2) Lpp
+
+[19] (354.4,547.3,389.8,581.0)   Lpp/2
+
+[20] (366.7,558.6,510.8,582.1) −Lpp/2
+|vm + CrY rx| (vm + CrY rx) dx
+
+[21] (511.6,544.6,517.2,578.0) 
+
+[22] (308.3,575.5,343.4,608.9) NH =
+ρ
+
+[23] (339.0,591.8,343.5,600.7) 2
+
+[24] (322.0,575.5,409.3,629.6) 
+L2
+ppd
+
+N′
+vvmu + N′
+r Lpp · r|u|
+
+[25] (323.2,625.2,330.2,641.8) −
+
+[26] (331.7,611.2,352.8,644.5) 
+CD
+L2pp
+
+[27] (354.5,611.2,390.1,647.6)   Lpp/2
+
+[28] (367.0,625.1,518.5,648.6) −Lpp/2
+|vm + Cr Nrx| (vm + Cr Nrx) xdx
+
+[29] (519.3,611.2,524.9,644.5) 
+
+[30] (526.4,626.5,529.3,635.4) ,
+
+[31] (527.7,645.6,544.3,655.5) (26)
+
+[32] (306.2,668.8,544.3,717.7) where ρ is the water density, Lpp is the length between per-
+pendiculars, d is the draft, X′
+0(F) and X′
+0(A) are the resistance
+coefﬁcients during forward and backward motion, CD is the
+cross-ﬂow drag coefﬁcient, CrY and Cr N are correction coef-
+
+[33] (52.7,736.0,92.5,751.9) 123

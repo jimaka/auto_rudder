@@ -1,0 +1,4338 @@
+[
+  {
+    "page": 1,
+    "block": 2,
+    "kind": "block",
+    "size": 9.464500427246094,
+    "source": "ORIGINAL ARTICLE",
+    "text": "原创研究论文",
+    "rect": [
+      56.43600082397461,
+      65.39088439941406,
+      150.93051147460938,
+      76.85538482666016
+    ],
+    "scale": 0.8614694335389792,
+    "effective_size": 8.15337782178912
+  },
+  {
+    "page": 1,
+    "block": 3,
+    "kind": "block",
+    "size": 17,
+    "source": "Proposing a hybrid ship maneuvering model through\nforce/moment-level integration of MMG and FNN with output\nconstraints",
+    "text": "具有输出约束的 MMG 与 FNN 力/力矩级融合船舶操纵混合模型",
+    "rect": [
+      51.0359992980957,
+      106.56547546386719,
+      544.27,
+      158.37144470214844
+    ],
+    "scale": 1.0,
+    "effective_size": 17.0
+  },
+  {
+    "page": 1,
+    "block": 5,
+    "kind": "block",
+    "size": 7.8,
+    "source": "Received: 15 August 2025 / Accepted: 15 February 2026 / Published online: 24 March 2026\n© The Author(s) 2026",
+    "text": "收稿：2025年8月15日 / 接受：2026年2月15日 / 在线发表：2026年3月24日\n© 作者 2026",
+    "rect": [
+      51.0359992980957,
+      206.52713012695312,
+      544.27,
+      224.95816040039062
+    ],
+    "scale": 0.8658399098083427,
+    "effective_size": 6.753551296505073
+  },
+  {
+    "page": 1,
+    "block": 6,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Abstract\nWith recent advances in autonomous navigation technology, the importance of ship maneuvering models that can predict\nmaneuvering motions with high accuracy and interpretability has increased. This study proposes a hybrid maneuvering\nmodel for predicting ship motions using the Maneuvering Modeling Group (MMG) model and the Feedforward Neural\nNetwork (FNN). In the proposed model, the modular structure of the MMG model is enhanced through the addition of\na complementary FNN module. This approach improves the prediction accuracy while maintaining the interpretability of\nthe model. Furthermore, to prevent the FNN output from depending too heavily on its training data, an output constraint\nand a mechanism for detecting Out-of-Distribution (OOD) based on k-Nearest Neighbors (kNN) distance are introduced.\nNumerical veriﬁcation using multiple maneuvering test datasets demonstrates that the proposed model consistently exhibits\nhigher prediction accuracy than both the MMG-only and the FNN-only models. Speciﬁcally, it attains an average reduction\nof 30–40% in Root-Mean-Squared Error (RMSE) compared to the MMG-only model. In particular, under highly nonlinear\nmaneuvering conditions, such as Turning test and Random maneuver, the model shows up to a 70% RMSE reduction.\nAdditionally, the model exhibits low accuracy degradation over long-term predictions, ensuring stable motion predictions.\nBased on these results, the proposed hybrid model successfully integrates the characteristics of physical models and data-\ndriven models, providing a practical maneuvering model that offers high accuracy, lower data dependency, and interpretability.\nThis model offers a valuable foundation for applications in autonomous navigation support systems.",
+    "text": "摘要\n随着自主航行技术的进步，能够高精度预测操纵运动且具有可解释性的船舶操纵模型日益重要。本研究提出一种结合操纵运动建模研究组（MMG）模型与前馈神经网络（FNN）的船舶运动预测混合模型。该模型通过增加补偿性 FNN 模块来增强 MMG 的模块化结构，在保持模型可解释性的同时提高预测精度。此外，为避免 FNN 输出过度依赖训练数据，本文引入输出约束，以及基于 k 近邻（kNN）距离的分布外（OOD）检测机制。采用多组操纵试验数据集进行的数值验证表明，该模型持续优于纯 MMG 模型和纯 FNN 模型。具体而言，相对于纯 MMG 模型，其均方根误差（RMSE）平均降低 30%–40%；在回转试验和随机操纵等强非线性工况下，RMSE 降幅最高达到 70%。此外，该模型在长期预测中的精度退化较小，可保持稳定的运动预测。上述结果表明，这种混合模型有效结合了物理模型和数据驱动模型的特点，具有较高精度、较低数据依赖性和良好可解释性，为自主航行辅助系统的应用提供了有价值的基础。",
+    "rect": [
+      51.0359992980957,
+      244.95333862304688,
+      544.2832641601562,
+      441.8248596191406
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 1,
+    "block": 7,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Keywords Ship maneuvering · Maneuvering model · System identiﬁcation · Hybrid model",
+    "text": "关键词　船舶操纵；操纵运动模型；系统辨识；混合模型",
+    "rect": [
+      51.0359992980957,
+      456.1532287597656,
+      411.63330078125,
+      470.9936218261719
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 1,
+    "block": 8,
+    "kind": "block",
+    "size": 11.5,
+    "source": "1 Introduction",
+    "text": "1　引言",
+    "rect": [
+      51.0359992980957,
+      491.65460205078125,
+      289.15,
+      505.60968017578125
+    ],
+    "scale": 0.8747152619589976,
+    "effective_size": 10.059225512528473
+  },
+  {
+    "page": 1,
+    "block": 9,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Torealizeautonomousshipnavigation,asystem-basedmath-\nematical model (hereinafter referred to as a maneuvering\nmodel) capable of accurately reproducing ship motions in\nreal-world maritime environments is indispensable [1–3].\nA maneuvering model can predict ship motions with lim-\nited computational resources, while high-ﬁdelity models are\nessential for designing, tuning, and verifying control algo-\nrithms, as well as for developing autonomous navigation\nsystems.\nManeuvering models are broadly categorized into phys-\nical models, data-driven models, and hybrid models. First,\nphysical models provide a white-box approach with high",
+    "text": "要实现船舶自主航行，必须建立能够准确再现真实海洋环境中船舶运动的系统数学模型，以下称为操纵运动模型 [1–3]。操纵模型可以利用有限的计算资源预测船舶运动；高保真模型则是设计、整定和验证控制算法，以及开发自主航行系统的重要基础。\n操纵模型大体可分为物理模型、数据驱动模型和混合模型。首先，物理模型基于流体动力学原理，是具有较高",
+    "rect": [
+      51.0359992980957,
+      518.6995239257812,
+      289.1669921875,
+      665.65380859375
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 1,
+    "block": 11,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "1\nOsaka University, 2-1 Yamadaoka, Suita, Osaka, Japan",
+    "text": "1　日本大阪府吹田市山田丘 2-1，大阪大学",
+    "rect": [
+      51.0359992980957,
+      706.452880859375,
+      251.68067932128906,
+      718.4391479492188
+    ],
+    "scale": 0.9980506822612085,
+    "effective_size": 8.451692517970272
+  },
+  {
+    "page": 1,
+    "block": 12,
+    "kind": "block",
+    "size": 9.6,
+    "source": "interpretability, based on principles of ﬂuid dynamics. Rep-\nresentative examples include the Maneuvering Modeling\nGroup (MMG) model [4] and the Abkowitz model [5, 6],\nwhich remain the foundation of many research studies and\npractical applications. However, these models may not fully\ncapture highly nonlinear maneuvering motions, such as those\nthat occur during low-speed maneuvers.\nSecond, in contrast to physical models, data-driven mod-\nels achieve superior prediction accuracy through a black-box\napproach, where machine learning is applied to operational\ndata from real ships or model ships. Methods, such as Arti-\nﬁcial Neural Networks (ANN) [7–9] and Support Vector\nMachines (SVM) [10], are commonly used. However, these\nmodels heavily depend on the quantity and quality of data,\nand lack a solid physical foundation, which leads to chal-\nlenges in terms of interpretability [11].\nThird, hybrid models integrate the physical knowledge of\nphysical models with the nonlinear representational power of",
+    "text": "可解释性的白箱方法。代表性模型包括操纵运动建模研究组（MMG）模型 [4] 和 Abkowitz 模型 [5, 6]，它们仍是众多研究和实际应用的基础。不过，这些模型可能无法完整描述低速操纵等高度非线性的操纵运动。\n其次，与物理模型不同，数据驱动模型将机器学习用于实船或船模运行数据，通过黑箱方法获得较高预测精度。常用方法包括人工神经网络（ANN）[7–9] 和支持向量机（SVM）[10]。然而，这类模型高度依赖数据的数量和质量，且缺乏坚实的物理基础，因此存在可解释性方面的困难 [11]。\n第三，混合模型将物理模型的物理知识与数据驱动模型的非线性表征能力",
+    "rect": [
+      306.15899658203125,
+      493.7965393066406,
+      544.2981567382812,
+      715.4703369140625
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 2,
+    "block": 1,
+    "kind": "block",
+    "size": 9.6,
+    "source": "data-driven models. By complementing the prediction errors\nof physical models with data-driven components, these mod-\nels can achieve higher accuracy than physical models while\nrequiring less data than purely data-driven models [12–17].\nHowever, several challenges remain for hybrid models. As\nthe model structure becomes more complex during integra-\ntion, there is a risk that the internal computational processes\nmay become black-boxed again [15, 18]. Furthermore, if the\ndata quality or quantity is insufﬁcient, the data-driven com-\nponent may lose its complementary capability, potentially\nleading to a signiﬁcant degradation in prediction accuracy.\nTherefore, ensuring compatibility between the physical and\ndata-driven components and optimizing the balance of their\ncontributions are crucial.\nIn this study, we propose a hybrid model that integrates the\nMMG model with an FNN in a novel way. The advantages of\nthe proposed model compared to previously proposed hybrid\nmodels are as follows:",
+    "text": "相结合。利用数据驱动部分补偿物理模型的预测误差，这类模型可以获得比物理模型更高的精度，同时比纯数据驱动模型需要更少的数据 [12–17]。但混合模型仍面临若干挑战。随着融合结构日趋复杂，内部计算过程可能再次黑箱化 [15, 18]。此外，若数据质量或数量不足，数据驱动部分可能失去补偿能力，甚至导致预测精度明显下降。因此，必须保证物理部分与数据驱动部分相互兼容，并优化两者贡献的平衡。\n本研究提出一种以新方式融合 MMG 模型与 FNN 的混合模型。与既有混合模型相比，其优点如下：",
+    "rect": [
+      51.03501892089844,
+      58.45753479003906,
+      289.17498779296875,
+      280.1313171386719
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 2,
+    "block": 2,
+    "kind": "block",
+    "size": 9.6,
+    "source": "– To ensure high interpretability and physical consis-\ntency, a complementary FNN module is integrated at the\nforce/moment level with output constraints. This design\npreserves the original MMG structure, enabling force\ndecomposition and causal analysis while maximizing the\nuse of physical insights.\n– To avoid accuracy degradation, an Out-of-Distribution\n(OOD) detection mechanism based on k-Nearest Neigh-\nbor (kNN) distance is introduced. This prevents per-\nformance degradation by suppressing the FNN output\nwhenever an input falls outside the training distribution.",
+    "text": "– 为保持较高的可解释性和物理一致性，在力/力矩层引入具有输出约束的补偿性 FNN 模块。该设计保留原有 MMG 结构，支持力分解与因果分析，同时充分利用物理认识。\n– 为避免精度退化，引入基于 k 近邻（kNN）距离的分布外（OOD）检测机制。当输入超出训练分布时，抑制 FNN 输出，从而防止预测性能下降。",
+    "rect": [
+      56.02130126953125,
+      298.1138000488281,
+      289.1510925292969,
+      432.61187744140625
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 2,
+    "block": 3,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Overall, the proposed approach achieves high prediction\naccuracy with reduced reliance on datasets, all while preserv-\ning the physical interpretability of the original MMG model.\nThe effectiveness of this method in addressing the limita-\ntions of conventional hybrid models is validated through\nfree-running scale model experiments.",
+    "text": "总体而言，所提方法在降低数据依赖的同时获得较高预测精度，并保留原 MMG 模型的物理可解释性。通过自由航行缩尺船模试验，验证了该方法克服传统混合模型局限的有效性。",
+    "rect": [
+      51.03402328491211,
+      450.5943603515625,
+      289.16302490234375,
+      522.8291625976562
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 2,
+    "block": 4,
+    "kind": "block",
+    "size": 11.5,
+    "source": "2 Related work",
+    "text": "2　相关工作",
+    "rect": [
+      51.0359992980957,
+      539.1565551757812,
+      289.15,
+      553.1116943359375
+    ],
+    "scale": 0.8747152619589976,
+    "effective_size": 10.059225512528473
+  },
+  {
+    "page": 2,
+    "block": 5,
+    "kind": "block",
+    "size": 9.6,
+    "source": "This section classiﬁes and summarizes existing methods for\na maneuvering model into three categories: physical models,\ndata-driven models, and hybrid models that integrate both\napproaches.",
+    "text": "本节将现有操纵模型方法归纳为三类：物理模型、数据驱动模型，以及融合两种方法的混合模型。",
+    "rect": [
+      51.0359992980957,
+      566.2105712890625,
+      289.16796875,
+      613.5328979492188
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 2,
+    "block": 6,
+    "kind": "block",
+    "size": 10.958900451660156,
+    "source": "2.1 Physical models",
+    "text": "2.1　物理模型",
+    "rect": [
+      51.0359992980957,
+      630.1314697265625,
+      289.15,
+      643.0903930664062
+    ],
+    "scale": 0.8495575221238937,
+    "effective_size": 9.310216312914822
+  },
+  {
+    "page": 2,
+    "block": 7,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Physical models are constructed based on ﬂuid dynamic\nknowledge regarding ship motions, and their high inter-\npretability has led to their widespread use in research and\npractical applications. Representative approaches include the\nMMG model [4, 19] and the Abkowitz model [5, 6].",
+    "text": "物理模型基于船舶运动的流体动力学知识建立，因可解释性较高而广泛用于研究与工程实践。典型方法包括 MMG 模型 [4, 19] 和 Abkowitz 模型 [5, 6]。",
+    "rect": [
+      51.0359992980957,
+      656.4175415039062,
+      289.1361389160156,
+      716.1961059570312
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 2,
+    "block": 8,
+    "kind": "block",
+    "size": 9.6,
+    "source": "The MMG model [4, 19] is a maneuvering model that sep-\narates and modularizes the forces and moments that act on the\nship into components, such as the hull, propeller, and rudder.\nThis model explicitly handles each contribution, allowing for\nthe evaluation of individual effects. This approach also facil-\nitates giving physical meaning to each parameter and force\ncomponent, and it is advantageous for scalability.\nThe Abkowitz model [5, 6] is a linear maneuvering model\nbased on dynamic parameters, which allows for a simple\nanalysis of turning performance and steering responses. This\nmodel has been widely used in the past due to its merits.\nWhile these physical models are excellent in terms of\ninterpretabilityandscalability,theymaynotaccuratelyrepre-\nsent highly nonlinear maneuvers, such as those at low speeds.",
+    "text": "MMG 模型 [4, 19] 将作用于船舶的力和力矩分解为船体、螺旋桨、舵等模块。模型显式描述各部分贡献，可以分别评价其影响，也便于赋予各参数与力分量明确的物理含义，因而具有良好的扩展性。\nAbkowitz 模型 [5, 6] 是基于动力学参数的线性操纵模型，可以较简便地分析回转性能与操舵响应。由于这些优点，该模型过去得到了广泛应用。\n尽管这些物理模型具有良好的可解释性与扩展性，但对于低速等高度非线性操纵运动，其描述仍可能不够准确。",
+    "rect": [
+      306.1602478027344,
+      58.46131896972656,
+      544.2975463867188,
+      230.31912231445312
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 2,
+    "block": 9,
+    "kind": "block",
+    "size": 10.958900451660156,
+    "source": "2.2 Data-driven models",
+    "text": "2.2　数据驱动模型",
+    "rect": [
+      306.15899658203125,
+      243.97755432128906,
+      544.27,
+      256.93646240234375
+    ],
+    "scale": 0.8495575221238937,
+    "effective_size": 9.310216312914822
+  },
+  {
+    "page": 2,
+    "block": 10,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Data-driven models predict ship motions based on motion\ndata obtained directly from real ships or model ships, without\nrelying on physical assumptions. Machine learning methods\nsuch as ANN and SVM are commonly used.\nData-driven models can learn ﬂexibly nonlinear ship\nmotions that may not be fully captured by physical mod-\nels, demonstrating high prediction accuracy. Early studies\nby Yamato (1990) [20] and Hasegawa et al. (1993) [21]\nproposed steering models using ANN. Subsequently, Rajesh\n(2008) [7] and Zhang et al. (2013) [22] successfully repli-\ncated the nonlinear dynamic characteristics of maneuvering\nusing FNN models. In recent years, attention has shifted\nto time-dependent models like Recurrent Neural Networks\n(RNN) and Long-Short Term Memory (LSTM). Wakita et\nal. (2021) [23] and Liu et al. (2024) [9] reported high accu-\nracy in predicting low-speed maneuvers and trajectory using\nthese models. Additionally, approaches using SVM [10] and\nensemble Gaussian Process Regression (GPR) [11] have\nbeen proposed, all of which surpass physical models in terms\nof prediction accuracy.\nHowever, data-driven models have several challenges.\nFirst, achieving high prediction accuracy requires large quan-\ntities of high-quality data. Second, they often show a large\ndrop in accuracy with OOD inputs, making it hard to adapt\nto unknown situations. Third, the internal workings of these\nmodels are not transparent, which makes it difﬁcult to under-\nstand the causal relationships behind their predictions and\nbehaviors of the model.",
+    "text": "数据驱动模型直接使用实船或船模的运动数据预测船舶运动，不依赖物理假设。常用方法包括 ANN 和 SVM。\n数据驱动模型能够灵活学习物理模型未能完整描述的非线性船舶运动，并表现出较高预测精度。早期 Yamato（1990）[20] 和 Hasegawa 等（1993）[21] 提出了基于 ANN 的操舵模型。随后，Rajesh（2008）[7] 与 Zhang 等（2013）[22] 利用 FNN 成功再现了操纵运动的非线性动态特征。近年来，研究重点转向循环神经网络（RNN）、长短期记忆网络（LSTM）等时序模型。Wakita 等（2021）[23] 和 Liu 等（2024）[9] 报告了利用这些模型实现低速操纵运动及轨迹高精度预测的结果。此外，SVM [10] 和集成高斯过程回归（GPR）[11] 等方法也已提出，其预测精度均优于物理模型。\n然而，数据驱动模型仍存在问题：第一，实现高精度通常需要大量高质量数据；第二，面对 OOD 输入时，精度往往显著下降，难以适应未知情况；第三，其内部机制不透明，不易理解输入预测与行为之间的因果关系。",
+    "rect": [
+      306.1549072265625,
+      270.2635498046875,
+      544.2843017578125,
+      616.4727783203125
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 2,
+    "block": 11,
+    "kind": "block",
+    "size": 10.958900451660156,
+    "source": "2.3 Hybrid models",
+    "text": "2.3　混合模型",
+    "rect": [
+      306.15899658203125,
+      630.1314697265625,
+      544.27,
+      643.0903930664062
+    ],
+    "scale": 0.8495575221238937,
+    "effective_size": 9.310216312914822
+  },
+  {
+    "page": 2,
+    "block": 12,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Hybrid models are gaining attention for combining the phys-\nical knowledges of physical models with the ﬂexibility of\ndata-driven models. Physical models, based on ﬂuid dynam-\nics, offer clear understanding but often show lower accuracy\nfor nonlinear ship motions. In contrast, data-driven models",
+    "text": "混合模型结合了物理模型的物理知识与数据驱动模型的灵活性，正受到越来越多关注。物理模型基于流体动力学原理，解释清晰，但预测非线性操纵运动时精度往往较低。相比之下，数据驱动模型",
+    "rect": [
+      306.15899658203125,
+      656.4175415039062,
+      544.2664184570312,
+      716.1961059570312
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 3,
+    "block": 1,
+    "kind": "block",
+    "size": 9.6,
+    "source": "can learn nonlinear maneuvering motions through training,\noffering high accuracy predictions. However, they face chal-\nlenges such as data dependency and a lack of interpretability.\nAgainst this background, numerous hybrid approaches\nhave been proposed that integrate the strengths of both meth-\nods. Shi et al [12, 24] developed the “RM-SVM/RM-RF\nmodel”, which integrates known physical models with SVM\nor Random Forest. It achieved higher accuracy than physical-\nonly models while requiring less data than data-driven-only\nmodels would need. Skulstad et al. (2020, 2021) [13, 25] pro-\nposed the “Co-operative Hybrid Model” which corrects the\npredictions of physical models using LSTM or ANN, reduc-\ning the position prediction errors by an average of 4m for\n30-second predictions.\nFurthermore, Wang et al. (2022) [14] reported a 90%\nreduction in position error and improved stability by correct-\ningpredictionerrorsofphysicalmodelswithANN.However,\nthe models proposed by Skulstad et al. (2020, 2021) [13, 25]\nand Wang et al. (2022) [14] face the challenge of unclear con-\ntributions of the physical and data-driven components due\nto the complexity of the integration. As a result, the indi-\nvidual contributions of each model to the overall behavior\nprediction remain unclear, leading to a loss of interpretability.\nKanazawa et al. (2022) [15, 18] reported that in the construc-\ntion of hybrid models, the balance between the contributions\nof physical and data-driven models is crucial, and a clear,\nsimpliﬁed structure is effective for improving accuracy.\nOther approaches, such as those by Li et al. (2024) [16]\nand Zhu et al. (2025) [26], used Automatic Identiﬁcation\nSystem (AIS) data along with ANN or Multi-Objective Gaus-\nsian Process (MOGP) to achieve high prediction accuracy.\nHowever, the data dependency still presents a challenge.\nAdditionally, Physics-Informed Neural Networks (PINNs),\nwhich integrate constraints based on physical formulas into\nthe loss function, allow for learning with limited data while\nensuring physical consistency [17, 27]. However, they still\nstruggle to accurately replicate physical phenomena.\nFrom these previous studies, it has been conﬁrmed that\nhybrid models can achieve high accuracy predictions with\nless data than data-driven models by complementing the\nﬂuid dynamics knowledge of physical models. In contrast,\nthe complexity of the integration structure leads to unclear\ncontributions from both physical and data-driven models,\nresulting in reduced interpretability of the model. Issues\nsuch as signiﬁcant prediction accuracy degradation for OOD\ninputs also remain.",
+    "text": "可以通过训练学习非线性操纵运动，获得较高预测精度，但仍面临数据依赖和缺乏可解释性等问题。\n在此背景下，研究者提出了许多融合两类方法优势的混合方案。Shi 等 [12, 24] 开发的“RM-SVM/RM-RF 模型”将已知物理模型与 SVM 或随机森林结合，比纯物理模型更准确，同时比纯数据驱动模型需要更少的数据。Skulstad 等（2020、2021）[13, 25] 提出“协同混合模型”，以 LSTM 或 ANN 修正物理模型预测，在 30 秒预测中将位置误差平均减少 4 m。\n此外，Wang 等（2022）[14] 使用 ANN 修正物理模型预测误差，报告位置误差减少 90%，稳定性也得到改善。然而，Skulstad 等 [13, 25] 与 Wang 等 [14] 的模型融合结构较复杂，物理和数据驱动部分的贡献不够明确，导致各组成部分对整体行为预测的作用不清晰，可解释性降低。Kanazawa 等（2022）[15, 18] 指出，构建混合模型时平衡两部分贡献至关重要，清晰而简化的结构有助于提高精度。\n其他方法，例如 Li 等（2024）[16] 和 Zhu 等（2025）[26]，将自动识别系统（AIS）数据与 ANN 或多目标高斯过程（MOGP）结合，也获得了较高预测精度，但数据依赖问题仍然存在。另外，物理信息神经网络（PINN）把物理公式约束纳入损失函数，使模型能够在数据有限时学习并保持物理一致性 [17, 27]，但准确再现物理现象仍有困难。\n已有研究表明，混合模型通过补充船舶运动的流体动力学知识，可以比数据驱动模型用更少的数据获得较高精度。不过，复杂的融合结构会使物理模型与数据驱动模型的贡献不清楚，降低可解释性；对 OOD 输入的预测精度显著下降等问题也依然存在。",
+    "rect": [
+      51.032997131347656,
+      58.45753479003906,
+      289.176025390625,
+      628.8341674804688
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 3,
+    "block": 2,
+    "kind": "block",
+    "size": 11.5,
+    "source": "3 Proposing model",
+    "text": "3　所提出的模型",
+    "rect": [
+      51.0359992980957,
+      654.2755737304688,
+      289.15,
+      668.230712890625
+    ],
+    "scale": 0.8747152619589976,
+    "effective_size": 10.059225512528473
+  },
+  {
+    "page": 3,
+    "block": 3,
+    "kind": "block",
+    "size": 9.6,
+    "source": "This section describes the overall structure of the proposed\nhybrid model. The proposed hybrid maneuvering model\noperates in three degrees of freedom (surge, sway, and yaw).",
+    "text": "本节介绍混合模型的总体结构。所提船舶操纵混合模型描述纵荡、横荡和艏摇三个自由度。",
+    "rect": [
+      51.0359992980957,
+      681.3204345703125,
+      289.1461181640625,
+      716.1954956054688
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 3,
+    "block": 4,
+    "kind": "block",
+    "size": 9.6,
+    "source": "It consists of a physical modeling part (MMG model), a data-\ndriven correction part (FNN), and an integration scheme that\ncombines these two components. The model’s inputs include\nthe state variables of the ship, actuator states, and relative\nwind states. Using these inputs, the model predicts the its\nstate variables for the next time step, with a 1s time incre-\nment. The prediction ﬂow within the model is shown in Fig.1.",
+    "text": "模型由物理建模部分（MMG 模型）、数据驱动修正部分（FNN）及两者的融合方法构成。输入包括船舶状态变量、执行器状态和相对风状态；据此以 1 s 时间步长预测下一时刻的状态变量。预测流程见图 1。",
+    "rect": [
+      306.15826416015625,
+      58.46070861816406,
+      544.2764282226562,
+      143.15176391601562
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 3,
+    "block": 5,
+    "kind": "block",
+    "size": 10.958900451660156,
+    "source": "3.1 Coordinate system",
+    "text": "3.1　坐标系",
+    "rect": [
+      306.15899658203125,
+      159.4315948486328,
+      544.27,
+      172.3905029296875
+    ],
+    "scale": 0.8495575221238937,
+    "effective_size": 9.310216312914822
+  },
+  {
+    "page": 3,
+    "block": 6,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Figure2 shows the Earth-ﬁxed coordinate system O-x0y0 and\nthe ship-ﬁxed coordinate system O-xy used in this study. We\ndeﬁne the ship’s state variables using two vectors: the atti-\ntude vector η ≡(x0, y0, ψ)T ∈R3, and the velocity vector\nν ≡(u, vm,r)T ∈R3. Here, (x0, y0) represents the midship\nposition in the Earth-ﬁxed coordinate system, ψ is the head-\ning angle, (u, vm) are the surge speed and the sway speed of\nthe ship, andr is the yaw rate. Additionally, the state variables\nof the ship are collectively deﬁned as x ≡(ηT, νT)T ∈R6.\nNote that the following relationship holds between the atti-\ntude vector η and the velocity vector ν:",
+    "text": "图 2 给出本研究采用的地固坐标系 O-x₀y₀ 和船固坐标系 O-xy。用两个向量定义船舶状态：位姿向量 η ≡ (x₀, y₀, ψ)ᵀ ∈ ℝ³，以及速度向量 ν ≡ (u, vₘ, r)ᵀ ∈ ℝ³。其中，(x₀, y₀) 是地固系中的船中位置，ψ 为艏向角，u 和 vₘ 分别为纵荡、横荡速度，r 为艏摇角速度。整体状态写作 x ≡ (ηᵀ, νᵀ)ᵀ ∈ ℝ⁶。位姿向量 η 与速度向量 ν 满足：",
+    "rect": [
+      306.1576843261719,
+      185.6166229248047,
+      544.2740478515625,
+      320.21368408203125
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 3,
+    "block": 8,
+    "kind": "block",
+    "size": 9.6,
+    "source": "where R(η) ∈R3×3 is the rotation matrix from the O-xy to\nthe O0-x0y0 coordinate system. The rotation matrix R(η) is\ngiven by",
+    "text": "其中 R(η) ∈ ℝ³ˣ³ 是由 O-xy 到 O₀-x₀y₀ 的旋转矩阵，表达式为：",
+    "rect": [
+      306.15838623046875,
+      360.9025573730469,
+      544.2684936523438,
+      399.38641357421875
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 3,
+    "block": 14,
+    "kind": "block",
+    "size": 9.6,
+    "source": "For actuator states, the angle of the rudder is denoted as\nδr, and the propeller rotation number is denoted as np. These\nare deﬁned as u ≡(δr, np)T ∈R2. The true wind speed and\nwind direction are denoted as UT and γT, respectively, while\nthe relative wind speed and direction as seen from the ship are\ndenoted as UA and γA, respectively. The relative wind state\nis deﬁned as ω ≡(UA, γA)T ∈R2. In this study, we assume\nthat the wind speed and direction are uniform in space (no\nspatial variation) and vary only with time.",
+    "text": "执行器状态中，舵角记为 δᵣ，螺旋桨转速记为 nₚ，组成 u ≡ (δᵣ, nₚ)ᵀ ∈ ℝ²。真风速、真风向分别记为 Uₜ、γₜ；船上观测到的相对风速、风向分别记为 Uₐ、γₐ，相对风状态定义为 ω ≡ (Uₐ, γₐ)ᵀ ∈ ℝ²。本文假定风速和风向在空间上均匀、没有空间变化，仅随时间变化。",
+    "rect": [
+      306.1574401855469,
+      466.8949890136719,
+      544.2785034179688,
+      576.4796142578125
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 3,
+    "block": 15,
+    "kind": "block",
+    "size": 10.958900451660156,
+    "source": "3.2 Hybrid structure",
+    "text": "3.2　混合结构",
+    "rect": [
+      306.15899658203125,
+      592.7725830078125,
+      544.27,
+      605.7315063476562
+    ],
+    "scale": 0.8495575221238937,
+    "effective_size": 9.310216312914822
+  },
+  {
+    "page": 3,
+    "block": 16,
+    "kind": "block",
+    "size": 9.6,
+    "source": "In this study, corrections in terms of forces/moments are\napplied to the MMG model to complement the dynamics\nof ship motions that the MMG model cannot capture, while\nensuring consistency with the maneuvering equation. Specif-\nically, the proposed hybrid model predicts the ship’s state\nvariables at the next time step by incorporating the forces\ncomputed independently by the MMG model and the FNN\ninto the right-hand side of the maneuvering equations, using",
+    "text": "本研究在力/力矩层对 MMG 进行修正，以补充其未能描述的运动动力学，同时保持与操纵运动方程的一致性。具体而言，以当前状态为输入，分别计算 MMG 和 FNN 的作用力，将其加入操纵方程右端，从而预测下一时刻的船舶状态。",
+    "rect": [
+      306.15899658203125,
+      619.0584716796875,
+      544.2919311523438,
+      716.19677734375
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 4,
+    "block": 2,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Fig.1 Prediction ﬂow of the proposed model: The state at a given step is\nusedasinput,andtheﬂuidforcesarecalculatedbytheMMGmodel.The\ncomplementary module are added by the trained FNN. These results are",
+    "text": "图 1　模型预测流程：输入当前状态，由 MMG 计算流体作用力，并由训练后的 FNN 给出补偿项；",
+    "rect": [
+      51.0359992980957,
+      293.2781066894531,
+      289.1346130371094,
+      321.76678466796875
+    ],
+    "scale": 1.0,
+    "effective_size": 8.468199729919434
+  },
+  {
+    "page": 4,
+    "block": 3,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "subsequently incorporated into the right-hand side of the maneuvering\nequations, and the predicted state for the next step is output",
+    "text": "随后将这些结果加入操纵运动方程右端，输出下一时刻的预测状态。",
+    "rect": [
+      306.157470703125,
+      293.3729248046875,
+      544.2499389648438,
+      311.803955078125
+    ],
+    "scale": 0.929782082324455,
+    "effective_size": 7.8735803784238785
+  },
+  {
+    "page": 4,
+    "block": 5,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Fig. 2 Coordinate system",
+    "text": "图 2　坐标系",
+    "rect": [
+      51.0359992980957,
+      554.1651611328125,
+      138.94268798828125,
+      564.7281494140625
+    ],
+    "scale": 0.8792215226101888,
+    "effective_size": 7.445423460306954
+  },
+  {
+    "page": 4,
+    "block": 6,
+    "kind": "block",
+    "size": 9.6,
+    "source": "the current state variables as input. The external forces calcu-\nlated by the MMG model and the FNN are deﬁned as follows:",
+    "text": "MMG 模型与 FNN 计算的外力分别定义为：",
+    "rect": [
+      51.0359992980957,
+      574.9315795898438,
+      289.1152648925781,
+      597.350341796875
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 4,
+    "block": 9,
+    "kind": "block",
+    "size": 9.6,
+    "source": "In this case, the maneuvering equations are expressed as",
+    "text": "此时，操纵运动方程可写为：",
+    "rect": [
+      51.0369873046875,
+      650.7418823242188,
+      275.13763427734375,
+      662.7044677734375
+    ],
+    "scale": 0.8873483535528596,
+    "effective_size": 8.518544194107452
+  },
+  {
+    "page": 4,
+    "block": 14,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Table 1 Symbols and their meanings used in Eq. (4)",
+    "text": "表 1　式（4）所用符号及含义",
+    "rect": [
+      306.15899658203125,
+      342.5931091308594,
+      484.8558044433594,
+      353.1561279296875
+    ],
+    "scale": 0.8792215226101888,
+    "effective_size": 7.445423460306954
+  },
+  {
+    "page": 4,
+    "block": 15,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Symbol",
+    "text": "符号",
+    "rect": [
+      306.15899658203125,
+      358.83392333984375,
+      332.50775146484375,
+      369.3021240234375
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 4,
+    "block": 15,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Description",
+    "text": "说明",
+    "rect": [
+      361.6806945800781,
+      358.83392333984375,
+      401.1847839355469,
+      369.3021240234375
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 4,
+    "block": 16,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Mass of the ship",
+    "text": "船舶质量",
+    "rect": [
+      361.67059326171875,
+      377.76092529296875,
+      417.4208984375,
+      388.2291259765625
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 4,
+    "block": 17,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Added mass in the ship’s surge direction",
+    "text": "纵荡附加质量",
+    "rect": [
+      361.6709899902344,
+      390.7119445800781,
+      498.8843688964844,
+      401.1801452636719
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 4,
+    "block": 18,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Added mass in the ship’s sway direction",
+    "text": "横荡附加质量",
+    "rect": [
+      361.6709899902344,
+      403.6629333496094,
+      498.0087890625,
+      414.1311340332031
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 4,
+    "block": 19,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Position of the center of gravity from the ship’s origin",
+    "text": "重心相对船体原点的位置",
+    "rect": [
+      361.6709899902344,
+      416.6139221191406,
+      544.2511596679688,
+      427.0821228027344
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 4,
+    "block": 20,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Moment of inertia of the ship",
+    "text": "船舶转动惯量",
+    "rect": [
+      361.6709899902344,
+      429.56494140625,
+      461.17047119140625,
+      440.03314208984375
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 4,
+    "block": 21,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Added moment of inertia",
+    "text": "附加转动惯量",
+    "rect": [
+      361.6709899902344,
+      442.51593017578125,
+      447.0633544921875,
+      452.984130859375
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 4,
+    "block": 22,
+    "kind": "block",
+    "size": 9.6,
+    "source": "This integration method clariﬁes the distinct contributions\nof the hull, propeller, rudder, wind, and FNN corrections\nat the force and moment level, thereby facilitating analysis.\nUnlike conventional models that apply corrections directly to\nposition [13, 14] or velocity [12, 24, 28], this approach offers\na simple and highly compatible integration that preserves\nthe traditional advantages of the MMG model. Furthermore,\nsince the proposed method explicitly solves the equations of\nmotion, it ensures kinematic continuity in velocity and posi-\ntion. This approach maintains consistency with the ship’s\nmass and moment of inertia, thereby avoiding the physi-\ncal inconsistencies often observed in data-driven models that\ndirectly correct state variables.",
+    "text": "这种融合方式在力和力矩层明确了船体、螺旋桨、舵、风与 FNN 修正的各自贡献，便于分析。与直接修正位置 [13, 14] 或速度 [12, 24, 28] 的传统模型不同，该方法结构简单、兼容性高，并保留了 MMG 的传统优势。此外，由于显式求解运动方程，速度与位置在运动学上保持连续，且与船舶质量和转动惯量相一致，从而避免直接修正状态变量的数据驱动模型中常见的物理不一致问题。",
+    "rect": [
+      306.15557861328125,
+      481.61053466796875,
+      544.27490234375,
+      641.0120849609375
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 4,
+    "block": 23,
+    "kind": "block",
+    "size": 10.958900451660156,
+    "source": "3.3 MMG model structure",
+    "text": "3.3　MMG 模型结构",
+    "rect": [
+      306.15899658203125,
+      655.0345458984375,
+      544.27,
+      667.9934692382812
+    ],
+    "scale": 0.8495575221238937,
+    "effective_size": 9.310216312914822
+  },
+  {
+    "page": 4,
+    "block": 24,
+    "kind": "block",
+    "size": 9.6,
+    "source": "In this study, the MMG model is adopted as the physical\nmodel. The MMG model mathematically represents ship\nmaneuvering motions by modularizing the dynamic contri-",
+    "text": "本文采用 MMG 作为物理模型。MMG 通过将船体、螺旋桨和舵的动力作用模块化，并考虑各自的流体作用力，",
+    "rect": [
+      306.15899658203125,
+      681.3204345703125,
+      544.2592163085938,
+      716.1954956054688
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 5,
+    "block": 1,
+    "kind": "block",
+    "size": 9.6,
+    "source": "butions of the hull, propeller, and rudder, taking into account\ntheir respective ﬂuid forces [4, 29]. Since the physical con-\ntributions of each component are clearly separated in this\nmodel, it is easy to analyze and extend, making it widely\nused in many studies aimed at evaluating ship design and\nmaneuvering performance.\nThe total force FMMG is deﬁned as the sum of ﬂuid forces\nacting on each component",
+    "text": "数学描述船舶操纵运动 [4, 29]。由于各部件的物理贡献清晰分离，模型易于分析和扩展，因此广泛用于船舶设计与操纵性能评价。\n总作用力 F_MMG 定义为各模块流体作用力之和：",
+    "rect": [
+      51.03590393066406,
+      58.45753479003906,
+      289.16900634765625,
+      155.59445190429688
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 5,
+    "block": 6,
+    "kind": "block",
+    "size": 9.6,
+    "source": "where the subscripts H, P, R, and A denote the hull, pro-\npeller, rudder, and wind (air), respectively. In this study, the\nuniﬁed models are utilized for the hull and wind forces to\ncover the entire maneuvering range. In contrast, the propeller\nand rudder forces are calculated using the varying models\nthat switch equations depending on the operating conditions,\nsuch as forward/reverse rotation. The detailed mathemati-\ncal formulation and speciﬁc equations for each component\nof the MMG model used in this study are provided in A.1.\nThe model structure follows the standard MMG model with\nextensions for wind effects and propeller reverse rotation,\nbased on the work of Miyauchi et al. [29].",
+    "text": "下标 H、P、R、A 分别表示船体、螺旋桨、舵和风（空气）。本文采用统一模型计算船体力和风力，以覆盖整个操纵范围；螺旋桨力与舵力则根据正转/反转等运行工况切换方程。MMG 各模块的详细数学表达见附录 A.1。模型以标准 MMG 为基础，并依据 Miyauchi 等 [29] 的工作扩展风作用与螺旋桨反转。",
+    "rect": [
+      51.036773681640625,
+      226.64039611816406,
+      289.1678161621094,
+      373.5857238769531
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 5,
+    "block": 7,
+    "kind": "block",
+    "size": 10.958900451660156,
+    "source": "3.4 FNN model structure",
+    "text": "3.4　FNN 模型结构",
+    "rect": [
+      51.0359992980957,
+      388.652587890625,
+      289.15,
+      401.6114807128906
+    ],
+    "scale": 0.8495575221238937,
+    "effective_size": 9.310216312914822
+  },
+  {
+    "page": 5,
+    "block": 8,
+    "kind": "block",
+    "size": 9.6,
+    "source": "In this study, the hybrid model uses Artiﬁcial Neural Net-\nworks (ANN) [30], a type of machine learning, to realize a\ncomplementary FNN module. ANN is a mathematical model\ninspired by the human brain’s neural system, known for its\nstrong function-approximation ability. In this study, a fully\nconnected FNN is used. The advantage of a FNN, compared\nto time-series models such as RNN and LSTM, is its simpler\nstructure and superior computational efﬁciency. Addition-\nally, considering the limited amount of training data available\nin this study, the FNN was selected as it is less prone to over-\nﬁtting compared to complex time-series models.",
+    "text": "本研究采用人工神经网络（ANN）[30] 实现补偿性 FNN 模块。ANN 是受人脑神经系统启发的数学模型，具有较强的函数逼近能力。本文使用全连接前馈网络；与 RNN、LSTM 等时序模型相比，FNN 结构更简单、计算效率更高。考虑到本研究训练数据有限，相比复杂时序模型，FNN 更不易过拟合，因此选用此结构。",
+    "rect": [
+      51.0359992980957,
+      414.93853759765625,
+      289.155029296875,
+      549.4365844726562
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 5,
+    "block": 9,
+    "kind": "block",
+    "size": 9.962599754333496,
+    "source": "3.4.1 Input parameters",
+    "text": "3.4.1　输入参数",
+    "rect": [
+      51.03600311279297,
+      565.268310546875,
+      289.15,
+      577.23095703125
+    ],
+    "scale": 0.8571428571428571,
+    "effective_size": 8.53937121800014
+  },
+  {
+    "page": 5,
+    "block": 10,
+    "kind": "block",
+    "size": 9.6,
+    "source": "The input vector s used for predicting the correction of the\nship motion is deﬁned as the following 9-dimensional vector:",
+    "text": "用于预测船舶运动修正量的输入向量 s 定义为以下九维向量：",
+    "rect": [
+      51.03600311279297,
+      590.6904296875,
+      289.1540222167969,
+      613.210205078125
+    ],
+    "scale": 0.9142857142857143,
+    "effective_size": 8.777142857142856
+  },
+  {
+    "page": 5,
+    "block": 12,
+    "kind": "block",
+    "size": 9.6,
+    "source": "The input vector includes velocity vectors, actuator states,\nattitude angles, and relative wind states. To avoid disconti-\nnuities from the 360◦periodicity of angles [31], the cosine\nand sine of the attitude angle ψ and the relative wind state\nωA = (ωu, ωv) ∈R2 are transformed. ωu and ωv are the",
+    "text": "输入包含速度、执行器状态、姿态角和相对风状态。为避免角度的 360° 周期性造成不连续 [31]，采用艏向角 ψ 的正余弦及相对风分量 ωₐ = (ωᵤ, ωᵥ) ∈ ℝ²。ωᵤ 和 ωᵥ 分别是",
+    "rect": [
+      51.036590576171875,
+      656.4172973632812,
+      289.1566467285156,
+      720.4554443359375
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 5,
+    "block": 13,
+    "kind": "block",
+    "size": 9.6,
+    "source": "components x and y of the relative wind speed in the ship-\nﬁxed coordinate system, and are calculated as follows:",
+    "text": "船固坐标系中相对风速的 x、y 分量，计算如下：",
+    "rect": [
+      306.15887451171875,
+      58.35942459106445,
+      544.26708984375,
+      80.87918090820312
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 5,
+    "block": 15,
+    "kind": "block",
+    "size": 9.6,
+    "source": "The input vectors involve variables with different scales;\nall variables are standardized to improve the stability and\noptimization performance of the training. All input variables\nare then standardized using the mean and standard deviation\nfrom the training dataset D(train). For each component j of\nthe input vector, the standardized value is deﬁned as",
+    "text": "输入变量的尺度不同，因此将全部变量标准化，以提高训练稳定性和优化性能。标准化使用训练数据集 D⁽ᵗʳᵃⁱⁿ⁾ 的均值与标准差。输入第 j 个分量的标准化值为：",
+    "rect": [
+      306.15936279296875,
+      139.92494201660156,
+      544.2771606445312,
+      212.15042114257812
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 5,
+    "block": 17,
+    "kind": "block",
+    "size": 9.6,
+    "source": "The standardized input vector ¯s is then used as the ﬁnal input\nto the FNN",
+    "text": "标准化向量 s̄ 作为 FNN 的最终输入：",
+    "rect": [
+      306.1590576171875,
+      274.4017028808594,
+      544.2653198242188,
+      296.9124755859375
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 5,
+    "block": 19,
+    "kind": "block",
+    "size": 9.6,
+    "source": "The FNN produces a 3-dimensional output vector FNN ∈\nR3 (representing predicted force/moment corrections). Each\ncomponent FNN, j is then rescaled to physical units as",
+    "text": "FNN 输出三维向量 F_NN ∈ ℝ³，表示预测的力/力矩修正量。各分量 F_NN,j 按下式还原为物理单位：",
+    "rect": [
+      306.159423828125,
+      340.1286315917969,
+      544.2708129882812,
+      376.58917236328125
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 5,
+    "block": 21,
+    "kind": "block",
+    "size": 9.6,
+    "source": "where y\n∈R3 is the j-th output of the FNN’s ﬁnal\nlayer (in standardized form), and μ(train)\nF, j\nand σ (train)\nF, j\nare\nthe training data mean and standard deviation for the j-th\nforce/moment component, respectively. Therefore, the FNN\nmodel is expressed as the function f NN as shown in Eq. (11)",
+    "text": "其中 y ∈ ℝ³ 为 FNN 最后一层的标准化输出向量，yⱼ 为其第 j 个分量；μ_F,j⁽ᵗʳᵃⁱⁿ⁾ 和 σ_F,j⁽ᵗʳᵃⁱⁿ⁾ 分别为训练集中第 j 个力/力矩分量的均值与标准差。因此，FNN 可表示为式（11）的函数 f_NN：",
+    "rect": [
+      306.15863037109375,
+      418.4935607910156,
+      544.2793579101562,
+      484.29217529296875
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 5,
+    "block": 23,
+    "kind": "block",
+    "size": 9.6,
+    "source": "where ¯s is the standardized input vector deﬁned in the pre-\nvious section, and θ represents the parameters of the neural\nnetwork.",
+    "text": "其中 s̄ 是前文定义的标准化输入向量，θ 表示神经网络参数。",
+    "rect": [
+      306.15887451171875,
+      525.0968627929688,
+      544.2659912109375,
+      560.0638427734375
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 5,
+    "block": 24,
+    "kind": "block",
+    "size": 9.962599754333496,
+    "source": "3.4.2 Loss function",
+    "text": "3.4.2　损失函数",
+    "rect": [
+      306.15887451171875,
+      576.6248168945312,
+      544.27,
+      588.5874633789062
+    ],
+    "scale": 0.8571428571428571,
+    "effective_size": 8.53937121800014
+  },
+  {
+    "page": 5,
+    "block": 25,
+    "kind": "block",
+    "size": 9.6,
+    "source": "The optimization of model parameters during the training of\nthe data-driven model is generally formulated as the mini-\nmization of the loss function. Given the dataset D during\ntraining, the loss function is evaluated and the model param-\neters θ are adjusted to minimize it. The optimized parameters\nare denoted as θopt, and the loss function is denoted as\nL (θ; D). The optimization problem is then expressed as",
+    "text": "训练数据驱动模型时，通常把参数优化表述为损失函数最小化。给定训练数据集 D，计算损失并调整参数 θ，使损失最小。最优参数记为 θ_opt，损失函数记为 L(θ; D)。优化问题表示为：",
+    "rect": [
+      306.15789794921875,
+      602.1478881835938,
+      544.2843017578125,
+      689.5946655273438
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 6,
+    "block": 1,
+    "kind": "block",
+    "size": 9.6,
+    "source": "By solving this optimization problem, we obtain θopt, the set\nof parameters that best ﬁt the given data. In this study, the\nAdam optimization method [32] is used.\nThe loss function for the proposed model is deﬁned as",
+    "text": "求解该优化问题可得到最符合给定数据的参数 θ_opt。本文使用 Adam 优化方法 [32]。\n所提模型的损失函数定义为：",
+    "rect": [
+      51.0359992980957,
+      58.36459732055664,
+      289.1468200683594,
+      105.77987670898438
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 6,
+    "block": 3,
+    "kind": "block",
+    "size": 9.6,
+    "source": "In Eq. (13), Lν (θ; D) represents the state variable predic-\ntion error, LF (θ; D) denotes the conditional regularization\nacting as a constraint for the FNN output, and ∥θ∥2 is the L2-\nregularization term to prevent overﬁtting. λν, λF, and λL2 are\nscaling parameters that adjust the relative magnitude of each\nterm. The ﬁrst two terms, Lν (θ; D) and LF (θ; D), will be\nexplained in detail later.\nLoss of state variables: Lν (θ; D)\nIn model training, multi-step loss is used, where predic-\ntion errors for up to T = 5 steps ahead are included in the\nloss function. It has been reported that this method provides\na smoothing effect against observation noise compared to\nsingle-step learning [33–35]. In theory, using an Root-Mean-\nSquared Error (RMSE) over T -step predictions shows that\nthe error contribution from observation noise decays as 1/T",
+    "text": "式（13）中，L_ν(θ; D) 表示状态变量预测误差，L_F(θ; D) 为约束 FNN 输出的条件正则项，‖θ‖² 为防止过拟合的 L2 正则项。λ_ν、λ_F 和 λ_L2 用于调整各项相对权重。下面详细说明前两项。\n状态变量损失：L_ν(θ; D)\n训练采用多步损失，将最多提前 T = 5 步的预测误差纳入损失函数。已有研究指出，相较单步学习，这种方法可平滑观测噪声影响 [33–35]。理论上，采用 T 步预测的均方根误差（RMSE）时，观测噪声的误差贡献按 1/T 衰减：",
+    "rect": [
+      51.03514862060547,
+      143.97286987304688,
+      289.1522521972656,
+      328.3932800292969
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 6,
+    "block": 9,
+    "kind": "block",
+    "size": 9.6,
+    "source": "However, if T is set too large, the loss function will over-\nemphasize long-horizon averaging, potentially smoothing\nout the short-term errors that the FNN is supposed to learn\nto correct. This may reduce the FNN’s correction capability.\nMoreover, with limited data, the state distribution at long-\nterm steps may not be adequately covered by the training\ndata, leading to instability in training. In this study, based\non the assumption that the observation noise from velocity\nsensors follows a Gaussian distribution with a variance of\nσobs = (0.01, 0.01, 0.01◦), we chose T = 5 in our training,\nas this value balanced noise suppression, data availability,\nand error smoothing. This choice allows the FNN to capture\nshort-term prediction errors while maintaining stable training\nand prediction accuracy, even with limited data.\nThe prediction error of state variables calculated as the\nsquared error between the observed data ν and the predicted\nvalues ˆν over 5 steps",
+    "text": "但若 T 过大，损失函数会过度强调长时域平均，可能将 FNN 应学习修正的短时误差平滑掉，从而减弱其补偿能力。数据有限时，训练集也可能未充分覆盖长期预测状态分布，导致训练不稳定。本文假定速度传感器观测噪声服从高斯分布，并给出 σ_obs = (0.01, 0.01, 0.01°)，选择 T = 5，以平衡噪声抑制、数据可用性和误差平滑。即使数据有限，这也有助于 FNN 捕捉短时预测误差，同时保持训练稳定与预测精度。\n状态变量预测误差采用观测速度 ν 与五步预测值 ν̂ 的平方误差：",
+    "rect": [
+      51.036495208740234,
+      403.1562194824219,
+      289.1545715332031,
+      615.1481323242188
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 6,
+    "block": 17,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Here, B represents the batch size, which is the number of\ndata samples used for a single model update, and wν ∈R3 is\na parameter that adjusts the scale differences in the velocity\nvector.",
+    "text": "其中 B 为批量大小，即单次模型更新使用的样本数；w_ν ∈ ℝ³ 用于调整速度向量各分量的尺度差异。",
+    "rect": [
+      51.03619384765625,
+      668.7723388671875,
+      289.154052734375,
+      716.1954956054688
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 6,
+    "block": 18,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Regularization term for FNN output: LF\nIn this study, a conditional regularization term is intro-\nduced to the FNN output FNN. Without any constraints, the\nFNN output could potentially dominate the prediction. Given\nthat the training data available for the FNN in this study are\nnot abundant, such dominance could result in a model with\nlow interpretability and low validity that ignores the physical\ninsights provided by the MMG model. Therefore, to ensure\nthat the MMG model remains the primary driver of the pre-\ndiction while the FNN acts as a supplementary corrector, we\nintroduce a penalty as a conditional regularization term [36,\n37].\nDomain knowledge from previous studies on maneuver-\ning performance supports this design. For instance, evalu-\nations of standard MMG models and Computational Fluid\nDynamics (CFD) by Yasukawa and Yoshimura [4] and Duan\net al. [38] quantify prediction errors using the formula\n100%×(1−pred/obs). These studies indicate that for steady\nturning tests, the errors in turning indices, such as Advance\n(AD) and Tactical Diameter (DT), are relatively small, typi-\ncally falling within the range of 2–6%. In contrast, for Zigzag\ntests involving transient responses, the errors in Overshoot\nAngles (OSA) are larger, often observed to be approximately\n20% (e.g., 19–20% in 20/20 Zigzag tests). These ﬁndings\nsuggest that while the physical model is highly reliable for\nsteady motions, its structural limitations in dynamic phases\nresult in residuals averaging up to 20%. Consequently, we\nselected 20% as the threshold and deﬁned the penalty term\nas follows:",
+    "text": "FNN 输出的正则项：L_F\n本文对 FNN 输出 F_NN 引入条件正则项。若不施加约束，FNN 输出可能主导预测。由于训练数据并不充足，这可能使模型忽略 MMG 提供的物理认识，导致可解释性与有效性降低。因此，为保证 MMG 主导预测、FNN 仅作为辅助修正器，本文引入惩罚形式的条件正则项 [36, 37]。\n以往操纵性能研究的领域知识支持这一设计。例如，Yasukawa 与 Yoshimura [4] 及 Duan 等 [38] 对标准 MMG 和计算流体动力学（CFD）的评价，采用 100% × (1 − pred/obs) 量化预测误差。结果表明，稳态回转试验中，纵距（AD）、战术直径（DT）等回转指标的误差较小，通常为 2%–6%；涉及瞬态响应的 Z 形试验中，超越角（OSA）误差较大，常约为 20%，例如 20/20 Z 形试验为 19%–20%。这些结果表明，物理模型对稳态运动较可靠，而在动态阶段的结构局限可产生平均达 20% 的残差。因此，本文选择 20% 为阈值，并定义以下惩罚项：",
+    "rect": [
+      306.1572265625,
+      58.35979080200195,
+      544.2861328125,
+      417.1225891113281
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 6,
+    "block": 25,
+    "kind": "block",
+    "size": 9.6,
+    "source": "where",
+    "text": "其中",
+    "rect": [
+      319.5690002441406,
+      527.2085571289062,
+      343.899658203125,
+      539.171142578125
+    ],
+    "scale": 0.8873483535528596,
+    "effective_size": 8.518544194107452
+  },
+  {
+    "page": 6,
+    "block": 28,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Here, wF ∈R3 is a parameter that scales for each com-\nponent of FNN. The FNN is permitted to learn corrections\nfreely within the 20% error margin of the MMG model but is\nsuppressed beyond this threshold. Crucially, this 20% thresh-\nold is not a hyperparameter tuned to maximize prediction\naccuracy, but a quantitative bound determined by the known\nstructural limitations of the standard MMG model. There-\nfore, we deﬁned this threshold as a physically valid range\nfor correction. This ensures that the FNN compensates only\nfor inherent model errors, rather than overﬁtting to noise or\noutliers.",
+    "text": "其中 w_F ∈ ℝ³ 用于调整 FNN 各分量的尺度。FNN 可在 MMG 模型 20% 的误差范围内自由学习修正，但超出该阈值时受到抑制。需强调，该 20% 阈值并非为最大化预测精度而调节的超参数，而是依据标准 MMG 已知结构局限确定的量化边界。本文据此将其定义为物理上合理的修正范围，使 FNN 补偿模型固有误差，而非过拟合噪声或离群点。",
+    "rect": [
+      306.1590576171875,
+      578.08154296875,
+      544.2774047851562,
+      716.1973876953125
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 7,
+    "block": 1,
+    "kind": "block",
+    "size": 9.962599754333496,
+    "source": "3.4.3 OOD detection based on kNN distance",
+    "text": "3.4.3　基于 kNN 距离的 OOD 检测",
+    "rect": [
+      51.0359992980957,
+      57.845977783203125,
+      289.15,
+      69.80857849121094
+    ],
+    "scale": 0.8571428571428571,
+    "effective_size": 8.53937121800014
+  },
+  {
+    "page": 7,
+    "block": 2,
+    "kind": "block",
+    "size": 9.6,
+    "source": "In this study, a kNN distance-based detection mechanism\nis introduced to prevent the FNN from making unreliable\ncorrections on OOD inputs. If an OOD input is detected, the\nFNN output is set to zero, and only the output of MMG model\nis used [39].\nRegarding the choice of the OOD detection method, com-\nparisons were made with other approaches such as ensemble\nmethods (e.g., MC Dropout)[40, 41], generative models\n(e.g., VAE)[42], and statistical distances (e.g., Mahalanobis\ndistance)[43]. First, in terms of computational efﬁciency\nfor real-time implementation, ensemble methods generally\nrequire multiple forward passes, signiﬁcantly increasing the\ncomputational load. In contrast, the proposed kNN-based\nmethod utilizes the low-dimensional feature vector (zt ∈\nR64) extracted from the intermediate layer of the FNN.\nDistance calculations between a 64-dimensional vector and\nthousands of data points can be completed in the order of\nmilliseconds on modern CPUs. Therefore, the computational\nload is negligible relative to the 1 Hz simulation cycle, mak-\ning it highly suitable for real-time control loops. Second,\nregarding data characteristics, generative models risk over-\nﬁtting when training data is limited. Furthermore, statistical\nmethods like Mahalanobis distance assume a Gaussian distri-\nbution, which may not capture the complex manifold of ship\nmaneuvering motions (e.g., Random maneuvers). The kNN\napproach is non-parametric and makes no assumptions about\nthe data distribution, allowing for robust detection based on\nlocal density in the semantic feature space learned by the\nFNN. Therefore, considering the trade-off between compu-\ntational cost and robustness with limited data, we selected\nthe kNN distance method.\nTo increase the reliability of OOD detection, the kNN dis-\ntance is calculated using the feature vector zt extracted from\nthe intermediate layers of the FNN [44]. This vector is a high-\ndimensional activation vector obtained just before the output\nlayer when the input state st at time t is given to the FNN.\nIt represents the learned semantic feature in the training pro-\ncess. We deﬁne dkNN(zt) as the average Euclidean distance\nbetween zt and its k-nearest feature vectors from the training\ndata",
+    "text": "为避免 FNN 对分布外输入作出不可靠修正，本文引入基于 kNN 距离的检测机制。一旦检测到 OOD 输入，就将 FNN 输出置零，仅使用 MMG 模型输出 [39]。\n在选择 OOD 方法时，比较了集成方法（如 MC Dropout）[40, 41]、生成模型（如 VAE）[42] 和统计距离（如马氏距离）[43]。首先，就实时计算效率而言，集成方法通常需要多次前向传播，计算负担显著增加。本文的 kNN 方法使用 FNN 中间层提取的低维特征向量 zₜ ∈ ℝ⁶⁴；现代 CPU 可在毫秒量级完成一个 64 维向量与数千数据点的距离计算。相对于 1 Hz 仿真周期，这一计算开销很小，适合实时控制循环。其次，就数据特性而言，数据不足时生成模型存在过拟合风险；马氏距离等统计方法假定高斯分布，未必能描述随机操纵等复杂运动流形。kNN 是不预设数据分布的非参数方法，可依据 FNN 学得的语义特征空间中的局部密度进行稳健检测。综合计算成本和小数据条件下的稳健性，本文选用 kNN 距离方法。\n为提高 OOD 检测可靠性，使用 FNN 中间层提取的特征向量 zₜ 计算距离 [44]。当时刻 t 的状态 sₜ 输入 FNN 时，该向量是输出层之前的高维激活向量，表示训练中学得的语义特征。d_kNN(zₜ) 定义为 zₜ 与训练数据中 k 个最近邻特征向量之间的平均欧氏距离：",
+    "rect": [
+      51.03202819824219,
+      83.36903381347656,
+      289.1730041503906,
+      579.0083618164062
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 7,
+    "block": 8,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Based on this distance, the FNN output is switched ON/OFF\naccording to an adaptive threshold δkNN. Let Dtrain\n=\n{d1, d2, . . . , dN} be the set of kNN distances in the train-\ning dataset, and let α ∈(0, 1) be a ﬁxed hyperparameter\nrepresenting the target coverage rate of the normal data. The\nthreshold δkNN is determined as the α-quantile of the dis-",
+    "text": "根据该距离，以自适应阈值 δ_kNN 控制 FNN 输出开/关。设 D_train = {d₁, d₂, …, d_N} 为训练集的 kNN 距离集合，α ∈ (0, 1) 为表示正常数据目标覆盖率的固定超参数。δ_kNN 取该距离分布的 α 分位数。",
+    "rect": [
+      51.03669738769531,
+      643.9613647460938,
+      289.15283203125,
+      717.6891479492188
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 7,
+    "block": 9,
+    "kind": "block",
+    "size": 9.6,
+    "source": "tribution of Dtrain. Formally, using the empirical cumulative\ndistribution function (ECDF) ˆF(x), the threshold is deﬁned\nas",
+    "text": "形式上，使用经验累积分布函数（ECDF）F̂(x)，将该阈值定义为：",
+    "rect": [
+      306.1582946777344,
+      58.45753479003906,
+      544.2526245117188,
+      93.33261108398438
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 7,
+    "block": 11,
+    "kind": "block",
+    "size": 9.6,
+    "source": "where",
+    "text": "其中",
+    "rect": [
+      306.15997314453125,
+      133.82691955566406,
+      330.49066162109375,
+      145.78952026367188
+    ],
+    "scale": 0.8873483535528596,
+    "effective_size": 8.518544194107452
+  },
+  {
+    "page": 7,
+    "block": 16,
+    "kind": "block",
+    "size": 9.6,
+    "source": "In this study, we set α = 0.9995, meaning δkNN corresponds\nto the top 0.05% of the kNN distances in the training data.\nThis high threshold was chosen, because the training data\nare sparse relative to the pattern diversity; valid data falling\ninto gaps in the training distribution could be misclassiﬁed\nas OOD with a stricter threshold. By setting the threshold to\ncover 99.95% of the training data, we aim to detect only clear\nOOD inputs and avoid false positives",
+    "text": "本文设 α = 0.9995，即阈值对应训练距离分布顶部 0.05% 的边界。选择较高阈值，是因为相对于运动模式的多样性，训练数据较稀疏；若阈值过严，落在训练分布间隙中的有效数据也可能误判为 OOD。覆盖 99.95% 的训练数据，旨在只检出明确的分布外输入，减少误报。",
+    "rect": [
+      306.15972900390625,
+      201.4584503173828,
+      544.2811279296875,
+      298.5967712402344
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 7,
+    "block": 19,
+    "kind": "block",
+    "size": 9.6,
+    "source": "This mechanism reduces the risk of the FNN making unre-\nliable corrections on OOD-inputs-corrections that could\notherwise degrade overall prediction accuracy. Although this\nhard switching logic inevitably introduces discontinuities\nin the acceleration vector, we determined that the risk of\nmodel destabilization caused by erroneous FNN predictions\nin OOD regions signiﬁcantly outweighs the drawbacks of\nthese transient discontinuities. Therefore, mitigating severe\ndeterioration in predictive performance was given prece-\ndence over maintaining smoothness in the transition.",
+    "text": "该机制降低 FNN 对 OOD 输入作出不可靠修正、进而损害整体预测精度的风险。尽管硬切换不可避免地使加速度向量不连续，本文认为分布外区域内错误 FNN 预测导致模型失稳的风险，显著高于短暂不连续的弊端，因此优先防止预测性能严重恶化，而非维持切换平滑性。",
+    "rect": [
+      306.15966796875,
+      355.32232666015625,
+      544.2880859375,
+      477.3641662597656
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 7,
+    "block": 20,
+    "kind": "block",
+    "size": 10.958900451660156,
+    "source": "3.5 Simulation method",
+    "text": "3.5　仿真方法",
+    "rect": [
+      306.15899658203125,
+      491.99957275390625,
+      544.27,
+      504.9584655761719
+    ],
+    "scale": 0.8495575221238937,
+    "effective_size": 9.310216312914822
+  },
+  {
+    "page": 7,
+    "block": 21,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Solving Eq. (4) for ˙ν yields the state derivative ˙x. The entire\nmodel is formulated in the form of the following differential\nequation:",
+    "text": "由式（4）求解速度导数 ν̇，可得到状态导数 ẋ。整个模型可写成以下微分方程：",
+    "rect": [
+      306.15899658203125,
+      518.1846923828125,
+      544.2661743164062,
+      553.16064453125
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 7,
+    "block": 23,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Here, f is the model function that takes the given ship’s states\nvariables x, actuator states u, and relative wind states ω as\ninputs and outputs ˙x based on Eq. (4). Also, θ represents\nthe model parameters that are trained by minimizing the loss\nfunction.\nWe then predict the state variables of the ship at the next\ntime step by numerically integrating ˙x(t) forward using a\nsimple Euler method. This process is applied repeatedly to\nsimulate the trajectory sequentially. When time-series data\nfor the ship’s state variables x, actuator states u, and relative",
+    "text": "其中 f 为模型函数，以船舶状态 x、执行器状态 u 和相对风状态 ω 为输入，根据式（4）输出 ẋ；θ 为通过最小化损失函数训练得到的模型参数。\n随后，采用简单欧拉法对 ẋ(t) 向前数值积分，预测下一时刻船舶状态。重复此过程即可顺序仿真轨迹。当给定船舶状态 x、执行器状态 u 及相对风状态",
+    "rect": [
+      306.1598815917969,
+      594.0548095703125,
+      544.2749633789062,
+      716.1975708007812
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 8,
+    "block": 1,
+    "kind": "block",
+    "size": 9.6,
+    "source": "wind states ω are provided, the entire dataset is deﬁned as\nfollows:",
+    "text": "ω 的时间序列时，完整数据集定义如下：",
+    "rect": [
+      51.0359992980957,
+      58.36459732055664,
+      289.1421813964844,
+      80.87637329101562
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 8,
+    "block": 4,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Here, t represents the time step, and n represents the index\nof a time-series sample. Using this dataset, numerical sim-\nulation of the ship’s state can be performed for any given\ntime-series.\nThe predicted state variables ˆxn(t; θ) are deﬁned as",
+    "text": "其中 t 表示时间步，n 表示时间序列样本编号。利用该数据集，可以对任意给定时间序列的船舶状态进行数值仿真。\n预测状态变量 x̂ₙ(t; θ) 定义为：",
+    "rect": [
+      51.036407470703125,
+      122.12132263183594,
+      289.14349365234375,
+      184.7581024169922
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 8,
+    "block": 10,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Finally,thepredictionaccuracyisquantiﬁedbytheprediction\nerror, deﬁned as the difference between the observed velocity\ncomponents ν and the simulated values ˆν.",
+    "text": "最后，以观测速度分量 ν 与仿真值 ν̂ 之差定义预测误差，并据此量化预测精度。",
+    "rect": [
+      51.03717041015625,
+      267.8785400390625,
+      289.1303405761719,
+      305.5108947753906
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 8,
+    "block": 11,
+    "kind": "block",
+    "size": 11.5,
+    "source": "4 Validation by numerical experiments",
+    "text": "4　数值试验验证",
+    "rect": [
+      51.0359992980957,
+      329.2496032714844,
+      289.15,
+      343.2046813964844
+    ],
+    "scale": 0.8747152619589976,
+    "effective_size": 10.059225512528473
+  },
+  {
+    "page": 8,
+    "block": 12,
+    "kind": "block",
+    "size": 9.6,
+    "source": "This section aims to quantitatively validate the effective-\nness of the proposed hybrid model by evaluating its motion\nprediction accuracy through comparative experiments with\nconventional models.",
+    "text": "本节通过与传统模型进行对比试验、评价运动预测精度，定量验证所提混合模型的有效性。",
+    "rect": [
+      51.0359992980957,
+      356.2945556640625,
+      289.14715576171875,
+      403.6169128417969
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 8,
+    "block": 13,
+    "kind": "block",
+    "size": 10.958900451660156,
+    "source": "4.1 Measurement data",
+    "text": "4.1　测量数据",
+    "rect": [
+      51.0359992980957,
+      418.4245910644531,
+      289.15,
+      431.38348388671875
+    ],
+    "scale": 0.8495575221238937,
+    "effective_size": 9.310216312914822
+  },
+  {
+    "page": 8,
+    "block": 14,
+    "kind": "block",
+    "size": 9.6,
+    "source": "The dataset used for training and testing in this study was\ngenerated through free-running model tests conducted at the\nInukai Pond facility of the University of Osaka. A 1/108.33\nscale model of the VLCC M.V. ESSO OSAKA was selected\nas the subject ship. Although the full-scale vessel typically\nrequires tug assistance for berthing, this ship was chosen due\nto the availability of detailed model parameters and an exist-\ning free-running model suitable for data acquisition. Each\ntest was conducted at the center of the experimental pool,\nignoring the presence of a quay and shallow water effects.\nThe principal particulars of the model ship are listed in Table\n2. The loading condition was set to correspond to the full-\nscale trial conditions.\nThe model ship is equipped with a high-precision onboard\nmeasurement system, which includes a Fiber Optic Gyro-\nscope (FOG), three Global Navigation Satellite System\n(GNSS) receivers (Magellan Systems Japan MJ-3021-GM4-\nQZS-EVK), and two ultrasonic anemometers (Gill PGWS-\n100-3). These instruments were used to record the time-series\nof the ship’s state vector x(t) and the true wind vector ωT (t).\nRegarding the data processing, all measurements were\noriginally performed at a sampling frequency of 10 Hz. The",
+    "text": "本研究的训练与测试数据来自大阪大学 Inukai 池试验设施开展的自由航行船模试验。试验对象为超大型油轮 M.V. ESSO OSAKA 的 1/108.33 缩尺模型。虽然实船靠泊通常需要拖轮辅助，但由于其详细模型参数可用，且已有适合采集数据的自由航行船模，因此选用该船。各项试验均在试验水池中央进行，忽略码头和浅水效应。船模主要参数见表 2，装载状态对应实船试航工况。\n船模配备高精度船载测量系统，包括光纤陀螺仪（FOG）、三台全球导航卫星系统（GNSS）接收机（Magellan Systems Japan MJ-3021-GM4-QZS-EVK），以及两台超声风速仪（Gill PGWS-100-3），用于记录船舶状态向量 x(t) 和真风向量 ω_T(t) 的时间序列。\n数据处理方面，所有原始测量的采样频率均为 10 Hz。",
+    "rect": [
+      51.0359992980957,
+      444.7105407714844,
+      289.15594482421875,
+      716.1954956054688
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 8,
+    "block": 15,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Table 2 Principal particulars of subject ship Esso Osaka",
+    "text": "表 2　试验船 Esso Osaka 的主要参数",
+    "rect": [
+      306.15899658203125,
+      59.00308609008789,
+      498.4895324707031,
+      69.56610870361328
+    ],
+    "scale": 0.8792215226101888,
+    "effective_size": 7.445423460306954
+  },
+  {
+    "page": 8,
+    "block": 16,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Item",
+    "text": "项目",
+    "rect": [
+      306.15899658203125,
+      75.25293731689453,
+      325.68377685546875,
+      85.72113800048828
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 8,
+    "block": 16,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Value",
+    "text": "数值",
+    "rect": [
+      520.7178344726562,
+      75.25293731689453,
+      540.004150390625,
+      85.72113800048828
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 8,
+    "block": 17,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Length between perpendicular:",
+    "text": "垂线间长：",
+    "rect": [
+      306.15899658203125,
+      94.17993927001953,
+      411.5043029785156,
+      104.64813995361328
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 8,
+    "block": 18,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Ship breadth:",
+    "text": "船宽：",
+    "rect": [
+      306.15869140625,
+      107.13123321533203,
+      351.5506896972656,
+      117.59943389892578
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 8,
+    "block": 19,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Ship draft:",
+    "text": "吃水：",
+    "rect": [
+      306.15869140625,
+      120.08252716064453,
+      342.1510925292969,
+      130.5507354736328
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 8,
+    "block": 20,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Diameter of propeller:",
+    "text": "螺旋桨直径：",
+    "rect": [
+      306.15863037109375,
+      133.03382873535156,
+      381.87115478515625,
+      143.5020294189453
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 8,
+    "block": 21,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Area of rudder:",
+    "text": "舵面积：",
+    "rect": [
+      306.15997314453125,
+      146.34413146972656,
+      358.3352355957031,
+      156.8123321533203
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 8,
+    "block": 22,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Diameter of bow thruster:",
+    "text": "艏侧推直径：",
+    "rect": [
+      306.15936279296875,
+      159.29542541503906,
+      393.65435791015625,
+      169.7636260986328
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 8,
+    "block": 23,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Diameter of stern thruster:",
+    "text": "艉侧推直径：",
+    "rect": [
+      306.16033935546875,
+      172.24623107910156,
+      395.759033203125,
+      182.7144317626953
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 8,
+    "block": 24,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Mass:",
+    "text": "质量",
+    "rect": [
+      306.16033935546875,
+      185.1972198486328,
+      326.387451171875,
+      195.66542053222656
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 8,
+    "block": 25,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Longitudinal center of gravity:",
+    "text": "纵向重心位置：",
+    "rect": [
+      306.16033935546875,
+      198.1485137939453,
+      410.1683044433594,
+      208.61671447753906
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 8,
+    "block": 26,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Transverse projected area:",
+    "text": "横向投影面积：",
+    "rect": [
+      306.15972900390625,
+      211.45912170410156,
+      395.08184814453125,
+      221.9273223876953
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 8,
+    "block": 27,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Lateral projected area:",
+    "text": "侧向投影面积：",
+    "rect": [
+      306.15997314453125,
+      224.7787628173828,
+      382.33673095703125,
+      235.24696350097656
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 8,
+    "block": 28,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Block coefﬁcient:",
+    "text": "方形系数：",
+    "rect": [
+      306.1593017578125,
+      237.7299346923828,
+      366.3895263671875,
+      248.19813537597656
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 8,
+    "block": 29,
+    "kind": "block",
+    "size": 9.6,
+    "source": "ship’spositiontrajectory(x0, y0)wasderivedfromtheGNSS\nreceivers and converted to the midship position. To ensure\nhigh positioning accuracy, the Centimeter Level Augmenta-\ntion Service (CLAS) was utilized. Furthermore, the relative\ndistancebetweenthetwoGNSSreceiverswasmonitoreddur-\ning the tests, and only data with a distance error of less than\n5cm were used to guarantee reliability. The surge and sway\nvelocities were estimated by numerically differentiating the\nmidship trajectory using a second-order central difference\nmethod (with a differential time of \u000bt = 1.0 s) and smooth-\ning the results with a linear Kalman ﬁlter.\nThe heading angle ψ was calculated based on the rela-\ntive position vector between the fore and aft GNSS antennas.\nThis approach was adopted to eliminate the inﬂuence of sen-\nsor drift observed in the FOG, which was approximately 5\ndegrees per 10min. The yaw rate r was directly measured by\nthe FOG and processed using a low-pass ﬁlter with a cutoff\nfrequency of 0.2 Hz. Wind disturbances were modeled as a\nfunction of time. To mitigate spatial dependency, apparent\nwind velocities measured by the two onboard anemometers\nwere converted into local true wind velocities and then aver-\naged to determine the environmental parameters.\nThe maneuvering data collected include the following:",
+    "text": "船舶位置轨迹 (x₀, y₀) 由 GNSS 接收机获得，并转换为船中位置。为保证定位精度，采用厘米级增强服务（CLAS）；试验中还监测两台 GNSS 接收机的相对距离，仅保留距离误差小于 5 cm 的数据。纵荡和横荡速度通过对船中轨迹作二阶中心差分估计，差分时间 Δt = 1.0 s，再用线性卡尔曼滤波器平滑。\n艏向角 ψ 根据前后 GNSS 天线的相对位置向量计算，以消除 FOG 中观测到的约每 10 分钟 5° 的漂移影响。艏摇角速度 r 由 FOG 直接测量，并使用截止频率 0.2 Hz 的低通滤波器处理。风扰动建模为时间函数；为减小空间依赖，将两台风速仪测得的视风转换为局部真风，再取平均作为环境参数。\n采集的操纵数据包括：",
+    "rect": [
+      306.15899658203125,
+      278.92864990234375,
+      544.281494140625,
+      562.9755249023438
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 8,
+    "block": 30,
+    "kind": "block",
+    "size": 9.6,
+    "source": "– Berthing maneuver: These were included to cover com-\nplexmaneuveringmotiondataforberthingandunberthing\nin the low-speed range, which are difﬁcult to obtain in\nstandard turning and zigzag tests.\n– Turning test and zigzag test: These were selected as the\nbaseline data for verifying model accuracy, because they\nare standard maneuvers widely used to evaluate a ship’s\nturning ability, course-keeping ability, and yaw-checking\nperformance\n– Random maneuver: These inputs were introduced to efﬁ-\nciently enhance the model’s generalization performance",
+    "text": "– 靠泊操纵：覆盖低速靠泊与离泊中的复杂运动，这类数据难以由标准回转和 Z 形试验获得。\n– 回转与 Z 形试验：作为模型精度验证的基准数据，因为它们是评价回转能力、航向保持能力及止艏性能的标准试验。\n– 随机操纵：通过增加数据多样性，有效提高模型泛化能力，",
+    "rect": [
+      311.1363525390625,
+      581.7052612304688,
+      546.83251953125,
+      716.2033081054688
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 9,
+    "block": 1,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Table 3 Control conditions for the rudder angle and the propeller rota-\ntion number in each maneuvering test",
+    "text": "表 3　各操纵试验的舵角和螺旋桨转速条件",
+    "rect": [
+      51.035980224609375,
+      59.50326919555664,
+      289.1321716308594,
+      78.02912139892578
+    ],
+    "scale": 1.0,
+    "effective_size": 8.468199729919434
+  },
+  {
+    "page": 9,
+    "block": 2,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Test type",
+    "text": "试验类型",
+    "rect": [
+      51.0359992980957,
+      85.21595001220703,
+      81.72474670410156,
+      95.68415069580078
+    ],
+    "scale": 0.9024676850763806,
+    "effective_size": 7.219741480611045
+  },
+  {
+    "page": 9,
+    "block": 2,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Rudder angle",
+    "text": "舵角",
+    "rect": [
+      131.54147338867188,
+      85.21595001220703,
+      176.93014526367188,
+      95.68415069580078
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 9,
+    "block": 2,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Propeller rotation number",
+    "text": "螺旋桨转速",
+    "rect": [
+      201.6547393798828,
+      85.21595001220703,
+      289.128662109375,
+      95.68415069580078
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 9,
+    "block": 3,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Turning test",
+    "text": "回转试验",
+    "rect": [
+      51.0359992980957,
+      114.10596466064453,
+      91.82984924316406,
+      124.57416534423828
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 9,
+    "block": 4,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Zigzag test",
+    "text": "Z 形试验",
+    "rect": [
+      51.036865234375,
+      127.05725860595703,
+      88.43328094482422,
+      137.5254669189453
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 9,
+    "block": 5,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Random maneuver",
+    "text": "随机操纵",
+    "rect": [
+      51.03772735595703,
+      140.00856018066406,
+      115.1013412475586,
+      150.4767608642578
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 9,
+    "block": 6,
+    "kind": "block",
+    "size": 9.6,
+    "source": "by ensuring data diversity. Speciﬁcally, they encompass\ndiverse motion states independent of speciﬁc patterns—\nsuch as astern motion and propeller reversal—which are\nnot fully covered by standard Turning and Zigzag tests.\nAs demonstrated in the previous studies [45, 46], learning\nfrom such randomized inputs is an effective approach to\nachieving robust estimation even with a limited amount\nof data.",
+    "text": "具体包括不受特定模式限制的多种运动状态，例如倒航和螺旋桨反转，这些状态未被标准回转与 Z 形试验完整覆盖。已有研究 [45, 46] 表明，利用这类随机输入学习，有助于在数据有限时仍实现稳健估计。",
+    "rect": [
+      65.98402404785156,
+      178.83253479003906,
+      289.1661071777344,
+      275.9708557128906
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 9,
+    "block": 7,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Table 3 summarizes the rudder angle and propeller rotation\nnumber settings for each maneuvering test. We obtained all\ndata at 10 Hz and downsampled to 1 Hz for the experiment.\nThe detailed measurement procedures and equipment con-\nﬁguration follow those described in [23, 29].",
+    "text": "表 3 汇总各操纵试验的舵角及螺旋桨转速设置。所有数据以 10 Hz 采集，试验分析时降采样至 1 Hz。详细测量流程及设备配置遵循文献 [23, 29]。",
+    "rect": [
+      51.0351448059082,
+      290.9834899902344,
+      289.1453552246094,
+      350.75311279296875
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 9,
+    "block": 8,
+    "kind": "block",
+    "size": 10.958900451660156,
+    "source": "4.2 Datasets and comparison models",
+    "text": "4.2　数据集与对比模型",
+    "rect": [
+      51.0359992980957,
+      364.37957763671875,
+      289.15,
+      377.3384704589844
+    ],
+    "scale": 0.8495575221238937,
+    "effective_size": 9.310216312914822
+  },
+  {
+    "page": 9,
+    "block": 9,
+    "kind": "block",
+    "size": 9.6,
+    "source": "In this paper, we refer to a Turning test with a rudder deﬂec-\ntion of δ◦as the “Turning δ◦Test”, and a Zigzag test with a\nrudder deﬂection of δ◦/ and a heading change of ψ◦as the\n“Zigzag δ◦/ψ◦Test”. The datasets used in this study are clas-\nsiﬁed into two types based on their characteristics, as shown\nin Table 4:",
+    "text": "本文将舵偏角为 δ° 的回转试验称为“δ° 回转试验”，将舵偏角为 δ°、艏向变化量为 ψ° 的 Z 形试验称为“δ°/ψ° Z 形试验”。根据特性，将数据集分为表 4 所示的两类：",
+    "rect": [
+      51.0359992980957,
+      390.674560546875,
+      289.1500244140625,
+      462.899658203125
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 9,
+    "block": 10,
+    "kind": "block",
+    "size": 9.6,
+    "source": "– D1: Composed of scenarios with relatively limited con-\ntrol conditions, intended for model accuracy validation\nwithin a narrow distribution range.\n– D2: Includes all data from D1 and additionally incorpo-\nrates random maneuver data (including scenarios with\nreverse motion and propeller reversal) to expose the\nmodel to a wider, more diverse set of motion patterns and\nthus validate the maneuvering model’s accuracy over a\nbroader domain.",
+    "text": "– D₁：由控制条件相对有限的场景组成，用于检验模型在较窄分布范围内的精度。\n– D₂：包含 D₁ 的全部数据，另加入随机操纵数据，其中包括倒航与螺旋桨反转，使模型接触更广泛、多样的运动模式，从而验证其在更大范围内的精度。",
+    "rect": [
+      56.022403717041016,
+      479.92755126953125,
+      289.1587829589844,
+      589.5122680664062
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 9,
+    "block": 11,
+    "kind": "block",
+    "size": 9.6,
+    "source": "We applied the multi-step sampling method to augment the\ntraining data, by sliding a 5-s window through each time-\nseriesin2-sincrements.Thisapproachincreasesthediversity\nof training samples extracted from the limited dataset.\nFor comparison of performance, the following three types\nof models were used:",
+    "text": "采用多步采样扩充训练数据：在每条时间序列上以 2 s 步距滑动 5 s 窗口，以增加有限数据中提取的训练样本多样性。\n为比较性能，使用以下三种模型：",
+    "rect": [
+      51.036808013916016,
+      606.5403442382812,
+      289.1270446777344,
+      678.7661743164062
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 9,
+    "block": 12,
+    "kind": "block",
+    "size": 9.6,
+    "source": "– MMG-only model: a traditional physics-based MMG\nmodel. Forces and moments are calculated from the con-",
+    "text": "– 纯 MMG 模型：传统物理模型，采用理论公式计算",
+    "rect": [
+      56.02309036254883,
+      693.677978515625,
+      289.1487731933594,
+      716.1976928710938
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 9,
+    "block": 13,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Table 4 Time durations [s] of each test type in the datasets",
+    "text": "表 4　各数据集中不同试验类型的持续时间 [s]",
+    "rect": [
+      306.15899658203125,
+      59.00308609008789,
+      506.4132995605469,
+      69.56610870361328
+    ],
+    "scale": 0.8792215226101888,
+    "effective_size": 7.445423460306954
+  },
+  {
+    "page": 9,
+    "block": 14,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Berthing",
+    "text": "靠泊",
+    "rect": [
+      335.364013671875,
+      75.25293731689453,
+      364.9967346191406,
+      85.72113800048828
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 9,
+    "block": 14,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Turning Test",
+    "text": "回转试验",
+    "rect": [
+      388.8516540527344,
+      75.25293731689453,
+      431.8590393066406,
+      85.72113800048828
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 9,
+    "block": 14,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Zigzag Test",
+    "text": "Z 形试验",
+    "rect": [
+      451.14111328125,
+      75.25293731689453,
+      490.76458740234375,
+      85.72113800048828
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 9,
+    "block": 14,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Random",
+    "text": "随机",
+    "rect": [
+      510.0466613769531,
+      75.25293731689453,
+      538.7412109375,
+      85.72113800048828
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 9,
+    "block": 14,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Maneuver",
+    "text": "操纵",
+    "rect": [
+      335.364013671875,
+      85.21576690673828,
+      369.553466796875,
+      95.68396759033203
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 9,
+    "block": 14,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Maneuver",
+    "text": "操纵",
+    "rect": [
+      510.05780029296875,
+      85.21576690673828,
+      544.247314453125,
+      95.68396759033203
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 9,
+    "block": 17,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Table 5 Maneuvering tests and their time durations used for test data",
+    "text": "表 5　测试数据所用操纵试验及其持续时间",
+    "rect": [
+      306.15899658203125,
+      149.23709106445312,
+      541.4141845703125,
+      159.8001251220703
+    ],
+    "scale": 0.8792215226101888,
+    "effective_size": 7.445423460306954
+  },
+  {
+    "page": 9,
+    "block": 18,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Test type",
+    "text": "试验类型",
+    "rect": [
+      306.15899658203125,
+      165.48695373535156,
+      336.8384094238281,
+      175.9551544189453
+    ],
+    "scale": 0.9019377568995889,
+    "effective_size": 7.215502055196711
+  },
+  {
+    "page": 9,
+    "block": 18,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Duration [s]",
+    "text": "时长 [s]",
+    "rect": [
+      503.11492919921875,
+      165.48695373535156,
+      544.263671875,
+      175.9551544189453
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 9,
+    "block": 19,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Berthing Maneuver",
+    "text": "靠泊操纵",
+    "rect": [
+      306.15899658203125,
+      184.41395568847656,
+      372.0863952636719,
+      194.8821563720703
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 9,
+    "block": 20,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Turning 20◦Test",
+    "text": "20° 回转试验",
+    "rect": [
+      306.15899658203125,
+      197.3649444580078,
+      363.46466064453125,
+      207.8334503173828
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 9,
+    "block": 21,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Turning 35◦Test",
+    "text": "35° 回转试验",
+    "rect": [
+      306.15948486328125,
+      210.31593322753906,
+      363.46466064453125,
+      220.78443908691406
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 9,
+    "block": 22,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Zigzag 20◦/20◦Test",
+    "text": "20°/20° Z 形试验",
+    "rect": [
+      306.15948486328125,
+      223.2669219970703,
+      374.61566162109375,
+      233.7354278564453
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 9,
+    "block": 23,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Zigzag 30◦/30◦Test",
+    "text": "30°/30° Z 形试验",
+    "rect": [
+      306.1595458984375,
+      236.2179718017578,
+      374.61566162109375,
+      246.68641662597656
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 9,
+    "block": 24,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Random Maneuver",
+    "text": "随机操纵",
+    "rect": [
+      306.1595458984375,
+      249.1692657470703,
+      371.1630554199219,
+      259.637451171875
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 9,
+    "block": 25,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Total",
+    "text": "总计",
+    "rect": [
+      306.1595458984375,
+      262.12054443359375,
+      323.3542175292969,
+      272.5887451171875
+    ],
+    "scale": 0.9552238805970149,
+    "effective_size": 7.641791044776119
+  },
+  {
+    "page": 9,
+    "block": 26,
+    "kind": "block",
+    "size": 9.6,
+    "source": "tributions of the hull, rudder, propeller, and wind using\ntheoretical formulas.\n– NN-only model: a fully data-driven model consisting\nsolely of an FNN. Forces and moments are approximated\nby the FNN.\n– Hybrid model: the proposed MMG+FNN hybrid. It\ncombines the MMG model’s output FMMG with an addi-\ntional FNN-generated force/moment term FNN, thereby\ncapturing complex nonlinear motions.",
+    "text": "船体、舵、螺旋桨与风的力和力矩贡献。\n– 纯 NN 模型：仅由 FNN 构成的完全数据驱动模型，使用 FNN 逼近力和力矩。\n– 混合模型：本文提出的 MMG+FNN 模型，将 MMG 输出 F_MMG 与 FNN 产生的附加力/力矩 F_NN 相加，以描述复杂非线性运动。",
+    "rect": [
+      311.13641357421875,
+      301.6915588378906,
+      544.2794799804688,
+      411.2754211425781
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 9,
+    "block": 27,
+    "kind": "block",
+    "size": 9.6,
+    "source": "For each model, two training datasets (D1 and D2) were\nused. Prediction accuracy was evaluated using the RMSE of\nthe predicted velocity vector ˆν. Six types of maneuvering\ntests were used as test scenarios to evaluate model perfor-\nmance (Table 5).\nThe prediction period was set to 1s per step and pre-\ndictions were made for medium-term (30-s) and long-term\n(100-s) horizons. The medium-term prediction is suitable for\naccuracy comparison with minimal cumulative error, while\nthe long-term prediction highlights the model stability. A\ncomprehensive evaluation was performed using both periods\n[15, 23].",
+    "text": "每种模型分别使用 D₁ 和 D₂ 两组训练数据。以预测速度向量 ν̂ 的 RMSE 评价精度，并采用表 5 中六种操纵试验作为测试场景。\n预测步长为 1 s，分别采用中期（30 s）和长期（100 s）预测时域。中期预测的累积误差较小，适合精度对比；长期预测突出模型稳定性。本文综合两个时域进行评价 [15, 23]。",
+    "rect": [
+      306.1600341796875,
+      427.403564453125,
+      544.2823486328125,
+      574.3578491210938
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 9,
+    "block": 28,
+    "kind": "block",
+    "size": 10.958900451660156,
+    "source": "4.3 Model parameters",
+    "text": "4.3　模型参数",
+    "rect": [
+      306.15899658203125,
+      589.091552734375,
+      544.27,
+      602.0504760742188
+    ],
+    "scale": 0.8495575221238937,
+    "effective_size": 9.310216312914822
+  },
+  {
+    "page": 9,
+    "block": 29,
+    "kind": "block",
+    "size": 9.6,
+    "source": "The details of the FNN model used to construct f NN for\nsimulation experiments are shown in Table 6. The datasetsD1\nand D2 were split into training and validation sets using a 0.7\nratio (70% for training and 30% for validation). The numbers\nof training samples were ND1 = 2330 and ND2 = 4338. The\ntotal number of parameters in the FNN is",
+    "text": "仿真中用于构造 f_NN 的 FNN 配置见表 6。D₁ 和 D₂ 均按 70% 训练、30% 验证划分。训练样本数分别为 N_D₁ = 2330、N_D₂ = 4338。FNN 的总参数数目为：",
+    "rect": [
+      306.15869140625,
+      615.28564453125,
+      544.2807006835938,
+      687.6113891601562
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 10,
+    "block": 1,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Table 6 Conﬁguration of the FNN model used in this study",
+    "text": "表 6　本研究使用的 FNN 配置",
+    "rect": [
+      51.0360107421875,
+      59.00326919555664,
+      253.73252868652344,
+      69.56629180908203
+    ],
+    "scale": 0.8792215226101888,
+    "effective_size": 7.445423460306954
+  },
+  {
+    "page": 10,
+    "block": 2,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Layer",
+    "text": "层",
+    "rect": [
+      51.0359992980957,
+      75.25293731689453,
+      70.78722381591797,
+      85.72113800048828
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 10,
+    "block": 2,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Units",
+    "text": "单元",
+    "rect": [
+      143.72891235351562,
+      75.25293731689453,
+      162.0786590576172,
+      85.72113800048828
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 10,
+    "block": 2,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Activation function",
+    "text": "激活函数",
+    "rect": [
+      223.47650146484375,
+      75.25293731689453,
+      289.1491394042969,
+      85.72113800048828
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 10,
+    "block": 3,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Input",
+    "text": "输入",
+    "rect": [
+      51.0359992980957,
+      94.17993927001953,
+      68.89881896972656,
+      104.64813995361328
+    ],
+    "scale": 0.9922480620155039,
+    "effective_size": 7.937984496124031
+  },
+  {
+    "page": 10,
+    "block": 4,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Hidden 1",
+    "text": "隐藏层 1",
+    "rect": [
+      51.0359992980957,
+      107.13123321533203,
+      82.31159973144531,
+      117.59943389892578
+    ],
+    "scale": 0.9703095388502841,
+    "effective_size": 7.762476310802273
+  },
+  {
+    "page": 10,
+    "block": 5,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Hidden 2",
+    "text": "隐藏层 2",
+    "rect": [
+      51.0359992980957,
+      120.08252716064453,
+      82.31159973144531,
+      130.5507354736328
+    ],
+    "scale": 0.9703095388502841,
+    "effective_size": 7.762476310802273
+  },
+  {
+    "page": 10,
+    "block": 6,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Output",
+    "text": "输出",
+    "rect": [
+      51.0359992980957,
+      133.03382873535156,
+      74.5564193725586,
+      143.5020294189453
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 10,
+    "block": 6,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Linear",
+    "text": "线性",
+    "rect": [
+      223.482421875,
+      133.03382873535156,
+      245.58187866210938,
+      143.5020294189453
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 10,
+    "block": 8,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Accordingly, the parameter-to-sample ratios are P/ND1 ≈\n2.14 and P/ND2 ≈1.15. Since it has been pointed out that,\nfor deep models, the relationship between the number of\nparameters and the generalization error is not necessarily\nmonotonic[47], we did not assess the appropriateness of the\nmodel size based solely on these ratios. Instead, overﬁtting\nwas mitigated by regularization and early stopping based on\nthe validation data[48].\nOther parameters, such as scaling parameters (λν, λF, λL2\netc.), were tuned iteratively to suitable values for each model.",
+    "text": "因此，参数与样本数量之比分别为 P/N_D₁ ≈ 2.14、P/N_D₂ ≈ 1.15。已有研究指出，深度模型的参数数量与泛化误差不一定存在单调关系 [47]，因此本文没有仅依据这些比值判断模型规模是否适当，而是通过正则化及基于验证集的早停减轻过拟合 [48]。\nλ_ν、λ_F、λ_L2 等其他尺度参数，针对各模型迭代调节至适当数值。",
+    "rect": [
+      51.0359992980957,
+      199.4134979248047,
+      289.1619567871094,
+      321.5541687011719
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 10,
+    "block": 9,
+    "kind": "block",
+    "size": 10.958900451660156,
+    "source": "4.4 Simulation results",
+    "text": "4.4　仿真结果",
+    "rect": [
+      51.0359992980957,
+      337.0915832519531,
+      289.15,
+      350.05047607421875
+    ],
+    "scale": 0.8495575221238937,
+    "effective_size": 9.310216312914822
+  },
+  {
+    "page": 10,
+    "block": 10,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Tables 7 and 8 show the RMSE for u (Surge), v (Sway), and\nr (Yaw) components for 30-s and 100-s predictions in each\ntest, categorized by model (MMG, NN, Hybrid) and dataset\n(D1, D2). We use these RMSE values as quantitative metrics\nto evaluate each model’s prediction accuracy.",
+    "text": "表 7、8 按模型（MMG、NN、混合模型）及数据集（D₁、D₂），列出各试验 30 s 和 100 s 预测中 u（纵荡）、v（横荡）及 r（艏摇）分量的 RMSE，用作模型预测精度的定量评价指标。",
+    "rect": [
+      50.82777404785156,
+      363.28564453125,
+      289.1560363769531,
+      423.1554260253906
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 10,
+    "block": 12,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Fig. 3 Absolute error in the rurning 20◦test (30-s prediction)",
+    "text": "图 3　20° 回转试验的绝对误差（30 s 预测）",
+    "rect": [
+      306.15899658203125,
+      308.5821228027344,
+      515.1176147460938,
+      319.1451416015625
+    ],
+    "scale": 0.8792215226101888,
+    "effective_size": 7.445423460306954
+  },
+  {
+    "page": 10,
+    "block": 13,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Additionally, Figs.3 to 5 present box plots of the 30-s\nprediction errors for the Turning 20◦test, Zigzag 30◦/30◦",
+    "text": "此外，图 3–5 分别给出 20° 回转、30°/30° Z 形",
+    "rect": [
+      306.1585693359375,
+      350.9305419921875,
+      544.2576904296875,
+      373.3493957519531
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 10,
+    "block": 14,
+    "kind": "block",
+    "size": 9.6,
+    "source": "test, and Random maneuver. These ﬁgures visually show the\ninterquartile range (IQR), mean, and median of the absolute\nerror (AE) for the velocity vector to compare the error dis-\ntributions among the different models (see Fig. 4).",
+    "text": "及随机操纵试验中 30 s 预测误差的箱线图，展示速度向量绝对误差（AE）的四分位距（IQR）、均值和中位数，用于比较不同模型的误差分布（见图 4）。",
+    "rect": [
+      306.15899658203125,
+      375.83355712890625,
+      544.2803344726562,
+      423.1559143066406
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 10,
+    "block": 15,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Table 7 RMSE [m/s, rad/s] for\nu, v, and r predictions at 30 s for\neach test (by model and dataset)",
+    "text": "表 7　各试验 30 s 时 u、v、r 预测的 RMSE [m/s, rad/s]，按模型和数据集分类",
+    "rect": [
+      51.03514862060547,
+      444.11810302734375,
+      161.572265625,
+      472.6067810058594
+    ],
+    "scale": 0.8370572207084468,
+    "effective_size": 7.088367730330381
+  },
+  {
+    "page": 10,
+    "block": 16,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Test Name",
+    "text": "试验名称",
+    "rect": [
+      178.6020050048828,
+      448.27593994140625,
+      214.91790771484375,
+      458.744140625
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 10,
+    "block": 16,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Model",
+    "text": "模型",
+    "rect": [
+      264.2129821777344,
+      448.27593994140625,
+      286.316650390625,
+      458.744140625
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 10,
+    "block": 17,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Berthing maneuver",
+    "text": "靠泊操纵",
+    "rect": [
+      178.6020050048828,
+      477.1659240722656,
+      243.57847595214844,
+      487.6341247558594
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 10,
+    "block": 19,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Hybrid",
+    "text": "混合",
+    "rect": [
+      264.2189025878906,
+      503.0684509277344,
+      288.1966552734375,
+      513.5366821289062
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 10,
+    "block": 20,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Turning 20◦test",
+    "text": "20° 回转试验",
+    "rect": [
+      178.60202026367188,
+      516.0189208984375,
+      233.67117309570312,
+      526.4879150390625
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 10,
+    "block": 22,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Hybrid",
+    "text": "混合",
+    "rect": [
+      264.218505859375,
+      541.9214477539062,
+      288.1919860839844,
+      552.3896484375
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 10,
+    "block": 23,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Turning 35◦test",
+    "text": "35° 回转试验",
+    "rect": [
+      178.60162353515625,
+      554.8719482421875,
+      233.67117309570312,
+      565.3409423828125
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 10,
+    "block": 25,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Hybrid",
+    "text": "混合",
+    "rect": [
+      264.218505859375,
+      580.7744750976562,
+      288.1919860839844,
+      591.24267578125
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 10,
+    "block": 26,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Zigzag 20◦/20◦test",
+    "text": "20°/20° Z 形试验",
+    "rect": [
+      178.60162353515625,
+      593.7249145507812,
+      244.82217407226562,
+      604.1939086914062
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 10,
+    "block": 28,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Hybrid",
+    "text": "混合",
+    "rect": [
+      264.2185974121094,
+      619.62744140625,
+      288.19207763671875,
+      630.0956420898438
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 10,
+    "block": 29,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Zigzag 30◦/30◦test",
+    "text": "30°/30° Z 形试验",
+    "rect": [
+      178.60171508789062,
+      632.5779418945312,
+      244.82217407226562,
+      643.0469360351562
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 10,
+    "block": 31,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Hybrid",
+    "text": "混合",
+    "rect": [
+      264.2185974121094,
+      658.48046875,
+      288.19207763671875,
+      668.9486694335938
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 10,
+    "block": 32,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Random maneuver",
+    "text": "随机操纵",
+    "rect": [
+      178.60171508789062,
+      671.440185546875,
+      242.646728515625,
+      681.9083862304688
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 10,
+    "block": 34,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Hybrid",
+    "text": "混合",
+    "rect": [
+      264.2185974121094,
+      697.3427124023438,
+      288.19207763671875,
+      707.8109130859375
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 11,
+    "block": 1,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Table 8 RMSE [m/s, rad/s] for\nu, v, r predictions at 100 s for\neach test (by model and dataset)",
+    "text": "表 8　各试验 100 s 时 u、v、r 预测的 RMSE [m/s, rad/s]，按模型和数据集分类",
+    "rect": [
+      51.035972595214844,
+      59.50326919555664,
+      159.92431640625,
+      87.98267364501953
+    ],
+    "scale": 0.8366013071895425,
+    "effective_size": 7.084506963592729
+  },
+  {
+    "page": 11,
+    "block": 2,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Test Name",
+    "text": "试验名称",
+    "rect": [
+      178.6020050048828,
+      63.65186309814453,
+      214.91790771484375,
+      74.12006378173828
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 11,
+    "block": 2,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Model",
+    "text": "模型",
+    "rect": [
+      264.2129821777344,
+      63.65186309814453,
+      286.316650390625,
+      74.12006378173828
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 11,
+    "block": 3,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Berthing maneuver",
+    "text": "靠泊操纵",
+    "rect": [
+      178.6020050048828,
+      92.54181671142578,
+      243.57847595214844,
+      103.01001739501953
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 11,
+    "block": 5,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Hybrid",
+    "text": "混合",
+    "rect": [
+      264.2189025878906,
+      118.44440460205078,
+      288.1966552734375,
+      128.91260528564453
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 11,
+    "block": 6,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Turning 20◦test",
+    "text": "20° 回转试验",
+    "rect": [
+      178.60202026367188,
+      131.3949737548828,
+      233.67117309570312,
+      141.86390686035156
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 11,
+    "block": 8,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Hybrid",
+    "text": "混合",
+    "rect": [
+      264.218505859375,
+      157.2975616455078,
+      288.1919860839844,
+      167.76576232910156
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 11,
+    "block": 9,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Turning 35◦test",
+    "text": "35° 回转试验",
+    "rect": [
+      178.60162353515625,
+      170.24794006347656,
+      233.67117309570312,
+      180.71705627441406
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 11,
+    "block": 11,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Hybrid",
+    "text": "混合",
+    "rect": [
+      264.218505859375,
+      196.15052795410156,
+      288.1919860839844,
+      206.6187286376953
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 11,
+    "block": 12,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Zigzag 20◦/20◦test",
+    "text": "20°/20° Z 形试验",
+    "rect": [
+      178.60162353515625,
+      209.10096740722656,
+      244.82217407226562,
+      219.5700225830078
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 11,
+    "block": 14,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Hybrid",
+    "text": "混合",
+    "rect": [
+      264.2185974121094,
+      235.00355529785156,
+      288.19207763671875,
+      245.4717559814453
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 11,
+    "block": 15,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Zigzag 30◦/30◦test",
+    "text": "30°/30° Z 形试验",
+    "rect": [
+      178.60171508789062,
+      247.9539337158203,
+      244.82217407226562,
+      258.42303466796875
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 11,
+    "block": 17,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Hybrid",
+    "text": "混合",
+    "rect": [
+      264.2185974121094,
+      273.8649597167969,
+      288.19207763671875,
+      284.3331604003906
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 11,
+    "block": 18,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Random maneuver",
+    "text": "随机操纵",
+    "rect": [
+      178.60171508789062,
+      286.81622314453125,
+      242.646728515625,
+      297.284423828125
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 11,
+    "block": 20,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Hybrid",
+    "text": "混合",
+    "rect": [
+      264.2185974121094,
+      312.71875,
+      288.19207763671875,
+      323.18695068359375
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 11,
+    "block": 22,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Fig. 4 Absolute error in the zigzag 30◦/30◦test (30-s prediction)",
+    "text": "图 4　30°/30° Z 形试验的绝对误差（30 s 预测）",
+    "rect": [
+      51.0359992980957,
+      601.6131591796875,
+      271.7126770019531,
+      612.1761474609375
+    ],
+    "scale": 0.8792215226101888,
+    "effective_size": 7.445423460306954
+  },
+  {
+    "page": 11,
+    "block": 23,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Figures7 and 9 show the 100-s prediction results for each\nmodel (MMG, NN, Hybrid), trained using D2. The results\ncorrespond to the Berthing maneuver (0–100s) and Random\nmaneuver (200–300s), and compare the predicted attitude\nvector ˆη and velocity vector ˆν with the observed data. Addi-\ntionally, Figs.6 and 8 show the corresponding actuator states",
+    "text": "图 7、9 给出使用 D₂ 训练的各模型（MMG、NN、混合模型）的 100 s 预测结果，分别对应靠泊操纵（0–100 s）和随机操纵（200–300 s），将预测位姿向量 η̂、速度向量 ν̂ 与观测数据比较。图 6、8 还给出了相应的执行器状态",
+    "rect": [
+      51.03557586669922,
+      643.9615478515625,
+      289.1560974121094,
+      716.1961059570312
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 11,
+    "block": 25,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Fig. 5 Absolute error in the random maneuver (30-s prediction)",
+    "text": "图 5　随机操纵的绝对误差（30 s 预测）",
+    "rect": [
+      306.15899658203125,
+      601.6131591796875,
+      523.2469482421875,
+      612.1761474609375
+    ],
+    "scale": 0.8792215226101888,
+    "effective_size": 7.445423460306954
+  },
+  {
+    "page": 11,
+    "block": 26,
+    "kind": "block",
+    "size": 9.6,
+    "source": "and the relative wind states. Both time intervals involve irreg-\nular and unsteady maneuvers, revealing the characteristics of\neach model and the supportive role of the FNN. These ﬁgures\nare used to observe and evaluate how well each model can\npredict the characteristics of short-term ship motion under\nunsteady actuator states.",
+    "text": "和相对风状态。这两个时段均包含不规则、非定常操纵，展示各模型的特性以及 FNN 的辅助作用。这些图用于观察和评价各模型在非定常执行器状态下对短时船舶运动特征的预测能力。",
+    "rect": [
+      306.15899658203125,
+      643.9615478515625,
+      544.2872924804688,
+      716.1963500976562
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 12,
+    "block": 2,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Fig. 6 Actuator state and relative wind state in the Zigzag 30◦/30◦test\n(trained with D2: 0–100s)",
+    "text": "图 6　30°/30° Z 形试验的执行器与相对风状态（使用 D₂ 训练；0–100 s）",
+    "rect": [
+      51.0359992980957,
+      250.07809448242188,
+      289.1534118652344,
+      269.3916320800781
+    ],
+    "scale": 0.8677966101694915,
+    "effective_size": 7.348675019862288
+  },
+  {
+    "page": 12,
+    "block": 4,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Fig. 7 Time variation of the attitude vector and velocity vector in the\nZigzag 30◦/30◦test (trained with D2: 0–100s)",
+    "text": "图 7　30°/30° Z 形试验的位姿、速度向量随时间变化（使用 D₂ 训练；0–100 s）",
+    "rect": [
+      51.03599548339844,
+      581.4491577148438,
+      289.1109619140625,
+      600.7625732421875
+    ],
+    "scale": 0.8388858547241944,
+    "effective_size": 7.103852968408656
+  },
+  {
+    "page": 12,
+    "block": 5,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Figures10 to 12 show the comparison results between the\npredicted trajectories and the observed trajectories for each\nmodel (MMG, NN, Hybrid) trained by D2. The evaluation\nincludes the Turning 20◦test, the Zigzag 30◦/30◦test, and the\nRandom maneuver. These tests are used to visualize the spa-\ntial prediction performance for each motion and to compare\nthe differences between models.",
+    "text": "图 10–12 比较各模型（MMG、NN、混合模型）经 D₂ 训练后的预测与实测轨迹，涵盖 20° 回转、30°/30° Z 形及随机操纵试验。通过这些试验展示各类运动的空间预测性能，并比较模型之间的差异。",
+    "rect": [
+      51.03558349609375,
+      631.5145874023438,
+      289.150634765625,
+      716.1958618164062
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 12,
+    "block": 7,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Fig. 8 Actuator state and relative wind state in the Random maneuver\n(trained with D2: 500–600s)",
+    "text": "图 8　随机操纵的执行器与相对风状态（使用 D₂ 训练；500–600 s）",
+    "rect": [
+      306.15899658203125,
+      251.07699584960938,
+      544.2542724609375,
+      270.3906555175781
+    ],
+    "scale": 0.9337386018237082,
+    "effective_size": 7.907084975778875
+  },
+  {
+    "page": 12,
+    "block": 9,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Fig. 9 Time variation of the attitude vector and velocity vector in the\nRandom maneuver (trained with D2: 500–600s)",
+    "text": "图 9　随机操纵的位姿、速度向量随时间变化（使用 D₂ 训练；500–600 s）",
+    "rect": [
+      306.15899658203125,
+      575.3921508789062,
+      544.2637939453125,
+      594.70556640625
+    ],
+    "scale": 0.8490878938640133,
+    "effective_size": 7.190245873497098
+  },
+  {
+    "page": 12,
+    "block": 10,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Figures13 to 16 show the results of OOD detection based\non kNN distance in the Hybrid model for the 30-s predic-\ntions. The horizontal axis represents the time steps (seconds),\nand the vertical axis represents the kNN distance (k = 10).\nThe blue line indicates the kNN distance at each time step,\nthe green dashed line shows the predeﬁned detection thresh-\nold, and the red shaded area represents the periods identiﬁed\nas OOD input. Figures13 and 14 show the behavior when",
+    "text": "图 13–16 给出混合模型进行 30 s 预测时基于 kNN 距离的 OOD 检测结果。横轴为时间步（秒），纵轴为 kNN 距离（k = 10）。蓝线表示各时刻的距离，绿色虚线为预设阈值，红色阴影区表示判为 OOD 输入的时段。图 13、14 展示",
+    "rect": [
+      306.1595153808594,
+      619.0584716796875,
+      544.2777709960938,
+      716.19677734375
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 13,
+    "block": 2,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Fig. 10 Trajectory prediction results for each model in the Turning 20◦",
+    "text": "图 10　各模型在 20° 回转试验中的轨迹预测结果",
+    "rect": [
+      51.0359992980957,
+      243.57510375976562,
+      288.6408996582031,
+      254.1381378173828
+    ],
+    "scale": 0.8792215226101888,
+    "effective_size": 7.445423460306954
+  },
+  {
+    "page": 13,
+    "block": 3,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "test (trained with D2)",
+    "text": "（使用 D₂ 训练）",
+    "rect": [
+      51.0359992980957,
+      253.63294982910156,
+      123.28190612792969,
+      264.8886413574219
+    ],
+    "scale": 0.9371568029286149,
+    "effective_size": 7.936030985452256
+  },
+  {
+    "page": 13,
+    "block": 5,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Fig. 11 Trajectory prediction results for each model in the Zigzag\n30◦/30◦test (trained with D2)",
+    "text": "图 11　各模型在 30°/30° Z 形试验中的轨迹预测结果（使用 D₂ 训练）",
+    "rect": [
+      51.0359992980957,
+      465.34912109375,
+      289.1423645019531,
+      484.66265869140625
+    ],
+    "scale": 0.9148302561048242,
+    "effective_size": 7.746965327668998
+  },
+  {
+    "page": 13,
+    "block": 6,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Turning 20◦test data are used, showing output results for\nmodels trained with D1 (which includes many Turning tests\nbut excludes Random maneuver data) and D2 (an extended\ndataset including Random maneuver). In contrast, Figs.15\nand 16 show the behavior when Random maneuver data are\nused, where D1 represents the untrained state, and D2 repre-\nsents the trained state. In each ﬁgure, you can compare how\nthe inclusion of training data affects the kNN distance and\nthe OOD detection behavior. These results visually conﬁrm\nthe effectiveness of the OOD detection mechanism using the\nkNN distance to distinguish between data inside and outside\nthe input state distribution. They also allow for a detailed\nevaluation of the detection system’s behavior and overall per-\nformance.\nFigures17 and 19 show the time variations of the ﬂuid\nforces/moments in the Hybrid model, trained using D2, for\nthe predictions of 100 s of the Turning 20◦test and Zigzag",
+    "text": "输入 20° 回转数据时的行为，分别对应使用 D₁（含大量回转试验、不含随机操纵）与 D₂（加入随机操纵的扩展数据集）训练的模型。相比之下，图 15、16 展示输入随机操纵数据时的行为；D₁ 对应未训练过该类操纵，D₂ 对应已训练过该类操纵。各图可用于比较纳入相应训练数据后，kNN 距离及 OOD 检测行为的变化。这些结果直观展示了 kNN 检测机制区分输入状态分布内外数据的有效性，也便于细致评价检测系统的行为与总体表现。\n图 17、19 给出使用 D₂ 训练的混合模型在 20° 回转和",
+    "rect": [
+      51.0359992980957,
+      506.98150634765625,
+      289.16253662109375,
+      716.1953735351562
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 13,
+    "block": 8,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Fig. 12 Trajectory prediction results for each model in the Random\nmaneuver (trained with D2)",
+    "text": "图 12　各模型在随机操纵中的轨迹预测结果（使用 D₂ 训练）",
+    "rect": [
+      306.15899658203125,
+      243.07614135742188,
+      544.2610473632812,
+      262.3896789550781
+    ],
+    "scale": 1.0,
+    "effective_size": 8.468199729919434
+  },
+  {
+    "page": 13,
+    "block": 10,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Fig. 13 kNN distance and OOD detection for the Turning 20◦test\n(trained with D1)",
+    "text": "图 13　20° 回转试验的 kNN 距离与 OOD 检测（使用 D₁ 训练）",
+    "rect": [
+      306.15899658203125,
+      396.985107421875,
+      544.2764282226562,
+      416.29864501953125
+    ],
+    "scale": 1.0,
+    "effective_size": 8.468199729919434
+  },
+  {
+    "page": 13,
+    "block": 12,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Fig. 14 kNN distance and OOD detection for the Turning 20◦test\n(trained with D2)",
+    "text": "图 14　20° 回转试验的 kNN 距离与 OOD 检测（使用 D₂ 训练）",
+    "rect": [
+      306.15899658203125,
+      550.8941650390625,
+      544.2764282226562,
+      570.2077026367188
+    ],
+    "scale": 1.0,
+    "effective_size": 8.468199729919434
+  },
+  {
+    "page": 13,
+    "block": 13,
+    "kind": "block",
+    "size": 9.6,
+    "source": "30◦/30◦test. These ﬁgures show the time-series of the com-\nponents FMMG fromtheMMGmodelandthecomplementary\nFNN module FNN. Subscripts H, P, R, A, NN represent Hull,\nPropeller, Rudder, Air, and FNN, respectively. Figures18 and\n20 separately display the components FMMG, FNN, and their\ncombined term FMMG + FNN. These ﬁgures allow for visu-\nalizing the contributions of each module and their correction\nrelationships. They also illustrate how the FNN complements\nthe MMG model and how the interaction between the phys-\nical and data-driven model evolves over time.",
+    "text": "30°/30° Z 形试验中，100 s 预测的流体力/力矩时间变化，分别展示 MMG 分量 F_MMG 和 FNN 补偿分量 F_NN。下标 H、P、R、A、NN 分别代表船体、螺旋桨、舵、空气和 FNN。图 18、20 单独给出 F_MMG、F_NN 及其合成项 F_MMG + F_NN，从而展示各模块贡献及修正关系，以及 FNN 如何补偿 MMG、物理与数据驱动部分的相互作用如何随时间演变。",
+    "rect": [
+      306.158935546875,
+      594.1555786132812,
+      544.2793579101562,
+      716.1961059570312
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 14,
+    "block": 2,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Fig. 15 kNN distance and OOD detection for the Random maneuver\n(trained with D1)",
+    "text": "图 15　随机操纵的 kNN 距离与 OOD 检测（使用 D₁ 训练）",
+    "rect": [
+      51.03599548339844,
+      178.07809448242188,
+      289.13031005859375,
+      197.3916473388672
+    ],
+    "scale": 1.0,
+    "effective_size": 8.468199729919434
+  },
+  {
+    "page": 14,
+    "block": 4,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Fig. 16 kNN distance and OOD detection for the Random maneuver\n(trained with D2)",
+    "text": "图 16　随机操纵的 kNN 距离与 OOD 检测（使用 D₂ 训练）",
+    "rect": [
+      51.03599548339844,
+      333.4901123046875,
+      289.13031005859375,
+      352.80364990234375
+    ],
+    "scale": 1.0,
+    "effective_size": 8.468199729919434
+  },
+  {
+    "page": 14,
+    "block": 5,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Figure21 shows a scatter plot of the relationship between\nthe absolute value of FNN and velocity prediction errors in\nthe Hybrid model trained with D2. This demonstrates the\neffectiveness of the FNN as a corrective component within\nthe model.",
+    "text": "图 21 给出使用 D₂ 训练的混合模型中，F_NN 的绝对值与速度预测误差关系的散点图，用于展示 FNN 作为修正模块的有效性。",
+    "rect": [
+      51.03557586669922,
+      377.2645568847656,
+      289.1659851074219,
+      437.0336608886719
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 14,
+    "block": 6,
+    "kind": "block",
+    "size": 11.5,
+    "source": "5 Discussion",
+    "text": "5　讨论",
+    "rect": [
+      51.0359992980957,
+      467.4806213378906,
+      289.15,
+      481.4356994628906
+    ],
+    "scale": 0.8747152619589976,
+    "effective_size": 10.059225512528473
+  },
+  {
+    "page": 14,
+    "block": 7,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Based on the results of numerical experiments, this section\ndiscusses the advantages of the proposed MMG+FNN hybrid\nmodel over the MMG-only model and the NN-only model.\nSpeciﬁcally, we compare these models in terms of prediction\naccuracy, data dependency, and interpretability.\nAs shown in Tables 7 and 8, the proposed model achieves\nanaverageimprovementofapproximately30–50%inpredic-\ntion accuracy compared to the MMG-only model. The 30-s\nprediction results show a clear improvement in terms of accu-\nracy. This is especially evident in the Turning 20◦test (trained\nwith D2), where the RMSE values for the u, vm, andr compo-\nnents are reduced by 50.3%, 70.0%, and 66.7%, respectively.\nSimilarly, a signiﬁcant reduction in errors was observed in\nthe Turning 35◦test, conﬁrming that the FNN complement\neffectively corrects the MMG model. Furthermore, from the\nerror distribution shown in Figs.3 to 5, compared to the NN-\nonly model, the quartiles and mean are smaller in many cases.\nThis suggests that the Hybrid model, which is based on the",
+    "text": "本节根据数值试验结果，从预测精度、数据依赖和可解释性三个方面，讨论 MMG+FNN 混合模型相对于纯 MMG 与纯 NN 模型的优势。\n如表 7、8 所示，相比纯 MMG，所提模型的预测精度平均改善约 30%–50%。30 s 预测结果显示明显改善，尤其在使用 D₂ 训练的 20° 回转试验中，u、vₘ、r 分量的 RMSE 分别降低 50.3%、70.0% 和 66.7%。35° 回转试验中也观察到显著误差下降，表明 FNN 能有效补偿 MMG。从图 3–5 的误差分布看，相比纯 NN，混合模型在许多情况下的四分位数和均值更小。这说明以 MMG 为基础的混合模型",
+    "rect": [
+      51.0359992980957,
+      494.5255432128906,
+      289.1654357910156,
+      716.1961059570312
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 14,
+    "block": 9,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Fig. 17 External forces (by module) in the Turning 20◦test (trained\nwith D2)",
+    "text": "图 17　20° 回转试验中按模块分解的外力（使用 D₂ 训练）",
+    "rect": [
+      306.15899658203125,
+      206.07711791992188,
+      544.2677612304688,
+      225.3906707763672
+    ],
+    "scale": 1.0,
+    "effective_size": 8.468199729919434
+  },
+  {
+    "page": 14,
+    "block": 11,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Fig. 18 External forces (by internal model) in the Turning 20◦test\n(trained with D2)",
+    "text": "图 18　20° 回转试验中按内部模型分解的外力（使用 D₂ 训练）",
+    "rect": [
+      306.15899658203125,
+      386.1401062011719,
+      544.2764282226562,
+      405.4536437988281
+    ],
+    "scale": 1.0,
+    "effective_size": 8.468199729919434
+  },
+  {
+    "page": 14,
+    "block": 13,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Fig. 19 External forces (by module) in the Zigzag 30◦/30◦test (trained\nwith D2)",
+    "text": "图 19　30°/30° Z 形试验中按模块分解的外力（使用 D₂ 训练）",
+    "rect": [
+      306.15899658203125,
+      566.1941528320312,
+      544.2679443359375,
+      585.5076904296875
+    ],
+    "scale": 1.0,
+    "effective_size": 8.468199729919434
+  },
+  {
+    "page": 14,
+    "block": 14,
+    "kind": "block",
+    "size": 9.6,
+    "source": "MMG model, can produce more stable predictions with less\nvariation in error.\nThe 100-s prediction results (from Table 8) also conﬁrm\nthat the Hybrid model shows improved prediction accuracy\nin many test conditions compared to the MMG-only model.\nSpeciﬁcally, in tests involving signiﬁcant actuator operations\nsuch as the Turning 20◦and Zigzag 30◦/30◦the Hybrid\nmodel outperforms the NN-only model. This indicates that\nthe Hybrid model remains effective across a broad opera-",
+    "text": "可以产生更稳定的预测，误差波动也更小。\n表 8 的 100 s 预测结果也表明，在许多试验条件下，混合模型的精度优于纯 MMG。特别是在 20° 回转、30°/30° Z 形等执行器动作明显的试验中，混合模型优于纯 NN。这表明混合模型在较广泛运行范围内",
+    "rect": [
+      306.15899658203125,
+      606.6025390625,
+      544.2832641601562,
+      716.1954956054688
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 15,
+    "block": 2,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Fig. 20 External forces (by internal model) in the Zigzag 30◦/30◦test\n(trained with D2)",
+    "text": "图 20　30°/30° Z 形试验中按内部模型分解的外力（使用 D₂ 训练）",
+    "rect": [
+      51.0359992980957,
+      206.07711791992188,
+      289.1534118652344,
+      225.3906707763672
+    ],
+    "scale": 0.9528535980148882,
+    "effective_size": 8.068954581362437
+  },
+  {
+    "page": 15,
+    "block": 4,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Fig. 21 Relationship between |FNN| and absolute prediction errors for\nthe velocity vector (trained with D2)",
+    "text": "图 21　|F_NN| 与速度向量预测绝对误差的关系（使用 D₂ 训练）",
+    "rect": [
+      51.0359992980957,
+      486.13909912109375,
+      289.1441650390625,
+      505.4526672363281
+    ],
+    "scale": 0.989053444945267,
+    "effective_size": 8.375502115361396
+  },
+  {
+    "page": 15,
+    "block": 5,
+    "kind": "block",
+    "size": 9.6,
+    "source": "tional range. Furthermore, Figs.6 to 9 conﬁrm that, even\nunder complex and unsteady actuator operations, the Hybrid\nmodel retains features similar to those of the MMG-only\nmodel while locally correcting predictions using the FNN.\nThis demonstrates the integrated strength of the proposed\nmodel, in which the MMG model provides a physical foun-\ndation and the FNN ﬂexibly applies corrections according to\nthe situation.\nIn Figs.10 to 12, it is clear that the Hybrid model gener-\nally follows the behavior of the MMG-only model, making\nstable predictions without signiﬁcant deviation. Especially in\nthe Zigzag test, the NN-only model shows signiﬁcant devi-\nation due to insufﬁcient training, whereas the hybrid model\nmaintains a trajectory close to the actual motion through rea-\nsonable predictions based on MMG. These ﬁgures visually",
+    "text": "仍然有效。图 6–9 进一步表明，即使执行器动作复杂且非定常，混合模型仍保持与纯 MMG 相似的特征，同时利用 FNN 作局部修正。这展示了所提模型的融合优势：MMG 提供物理基础，FNN 则按具体情况灵活补偿。\n图 10–12 清楚表明，混合模型总体沿随纯 MMG 的运动趋势，预测稳定且没有明显偏离。尤其在 Z 形试验中，纯 NN 因训练不足出现显著偏差，混合模型则依靠 MMG 的合理预测，保持接近实际运动的轨迹。这些图直观地",
+    "rect": [
+      51.0359992980957,
+      531.8845825195312,
+      289.1699523925781,
+      716.1986083984375
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 15,
+    "block": 6,
+    "kind": "block",
+    "size": 9.6,
+    "source": "demonstrate the effective integration of data-independent\nphysical knowledge from the MMG model and appropriate\ncorrections by the FNN in the hybrid model. They also show\nthatthisintegrationmaintainshighstabilityeveninlong-term\npredictions (see Fig. 11).\nIn the proposed model, the OOD detection based on kNN\ndistance introduces a mechanism to switch to the MMG\nmodel in OOD inputs. As a result, as shown in Table 7, for\nthe Random maneuver (trained with D1), while the NN-only\nmodel shows declined accuracy, the Hybrid model maintains\ngood performance. This is because the FNN’s ON/OFF sys-\ntem, based on OOD detection, appropriately switches to the\nonly MMG based prediction, as shown in Fig.15. Addition-\nally, when Random maneuver are included in D2, as seen in\nFig.16, most of the data are judged as being within the in dis-\ntribution, and FNN corrections are utilized. This allows for\neffective correction with minimal data and avoids excessive\ndata dependency compared to the NN-only model.\nIn Figs.17 and 19, the external force in the x direction is\nfound to be strongly negatively correlated with the ﬂuid force\nXH during turnings, with corrections being applied accord-\ningly. Similarly, in the y direction, large ﬂuid forces YH occur\nwhen the rudder angle is switched, and the FNN outputs\nYNN to mitigate their impact. For yaw moments, the correc-\ntions are smaller during turnings, and Fig.17 shows that NNN\nhelps reduce the variation in moments. Focusing on the inter-\nnal models, as shown in Figs.18 and 20, the FNN generally\nfollows the forces/moments FMMG of the MMG model and\ncontributes to accuracy improvement through local correc-\ntions. In the x-direction, there are exceptions where XNN\nnotably exceeds XMMG. These results suggest that while\nthe MMG model cannot fully predict nonlinear maneuvers\nsuch as sharp turnings, the FNN learns these features and\nconﬁdently applies corrections. This correction ultimately\nleads to a reduction in RMSE, supporting the effectiveness\nof the proposed model. Moreover, the structure of the Hybrid\nmodel is highly interpretable, which makes it straightforward\nto analyze each internal module. This ﬂexibility allows for\neasy modiﬁcation and extension of individual components,\nenabling clear evaluation of changes in behavior when a com-\nponent is modiﬁed.\nAs shown in Fig.21, the scatter plot of the relationship\nbetween the absolute values of FNN and prediction errors\nvisually demonstrates that the correction terms effectively\nreduce errors by preventing unnecessary growth of FNN, par-\nticularly in the lower half of the plot.\nSummarizing the results: the proposed hybrid model sig-\nniﬁcantly outperforms the MMG-only model in prediction\naccuracy, and it is more stable (especially in long-term\npredictions) than the NN-only model. At the same time,\nit reduces the dependency on training data and maintains\nhigh interpretability, especially in comparison to previously\nreported hybrid methods. Furthermore, the hybrid model’s",
+    "text": "展示了混合模型如何有效融合 MMG 中不依赖数据的物理知识与 FNN 的适当补偿，同时在长期预测中保持较高稳定性（见图 11）。\n模型通过基于 kNN 距离的 OOD 检测，在分布外输入下切换至 MMG。如表 7 所示，对随机操纵而言，使用 D₁ 训练的纯 NN 精度下降，而混合模型仍保持较好性能。这是因为图 15 中基于 OOD 检测的 FNN 开关机制，能够适时切换为仅由 MMG 预测。当 D₂ 包含随机操纵后，图 16 中大多数数据被判为分布内，并使用 FNN 修正。这使模型能够利用较少数据进行有效补偿，避免像纯 NN 那样过度依赖数据。\n图 17、19 表明，回转时 x 方向的外力修正与船体力 X_H 强负相关，因而起到补偿作用。类似地，舵角切换会产生较大的 Y_H，FNN 输出 Y_NN 以减轻其影响。艏摇力矩方面，回转过程中的修正较小；图 17 显示 N_NN 有助于减少力矩变化。从图 18、20 的内部模型分解可见，FNN 总体沿随 MMG 的力/力矩 F_MMG，并通过局部修正改善精度。不过，x 方向存在 X_NN 明显超过 X_MMG 的情况。这表明，MMG 未能完整预测急回转等非线性运动，而 FNN 学得了这些特征并作出修正，最终降低 RMSE，支持所提方法的有效性。此外，混合结构可解释性较高，易于分析各内部模块，也便于分别修改或扩展组件，并清楚评价组件变化对行为的影响。\n图 21 中 F_NN 绝对值与预测误差的散点关系，直观表明修正项通过避免 F_NN 不必要地增大而有效减小误差，这在图的下半部分尤其明显。\n综合上述结果，混合模型的预测精度显著优于纯 MMG，稳定性也优于纯 NN，特别是在长期预测中。同时，它降低了训练数据依赖，并保持较高可解释性，相比既有混合方法尤其如此。此外，混合模型的",
+    "rect": [
+      306.15826416015625,
+      58.46382141113281,
+      544.287841796875,
+      715.9990844726562
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 16,
+    "block": 1,
+    "kind": "block",
+    "size": 9.6,
+    "source": "computation time is lower than that of sequence-dependent\narchitectures like RNNs, and the kNN-based OOD detec-\ntion is computationally lightweight. These factors make our\napproach suitable for real-time applications.\nAs a future prospect, the adoption of time-series models\n(e.g., RNN, LSTM, or Transformer) instead of the FNN could\nimprove performance by capturing temporal dependencies.\nAdditionally, introducing water depth and the distance to\nthe quay as inputs would help compensate for unmod-\neled dynamics in the MMG framework. Nevertheless, these\nextensions necessitate a substantially larger dataset than is\ncurrently available, making their immediate implementation\ndifﬁcult.",
+    "text": "计算时间低于 RNN 等依赖序列的网络结构，基于 kNN 的 OOD 检测也较轻量，因此适合实时应用。\n未来可使用 RNN、LSTM 或 Transformer 等时序模型替代 FNN，以捕捉时间依赖并提高性能。将水深和距码头距离作为输入，也有助于补偿 MMG 中未建模的动力学。不过，这些扩展需要远多于现有规模的数据集，因此目前难以立即实现。",
+    "rect": [
+      51.0359992980957,
+      58.45753479003906,
+      289.17095947265625,
+      217.86807250976562
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 16,
+    "block": 2,
+    "kind": "block",
+    "size": 11.5,
+    "source": "6 Conclusion",
+    "text": "6　结论",
+    "rect": [
+      51.0359992980957,
+      243.3175811767578,
+      289.15,
+      257.27268981933594
+    ],
+    "scale": 0.8747152619589976,
+    "effective_size": 10.059225512528473
+  },
+  {
+    "page": 16,
+    "block": 3,
+    "kind": "block",
+    "size": 9.6,
+    "source": "In this study, we proposed a hybrid maneuvering model that\nintegrates the MMG model with a force/moment-level FNN\nmodule, incorporating output constraints. The goal was to\nachieve a maneuvering model with high prediction accuracy\nincluding low data dependence and maintaining the inter-\npretability of the MMG model.\nWe speciﬁcally designed the hybrid model to maintain\nthe MMG model’s modular structure, through the addi-\ntion of complementary FNN module to account for those\nforce/moment contributions that the MMG formulation can-\nnot fully capture. This design keeps the model highly\ninterpretable, as each module’s role is clear and it is easy\nto understand the contribution of each module to the over-\nall prediction. In addition, to prevent the FNN output from\nbecoming dominant and correcting the motion by ignoring\nthe MMG model’s output, a conditional regularization term\nbased on the MMG output is introduced during the FNN\nlearning process. This reﬂects the design philosophy that\nthe MMG model serves as the main predictor, and correc-\ntions are preferentially performed only within the range of\nthe predicted error. Furthermore, the signiﬁcant deterioration\nof predictability for out-of-distribution data, often seen in\nconventional models, is suppressed by OOD detection using\nkNN distance.\nNumerical experiments conﬁrmed that the hybrid model\nimproves predictive accuracy substantially: in middle-term\n(30-s) predictions, it reduced RMSE by roughly 30–50%\nrelative to the MMG-only model, and in highly nonlinear\nscenarios, it achieved error reductions up to about 70%.\nThe hybrid model also maintained stable performance over\nlong-term predictions (100 s), whereas the NN-only model’s\naccuracy degraded in such cases. Particularly, in tests involv-\ning strong nonlinear maneuvering motions, such as the\nTurning test and Random maneuver, an RMSE reduction of\nup to 70% was achieved. Overall, the proposed approach suc-\ncessfully leverages the strengths of both the physical model",
+    "text": "本研究提出一种带输出约束、在力/力矩层融合 MMG 与 FNN 的操纵运动混合模型，旨在提高预测精度、降低数据依赖，并保持 MMG 的可解释性。\n设计中特别保留了 MMG 的模块化结构，通过附加补偿性 FNN 模块，描述 MMG 公式未能完整捕捉的力/力矩贡献。各模块作用明确，容易理解其对整体预测的贡献，因此保持了较高可解释性。为避免 FNN 主导运动修正而忽略 MMG 输出，训练时还引入基于 MMG 输出的条件正则项，体现“MMG 为主预测器，优先在预期误差范围内进行修正”的设计思想。此外，利用 kNN 距离进行 OOD 检测，抑制传统模型面对分布外数据时常出现的预测性能严重退化。\n数值试验确认，混合模型明显提高预测精度：在中期（30 s）预测中，相对纯 MMG，RMSE 降低约 30%–50%；强非线性场景中的降幅最高约 70%。在长期（100 s）预测中，混合模型也保持稳定表现，而纯 NN 在此类条件下精度下降。特别是在回转和随机操纵等强非线性运动试验中，RMSE 最大降幅达 70%。总体而言，该方法成功发挥物理模型",
+    "rect": [
+      51.0359992980957,
+      270.362548828125,
+      289.16900634765625,
+      716.2037353515625
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 16,
+    "block": 4,
+    "kind": "block",
+    "size": 9.6,
+    "source": "and data-driven model, resulting in a maneuvering model\nthat offers improved accuracy, reduced data dependency, and\nmaintained high interpretability.\nBased on these ﬁndings, this study presents an effective\napproach for the design of maneuvering models that integrate\nthe advantages of physical models and data-driven models.\nIn the future, the model is expected to be applied to real-\ntime autonomous navigation support systems, providing a\ntechnical foundation for its practical implementation.",
+    "text": "与数据驱动模型各自的优势，得到精度更高、数据依赖更低且保持良好可解释性的操纵模型。\n这些结果为融合物理和数据驱动优势的操纵模型设计提供了有效方法。未来，该模型有望应用于实时自主航行辅助系统，为实际部署提供技术基础。",
+    "rect": [
+      306.15826416015625,
+      58.46894836425781,
+      544.28662109375,
+      168.06350708007812
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 16,
+    "block": 5,
+    "kind": "block",
+    "size": 11.5,
+    "source": "A Appendix",
+    "text": "A　附录",
+    "rect": [
+      306.15899658203125,
+      193.6914825439453,
+      544.27,
+      207.64659118652344
+    ],
+    "scale": 0.8747152619589976,
+    "effective_size": 10.059225512528473
+  },
+  {
+    "page": 16,
+    "block": 6,
+    "kind": "block",
+    "size": 10.958900451660156,
+    "source": "A.1 Structure of the MMG model",
+    "text": "A.1　MMG 模型结构",
+    "rect": [
+      306.15899658203125,
+      219.3535919189453,
+      544.27,
+      232.3125
+    ],
+    "scale": 0.8495575221238937,
+    "effective_size": 9.310216312914822
+  },
+  {
+    "page": 16,
+    "block": 7,
+    "kind": "block",
+    "size": 9.6,
+    "source": "In this study, the MMG model is adopted as the physical\nmodel. The MMG model mathematically represents ship\nmaneuvering motions by modularizing dynamic elements,\nsuch as the hull, propeller, and rudder, considering the ﬂuid\nforces acting on each [4]. Since the physical contributions of\neach component are clearly separated, this model is easy to\nanalyze and extend, and has been utilized in many studies\naimed at evaluating ship design and maneuvering perfor-\nmance. In this study, the model is constructed based on the\nMMG model used by Miyauchi et al. (2021) [29], which\nincorporates wind conditions and propeller reverse rota-\ntion [49] into the standard MMG model [4].",
+    "text": "本文采用 MMG 作为物理模型。MMG 将船体、螺旋桨和舵等动力组成部分模块化，并考虑各自的流体力，从而数学描述船舶操纵运动 [4]。由于各部件物理贡献清晰分离，模型易于分析和扩展，因此广泛用于船舶设计与操纵性能评价。本文以 Miyauchi 等（2021）[29] 的 MMG 为基础，在标准模型 [4] 中加入风况及螺旋桨反转 [49]。",
+    "rect": [
+      306.15899658203125,
+      245.64857482910156,
+      544.2730102539062,
+      392.6028747558594
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 16,
+    "block": 8,
+    "kind": "block",
+    "size": 10.958900451660156,
+    "source": "A.2 Fluid forces and moments acting on hull",
+    "text": "A.2　作用于船体的流体力和力矩",
+    "rect": [
+      306.15899658203125,
+      406.5445861816406,
+      544.27,
+      419.50347900390625
+    ],
+    "scale": 0.8495575221238937,
+    "effective_size": 9.310216312914822
+  },
+  {
+    "page": 16,
+    "block": 9,
+    "kind": "block",
+    "size": 9.6,
+    "source": "The ﬂuid force terms acting on the hull (XH, YH, NH) are\ncalculated based on Yoshimura’s estimation model [50] as\nfollows:",
+    "text": "船体流体力项 X_H、Y_H、N_H 根据 Yoshimura 的估算模型 [50] 计算如下：",
+    "rect": [
+      306.15899658203125,
+      432.7296447753906,
+      544.2683715820312,
+      467.70562744140625
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 16,
+    "block": 32,
+    "kind": "block",
+    "size": 9.6,
+    "source": "where ρ is the water density, Lpp is the length between per-\npendiculars, d is the draft, X′\n0(F) and X′\n0(A) are the resistance\ncoefﬁcients during forward and backward motion, CD is the\ncross-ﬂow drag coefﬁcient, CrY and Cr N are correction coef-",
+    "text": "其中 ρ 为水密度，L_pp 为垂线间长，d 为吃水，X′₀(F)、X′₀(A) 为前进和后退时的阻力系数，C_D 为横流阻力系数，C_rY、C_rN 分别为力和艏摇力矩的修正",
+    "rect": [
+      306.159423828125,
+      668.772216796875,
+      544.2700805664062,
+      717.6891479492188
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 17,
+    "block": 1,
+    "kind": "block",
+    "size": 9.6,
+    "source": "ﬁcients for force and yaw moment, and X′\n0(F), Y ′\nv, Y ′\nr, N ′\nv, N ′\nr\nrepresent dimensionless hydrodynamic coefﬁcients. In the\nfollowing descriptions, symbols with a prime mark indicate\ndimensionless values.",
+    "text": "系数；X′₀(F)、Y′ᵥ、Y′ᵣ、N′ᵥ、N′ᵣ 表示无量纲水动力系数。以下带撇号的符号均表示无量纲值。",
+    "rect": [
+      51.0359992980957,
+      58.35661697387695,
+      289.1750183105469,
+      105.77969360351562
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 17,
+    "block": 2,
+    "kind": "block",
+    "size": 10.958900451660156,
+    "source": "A.3 Fluid forces and moments due to propeller",
+    "text": "A.3　螺旋桨产生的流体力和力矩",
+    "rect": [
+      51.0359992980957,
+      125.00654602050781,
+      289.15,
+      137.9654541015625
+    ],
+    "scale": 0.8495575221238937,
+    "effective_size": 9.310216312914822
+  },
+  {
+    "page": 17,
+    "block": 3,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Since the standard MMG model [4] assumes only forward\nmotion (u > 0, np > 0), additional sub-models correspond-\ning to the propeller operating conditions are used to calculate\npropeller forces. These are classiﬁed into the following four\nquadrants: 1st quadrant (u ≥0, np > 0), 2nd quadrant\n(u < 0, np > 0), 3rd quadrant (u ≥0, np < 0), and 4th\nquadrant (u < 0, np < 0).\nIn the 1st and 2nd quadrants, the propeller thrust XP is\ncalculated by the standard MMG model as follows:",
+    "text": "标准 MMG [4] 仅假设前进工况（u > 0、nₚ > 0），因此需增加与螺旋桨工况对应的子模型。工况分为四个象限：第一象限 u ≥ 0、nₚ > 0；第二象限 u < 0、nₚ > 0；第三象限 u ≥ 0、nₚ < 0；第四象限 u < 0、nₚ < 0。\n第一、第二象限的螺旋桨推力 X_P 按标准 MMG 计算：",
+    "rect": [
+      51.035987854003906,
+      151.2925567626953,
+      289.1610412597656,
+      260.8854064941406
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 17,
+    "block": 5,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Here, the thrust coefﬁcient KT is expressed as a polyno-\nmial of the advance coefﬁcient Jp = (1 −wp)u/(npDp).\nThe effective propeller wake fraction wp is calculated as fol-\nlows [51]:",
+    "text": "推力系数 K_T 表示为进速系数 Jₚ = (1 − wₚ)u/(nₚDₚ) 的多项式。有效伴流分数 wₚ 按下式计算 [51]：",
+    "rect": [
+      51.03656005859375,
+      310.96875,
+      289.1610412597656,
+      358.39141845703125
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 17,
+    "block": 7,
+    "kind": "block",
+    "size": 9.6,
+    "source": "where wp0 is the wake fraction at vm = r = 0, and τ, C′\nP, x′\np\nare coefﬁcients determined based on experiments. The thrust\ndeduction factor tp and wake fraction wp vary depending on\nthe propeller operating conditions, but in this study, they are\nmodeled simply as follows [51, 52]:",
+    "text": "其中 wₚ₀ 是 vₘ = r = 0 时的伴流分数，τ、C′_P 和 x′ₚ 为试验确定的系数。推力减额分数 tₚ 与伴流分数 wₚ 随螺旋桨工况变化，本文采用以下简化处理 [51, 52]：",
+    "rect": [
+      51.0359992980957,
+      408.4656677246094,
+      289.1539611816406,
+      468.34466552734375
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 17,
+    "block": 10,
+    "kind": "block",
+    "size": 9.6,
+    "source": "The propeller-induced lateral force YP and yaw moment\nNP in the 1st and 2nd quadrants (np ≥0) are usually ignored\nin the standard MMG model, but in this model, they are\ncalculated using the following polynomials based on training\nship experiments [53]:",
+    "text": "在第一、第二象限（nₚ ≥ 0），标准 MMG 通常忽略螺旋桨引起的横向力 Y_P 与艏摇力矩 N_P；本文根据实习船试验 [53]，使用下列多项式计算：",
+    "rect": [
+      51.037017822265625,
+      533.8717651367188,
+      289.1580810546875,
+      593.7418823242188
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 17,
+    "block": 15,
+    "kind": "block",
+    "size": 9.6,
+    "source": "where P is the propeller pitch, Js = u/(npDp), and A6 ∼\nA8 and B6 ∼B8 are polynomial coefﬁcients.",
+    "text": "其中 P 为螺旋桨螺距，Jₛ = u/(nₚDₚ)，A₆–A₈ 与 B₆–B₈ 为多项式系数。",
+    "rect": [
+      52.02699279785156,
+      693.6751708984375,
+      289.15283203125,
+      720.4554443359375
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 17,
+    "block": 16,
+    "kind": "block",
+    "size": 9.6,
+    "source": "For propeller reverse rotation conditions (3rd and 4th\nquadrants), polynomial expressions based on CMT [54] are\nused",
+    "text": "螺旋桨反转（第三、第四象限）时，使用基于圆周运动试验（CMT）[54] 的多项式：",
+    "rect": [
+      306.1566162109375,
+      58.46034240722656,
+      544.2700805664062,
+      93.33541870117188
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 17,
+    "block": 29,
+    "kind": "block",
+    "size": 9.6,
+    "source": "where A1 ∼A5, B1 ∼B5, C3, C6, C7, C10 are polyno-\nmial coefﬁcients.",
+    "text": "其中 A₁–A₅、B₁–B₅、C₃、C₆、C₇、C₁₀ 均为多项式系数。",
+    "rect": [
+      306.15997314453125,
+      229.1854705810547,
+      544.254150390625,
+      251.70529174804688
+    ],
+    "scale": 0.9758576874205843,
+    "effective_size": 9.36823379923761
+  },
+  {
+    "page": 17,
+    "block": 30,
+    "kind": "block",
+    "size": 10.958900451660156,
+    "source": "A.4 Fluid forces and moments due to rudder",
+    "text": "A.4　舵产生的流体力和力矩",
+    "rect": [
+      306.15899658203125,
+      267.3414611816406,
+      544.27,
+      280.30035400390625
+    ],
+    "scale": 0.8495575221238937,
+    "effective_size": 9.310216312914822
+  },
+  {
+    "page": 17,
+    "block": 31,
+    "kind": "block",
+    "size": 9.6,
+    "source": "In the standard MMG model [4], the forces and moments\ngenerated by the rudder are expressed as follows:",
+    "text": "标准 MMG 模型 [4] 中，舵产生的力和力矩表示为：",
+    "rect": [
+      306.15899658203125,
+      293.63653564453125,
+      544.2511596679688,
+      316.0464172363281
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 17,
+    "block": 35,
+    "kind": "block",
+    "size": 9.6,
+    "source": "where tR, aH, and xH are interaction coefﬁcients of the\nrudder on the hull and propeller. Also, xR is the x-coordinate\nof the rudder position. The rudder normal force FN is deﬁned\nby the following equation:",
+    "text": "其中 t_R、a_H、x_H 为舵与船体、螺旋桨间的相互作用系数，x_R 为舵位置的 x 坐标。舵法向力 F_N 定义为：",
+    "rect": [
+      306.1591796875,
+      389.83514404296875,
+      544.268310546875,
+      437.26739501953125
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 17,
+    "block": 38,
+    "kind": "block",
+    "size": 9.6,
+    "source": "In the equation, the rudder inﬂow velocity UR and the\neffective rudder inﬂow angle αR are expressed using the lon-\ngitudinal and lateral inﬂow velocities uR, vR as follows:",
+    "text": "舵入流速度 U_R 与有效入流角 α_R，利用纵向和横向入流速度 u_R、v_R 表示为：",
+    "rect": [
+      306.1592712402344,
+      486.74761962890625,
+      544.265869140625,
+      523.2081298828125
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 17,
+    "block": 44,
+    "kind": "block",
+    "size": 9.6,
+    "source": "The normal force gradient is calculated based on Fujii’s\nformula [55]",
+    "text": "法向力梯度按 Fujii 公式 [55] 计算：",
+    "rect": [
+      306.1580810546875,
+      596.7293701171875,
+      544.2643432617188,
+      619.148193359375
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 17,
+    "block": 46,
+    "kind": "block",
+    "size": 9.6,
+    "source": "In the model by Miyauchi et al. [29], to apply to berthing\nmaneuvers, the standard MMG model was extended by\nintroducing atan2(y, x) which returns values in the range\n(−π, π]. The lateral inﬂow velocity vR is expressed using",
+    "text": "为适用于靠泊操纵，Miyauchi 等 [29] 在标准 MMG 中引入返回 (−π, π] 范围角度的 atan2(y, x)。横向入流速度 v_R 使用",
+    "rect": [
+      306.16070556640625,
+      668.8741455078125,
+      544.2748413085938,
+      718.9627685546875
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 18,
+    "block": 1,
+    "kind": "block",
+    "size": 9.6,
+    "source": "the ﬂow rectiﬁcation coefﬁcient γ and the experimental con-\nstant lR as follows:",
+    "text": "整流系数 γ 和试验常数 l_R 表示如下：",
+    "rect": [
+      51.03599548339844,
+      58.45753479003906,
+      289.1291809082031,
+      82.37014770507812
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 18,
+    "block": 5,
+    "kind": "block",
+    "size": 9.6,
+    "source": "The longitudinal inﬂow velocity uR is strongly inﬂuenced\nby the ship’s motion direction and the propeller-induced ﬂow.\nDuring forward rotation (np ≥0), a correction model for the\nlow-speed range [50] is used",
+    "text": "纵向入流速度 u_R 受船舶运动方向及螺旋桨诱导流显著影响。正转（nₚ ≥ 0）时，采用低速范围修正模型 [50]：",
+    "rect": [
+      51.036582946777344,
+      134.69444274902344,
+      289.1427307128906,
+      182.11740112304688
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 18,
+    "block": 23,
+    "kind": "block",
+    "size": 9.6,
+    "source": "where uP = (1 −wP)u, η = Dp/HR (HR is the rudder\nheight), ϵ is the wake ratio, and kx is an empirical coefﬁcient.\nFor reverse rotation (np < 0) and forward motion (u ≥0),\nKitagawa’s model [56] is applied",
+    "text": "其中 u_P = (1 − w_P)u，η = Dₚ/H_R，H_R 为舵高；ϵ 为伴流比，kₓ 为经验系数。反转（nₚ < 0）且前进（u ≥ 0）时，采用 Kitagawa 模型 [56]：",
+    "rect": [
+      51.036529541015625,
+      259.32666015625,
+      289.15789794921875,
+      306.7493896484375
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 18,
+    "block": 26,
+    "kind": "block",
+    "size": 9.6,
+    "source": "where",
+    "text": "其中",
+    "rect": [
+      51.03680419921875,
+      345.1029052734375,
+      75.36746215820312,
+      357.0655212402344
+    ],
+    "scale": 0.8873483535528596,
+    "effective_size": 8.518544194107452
+  },
+  {
+    "page": 18,
+    "block": 31,
+    "kind": "block",
+    "size": 9.6,
+    "source": "kxPR is the velocity increase coefﬁcient, and CPR is the\ncorrection coefﬁcient during propeller reverse rotation.\nFor reverse rotation (np < 0) and backward motion (u <\n0), it is assumed that the inﬂow velocity is equal to the ship’s\nmotion (uR = u) [51].",
+    "text": "kₓPR 为流速增大系数，C_PR 为螺旋桨反转时的修正系数。\n反转（nₚ < 0）且倒航（u < 0）时，假定入流速度等于船速，即 u_R = u [51]。",
+    "rect": [
+      51.03643798828125,
+      444.00665283203125,
+      289.1536865234375,
+      508.1454162597656
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 18,
+    "block": 32,
+    "kind": "block",
+    "size": 10.958900451660156,
+    "source": "A.5 Fluid forces and moments due to wind",
+    "text": "A.5　风产生的流体力和力矩",
+    "rect": [
+      306.15899658203125,
+      57.07454299926758,
+      544.27,
+      70.03343963623047
+    ],
+    "scale": 0.8495575221238937,
+    "effective_size": 9.310216312914822
+  },
+  {
+    "page": 18,
+    "block": 33,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Regarding the external forces induced by wind turbulence,\nFujiwara’s regression formula [57] is used to estimate the\nwind pressure coefﬁcients. The wind forces and moment are\nexpressed as follows:",
+    "text": "对于风扰动引起的外力，采用 Fujiwara 回归公式 [57] 估算风压系数。风力与力矩表示为：",
+    "rect": [
+      306.15899658203125,
+      83.36958312988281,
+      544.26513671875,
+      130.69192504882812
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 18,
+    "block": 40,
+    "kind": "block",
+    "size": 9.6,
+    "source": "The wind pressure coefﬁcients CX, CY , CN in the equa-\ntions are as follows:",
+    "text": "式中的风压系数 C_X、C_Y、C_N 为：",
+    "rect": [
+      306.1597900390625,
+      225.2974090576172,
+      544.25390625,
+      247.80831909179688
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 18,
+    "block": 47,
+    "kind": "block",
+    "size": 9.6,
+    "source": "where ρA is the air density, UA is the relative wind speed, γA\nis the relative wind direction angle, AT is the transverse pro-\njected area, AL is the lateral projected area, and LOA is the\nlength over all. The coefﬁcients Xi, Yi, Ni are wind pressure\ncoefﬁcients derived by regression formulas [57] using the\nship’s geometric parameters as explanatory variables, based\non wind tunnel experiment data using numerous scale mod-\nels.",
+    "text": "其中 ρ_A 为空气密度，U_A 为相对风速，γ_A 为相对风向角，A_T 为横向投影面积，A_L 为侧向投影面积，L_OA 为总长。Xᵢ、Yᵢ、Nᵢ 为风压系数，基于大量缩尺船模风洞试验数据，以船舶几何参数为解释变量，通过回归公式 [57] 得到。",
+    "rect": [
+      306.1583251953125,
+      363.77166748046875,
+      544.2766723632812,
+      461.0101318359375
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 18,
+    "block": 48,
+    "kind": "block",
+    "size": 10.958900451660156,
+    "source": "A.6 MMG model parameters",
+    "text": "A.6　MMG 模型参数",
+    "rect": [
+      306.15899658203125,
+      474.5754699707031,
+      544.27,
+      487.53436279296875
+    ],
+    "scale": 0.8495575221238937,
+    "effective_size": 9.310216312914822
+  },
+  {
+    "page": 18,
+    "block": 49,
+    "kind": "block",
+    "size": 9.6,
+    "source": "Table 9 shows the parameters of the MMG model used in this\nstudy. These parameters are adopted from the EFD (Experi-\nmental Fluid Dynamics) model parameters used by Miyauchi\net al. (2021) [29] (Table 8 in their paper).",
+    "text": "表 9 给出本文的 MMG 参数，采用 Miyauchi 等（2021）[29] 所用的实验流体动力学（EFD）模型参数，见其论文表 8。",
+    "rect": [
+      306.15899658203125,
+      500.8615417480469,
+      544.2742919921875,
+      548.183837890625
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 19,
+    "block": 1,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Table 9 MMG model",
+    "text": "表 9　MMG 模型",
+    "rect": [
+      51.035980224609375,
+      59.00326919555664,
+      126.0100326538086,
+      69.56629180908203
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 19,
+    "block": 1,
+    "kind": "table",
+    "size": 8.0,
+    "source": "parameters",
+    "text": "参数",
+    "rect": [
+      51.035980224609375,
+      69.05164337158203,
+      88.18596649169922,
+      79.51984405517578
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 19,
+    "block": 1,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Parameter",
+    "text": "参数",
+    "rect": [
+      178.6020050048828,
+      63.65186309814453,
+      212.81358337402344,
+      74.12006378173828
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 19,
+    "block": 1,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Value",
+    "text": "数值",
+    "rect": [
+      275.261474609375,
+      63.65186309814453,
+      294.546142578125,
+      74.12006378173828
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 19,
+    "block": 1,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Parameter",
+    "text": "参数",
+    "rect": [
+      337.7568054199219,
+      63.65186309814453,
+      371.96832275390625,
+      74.12006378173828
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 19,
+    "block": 1,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Value",
+    "text": "数值",
+    "rect": [
+      387.40924072265625,
+      63.65186309814453,
+      406.69305419921875,
+      74.12006378173828
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 19,
+    "block": 1,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Parameter",
+    "text": "参数",
+    "rect": [
+      443.24432373046875,
+      63.65186309814453,
+      477.4549865722656,
+      74.12006378173828
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 19,
+    "block": 1,
+    "kind": "table",
+    "size": 8.0,
+    "source": "Value",
+    "text": "数值",
+    "rect": [
+      492.8959045410156,
+      63.65186309814453,
+      512.1796875,
+      74.12006378173828
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  },
+  {
+    "page": 19,
+    "block": 21,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Acknowledgements This work was supported by The Shipbuilders’\nAssociation of Japan (SAJ), The Organization for Promoting Research\nandDevelopmentinShipbuilding(REDAS),underGrantNo.REDAS25-\n5(9). The authors would like to express our sincere gratitude to the\norganization for their support.",
+    "text": "致谢　本研究得到日本造船工业会（SAJ）和造船研究开发促进机构（REDAS）的资助，项目编号 REDAS25-5(9)。作者衷心感谢上述机构的支持。",
+    "rect": [
+      51.0359992980957,
+      361.03900146484375,
+      293.0452575683594,
+      409.44488525390625
+    ],
+    "scale": 1.0,
+    "effective_size": 8.468199729919434
+  },
+  {
+    "page": 19,
+    "block": 22,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Funding Open Access funding provided by The University of Osaka",
+    "text": "资助　大阪大学提供开放获取经费。",
+    "rect": [
+      51.03600311279297,
+      420.4066162109375,
+      284.2807312011719,
+      430.9696350097656
+    ],
+    "scale": 0.8792215226101888,
+    "effective_size": 7.445423460306954
+  },
+  {
+    "page": 19,
+    "block": 23,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Data Availability The datasets used and/or analyzed during the cur-\nrent study are available in the GitHub repository at https://github.com/\nNAOE-5thLab/FRT-DS-ESSO.",
+    "text": "数据可用性　本研究使用和/或分析的数据集可从 GitHub 仓库获取：https://github.com/NAOE-5thLab/FRT-DS-ESSO。",
+    "rect": [
+      51.03600311279297,
+      440.73321533203125,
+      289.125244140625,
+      469.2218933105469
+    ],
+    "scale": 1.0,
+    "effective_size": 8.468199729919434
+  },
+  {
+    "page": 19,
+    "block": 24,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "Open Access This article is licensed under a Creative Commons\nAttribution 4.0 International License, which permits use, sharing, adap-\ntation, distribution and reproduction in any medium or format, as\nlong as you give appropriate credit to the original author(s) and the\nsource, provide a link to the Creative Commons licence, and indi-\ncate if changes were made. The images or other third party material\nin this article are included in the article’s Creative Commons licence,\nunless indicated otherwise in a credit line to the material. If material\nis not included in the article’s Creative Commons licence and your\nintended use is not permitted by statutory regulation or exceeds the\npermitteduse,youwillneedtoobtainpermissiondirectlyfromthecopy-\nright holder. To view a copy of this licence, visit http://creativecomm\nons.org/licenses/by/4.0/.",
+    "text": "开放获取　本文依据知识共享署名 4.0 国际许可协议（CC BY 4.0）授权。只要适当注明原作者和来源、提供许可链接并说明是否作出修改，即可在任何媒介或格式中使用、分享、改编、传播和复制。除非材料署名处另有说明，文中的图片或其他第三方材料也适用该许可。若材料不在此许可范围内，且拟议使用不属于法定允许范围或超出允许范围，则须直接向权利人取得许可。许可全文：http://creativecommons.org/licenses/by/4.0/。",
+    "rect": [
+      51.0360107421875,
+      480.3330383300781,
+      289.1745300292969,
+      608.4500122070312
+    ],
+    "scale": 1.0,
+    "effective_size": 8.468199729919434
+  },
+  {
+    "page": 19,
+    "block": 25,
+    "kind": "block",
+    "size": 9.6,
+    "source": "References",
+    "text": "参考文献",
+    "rect": [
+      51.0359992980957,
+      661.74560546875,
+      109.55860137939453,
+      675.7007446289062
+    ],
+    "scale": 1.0,
+    "effective_size": 9.6
+  },
+  {
+    "page": 19,
+    "block": 26,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "1. NationalMaritimeResearchInstitute(NMRI),\nDevelopment\nof\nautonomous navigation technology - meguri2040 unmanned\nnavigation demonstration project, NMRI News (119), 2 (2021)",
+    "text": "1. National Maritime Research Institute (NMRI)（2021）自主航行技术开发——MEGURI2040 无人航行示范项目。NMRI News (119):2。",
+    "rect": [
+      55.14899826049805,
+      687.4469604492188,
+      289.1431884765625,
+      715.8408203125
+    ],
+    "scale": 0.89877121123464,
+    "effective_size": 7.61097412823654
+  },
+  {
+    "page": 19,
+    "block": 27,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "2. Shimizu E (2021) Recent trends and challenges for the practi-\ncal application of autonomous ships. ClassNK Technical Research\nInstitute Report 8:1\n3. Abudu R, Bridgelall R (2024) Autonomous ships: a thematic\nreview. World 5(2):347\n4. Hiroshi Y, Yuichi Y (2014) Introduction of mmg standard method\nfor ship maneuvering predictions. J Mar Sci Technol 20(1):37\n5. Abkowitz M (1964) Lectures on ship hydrodynamics: Steering and\nmanoeuvrability\n6. Abkowitz M (1980) Measurement of hydrodynamic characteristics\nfrom ship maneuvering trials by system identiﬁcation. Trans Soc\nNaval Architects Marine Eng 88:283\n7. Rajesh G, Bhattacharyya S (2008) System identiﬁcation for nonlin-\near maneuvering of large tankers using artiﬁcial neural networks.\nAppl Ocean Res 30(3):144\n8. Zhang X, Zou Z (2013) Neural network identiﬁcation of marine\nship dynamics. J Mar Sci Technol 18:1\n9. Liu Y, Wang H, Zhang X (2024) Research on lstm-based maneu-\nvering motion prediction for usvs. J Marine Sci Eng 12(9):1661\n10. Zhang Y, Soares C (2019) Real-time parameter estimation of a\nnonlinear vessel steering model using a support vector machine. J\nOffshore Mech Arct Eng 141(6):061606\n11. Jiang L, Shang X, Qi X, Ouyang Z, Zhang Z (2025) Variance-tuned\nensemble gaussian process regression for learning and prediction\nof ship maneuvering motion. Ocean Eng 285:116234\n12. Mei B, Sun L, Shi G, Liu X (2019) Ship maneuvering prediction\nusing grey box framework via adaptive rm-svm with minor rudder.\nPolish Maritime Res 26(3):115\n13. Skulstad R, Li G, Fossen T, Vik B, Zhang H (2020) A hybrid\napproach to motion prediction for ship docking-integration of a\nneural network model into the ship dynamic model. IEEE Trans\nInstrum Meas 70:1\n14. Wang T, Li G, Hatledal L, Skulstad R, Æsøy V, Zhang H (2022)\nIncorporating approximate dynamics into data-driven calibrator: A",
+    "text": "2. Shimizu E（2021）自主船舶实际应用的最新趋势与挑战。ClassNK Technical Research Institute Report 8:1。\n3. Abudu R, Bridgelall R（2024）自主船舶：专题综述。World 5(2):347。\n4. Hiroshi Y, Yuichi Y（2014）船舶操纵预测的 MMG 标准方法介绍。J Mar Sci Technol 20(1):37。\n5. Abkowitz M（1964）船舶水动力学讲义：操舵与操纵性。\n6. Abkowitz M（1980）利用系统辨识从船舶操纵试验中测量水动力特性。Trans Soc Naval Architects Marine Eng 88:283。\n7. Rajesh G, Bhattacharyya S（2008）利用人工神经网络进行大型油轮非线性操纵系统辨识。Appl Ocean Res 30(3):144。\n8. Zhang X, Zou Z（2013）船舶动力学的神经网络辨识。J Mar Sci Technol 18:1。\n9. Liu Y, Wang H, Zhang X（2024）基于 LSTM 的无人艇操纵运动预测研究。J Marine Sci Eng 12(9):1661。\n10. Zhang Y, Soares C（2019）利用支持向量机实时估计非线性船舶操舵模型参数。J Offshore Mech Arct Eng 141(6):061606。\n11. Jiang L, Shang X, Qi X, Ouyang Z, Zhang Z（2025）用于船舶操纵运动学习与预测的方差调节集成高斯过程回归。Ocean Eng 285:116234。\n12. Mei B, Sun L, Shi G, Liu X（2019）通过小舵角自适应 RM-SVM 灰箱框架预测船舶操纵。Polish Maritime Res 26(3):115。\n13. Skulstad R, Li G, Fossen T, Vik B, Zhang H（2020）船舶靠泊运动预测混合方法：将神经网络集成到船舶动力学模型。IEEE Trans Instrum Meas 70:1。\n14. Wang T, Li G, Hatledal L, Skulstad R, Æsøy V, Zhang H（2022）将近似动力学引入数据驱动校正器：",
+    "rect": [
+      306.0321044921875,
+      361.135009765625,
+      544.2899780273438,
+      698.35888671875
+    ],
+    "scale": 1.0,
+    "effective_size": 8.468199729919434
+  },
+  {
+    "page": 20,
+    "block": 1,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "representative model for ship maneuvering prediction. IEEE Trans\nIndustr Inf 18(3):1781\n15. Kanazawa M, Wang T, Skulstad R, Li G, Zhang H (2022) Knowl-\nedge and data in cooperative modeling: Case studies on ship\ntrajectory prediction. Ocean Eng 266:112998\n16. Li S, Xiang J, Xia G (2024) Enhancing ship maneuvering models\nthrough hybrid integration of data-driven velocity calibrator for\nimproved performance, OCEANS 2024 - Singapore pp. 1–6\n17. Gomi S, Mitsuyuki T (2025) A study in identifying maneuvering\nmodels using a physics-informed neural network with the mmg\nmodel. Proc Jpn Soc Naval Architects Ocean Eng 40:353\n18. Kanazawa M, Skulstad R, Wang T, Li G, Hatledal L, Zhang H\n(2022) A physics-data co-operative ship dynamic model for a dock-\ning operation. IEEE Sens J 22(11):11173\n19. Kuniji K, Hiroyoshi H, Yasuhisa H, Eijiro F (1984) On a mathe-\nmatical model of maneuvering motions of ships in low speeds. J\nSoc Naval Architects Japan 1984(155):132\n20. Yamato H (1990) Automatic berthing by the neural controller. in\nProceedings of the Ninth Ship Control Systems Symposium, pp.\n3183–3201\n21. Hasegawa K, Kitera K (1993) Automatic berthing control system\nusing network and knowledge-base. J Kansai Soc Naval Architects\nJpn 220:135\n22. Zhang X, Zou Z (2013) Black-box modeling of ship manoeu-\nvringmotionbasedonfeed-forwardneuralnetworkwithchebyshev\northogonal basis function. J Mar Sci Technol 18:1\n23. Wakita K, Maki A, Umeda N, Miyauchi Y, Shimoji T, Rachman D,\nAkimoto Y (2022) On neural network identiﬁcation for low-speed\nship maneuvering model. J Mar Sci Technol 27:772\n24. Mei B, Sun L, Shi G (2019) White-black-box hybrid model identiﬁ-\ncation based on rm-rf for ship maneuvering. IEEE Access 7:57691\n25. SkulstadR,Li G,FossenT,WangT,ZhangH(2021)Aco-operative\nhybrid model for ship motion prediction. MIC Model Identif Con-\ntrol 42:17\n26. Zhu M, Han P, Wang C, Skulstad R, Zhang H, Li G (2025) An\nais data-driven hybrid approach to ship trajectory prediction. IEEE\nTrans Syst Man Cybern Syst 55(1):96\n27. Xu P, Han C, Cheng H, Cheng C, Ge T (2022) A physics-informed\nneural network for the prediction of unmanned surface vehicle\ndynamics. J Marine Sci Eng 10(2):148\n28. Nielsen R, Papageorgiou D, Nalpantidis L, Jensen B, Blanke M\n(2022) Machine learning enhancement of manoeuvring predic-\ntion for ship digital twin using full-scale recordings. Ocean Eng\n257:111579\n29. Miyauchi Y, Maki A, Umeda N, Rachman D, Akimoto Y (2022)\nSystem parameter exploration of ship maneuvering model for\nautomatic docking/berthing using cma-es. J Marine Sci Technol\n27:1065\n30. Rumelhart D, Hinton G, Williams R (1986) Learning internal rep-\nresentations by error propagation. Parallel Distributed Processing\nExplorations in the Microstructure of Cognition 1:318\n31. Wang Z, Cheng J, Xu L, Hao L, Peng Y (2024) Hybrid physics-ml\nmodeling for marine vehicle maneuvering motions in the presence\nof environmental disturbances, arXiv preprint arXiv:2411.13908.\nAccessed 6 Mar 2026\n32. Kingma D, Ba J (2014) Adam: A method for stochastic optimiza-\ntion, Arxiv:1412.6980 Published as a conference paper at the 3rd\nInternational Conference for Learning Representations, San Diego,\n2015\n33. Narendra K, Parthasarathy K (1990) Identiﬁcation and control of\ndynamical systems using neural networks. IEEE Trans Neu Netw\n1(1):4\n34. Benechehab A, Paolo G, Thomas A, Filippone M, Kégl B (2023)\nMulti-timestep models for model-based reinforcement learning.\nIn: Proceedings of the 40th International Conference on Machine\nLearning, PMLR 202:1963–1983",
+    "text": "用于船舶操纵预测的代表性模型。IEEE Trans Industr Inf 18(3):1781。\n15. Kanazawa M, Wang T, Skulstad R, Li G, Zhang H（2022）协同建模中的知识与数据：船舶轨迹预测案例。Ocean Eng 266:112998。\n16. Li S, Xiang J, Xia G（2024）通过融合数据驱动速度校正器增强船舶操纵模型性能。OCEANS 2024–Singapore:1–6。\n17. Gomi S, Mitsuyuki T（2025）使用结合 MMG 的物理信息神经网络辨识操纵模型。Proc Jpn Soc Naval Architects Ocean Eng 40:353。\n18. Kanazawa M, Skulstad R, Wang T, Li G, Hatledal L, Zhang H（2022）用于靠泊作业的物理—数据协同船舶动力学模型。IEEE Sens J 22(11):11173。\n19. Kuniji K, Hiroyoshi H, Yasuhisa H, Eijiro F（1984）低速船舶操纵运动数学模型。J Soc Naval Architects Japan 1984(155):132。\n20. Yamato H（1990）采用神经控制器的自动靠泊。第九届船舶控制系统研讨会论文集:3183–3201。\n21. Hasegawa K, Kitera K（1993）基于网络与知识库的自动靠泊控制系统。J Kansai Soc Naval Architects Jpn 220:135。\n22. Zhang X, Zou Z（2013）基于切比雪夫正交基函数前馈神经网络的船舶操纵运动黑箱建模。J Mar Sci Technol 18:1。\n23. Wakita K, Maki A, Umeda N, Miyauchi Y, Shimoji T, Rachman D, Akimoto Y（2022）低速船舶操纵模型的神经网络辨识。J Mar Sci Technol 27:772。\n24. Mei B, Sun L, Shi G（2019）基于 RM-RF 的船舶操纵白箱—黑箱混合模型辨识。IEEE Access 7:57691。\n25. Skulstad R, Li G, Fossen T, Wang T, Zhang H（2021）船舶运动预测的协同混合模型。MIC Model Identif Control 42:17。\n26. Zhu M, Han P, Wang C, Skulstad R, Zhang H, Li G（2025）AIS 数据驱动的船舶轨迹预测混合方法。IEEE Trans Syst Man Cybern Syst 55(1):96。\n27. Xu P, Han C, Cheng H, Cheng C, Ge T（2022）用于无人水面艇动力学预测的物理信息神经网络。J Marine Sci Eng 10(2):148。\n28. Nielsen R, Papageorgiou D, Nalpantidis L, Jensen B, Blanke M（2022）利用实船记录，以机器学习增强船舶数字孪生操纵预测。Ocean Eng 257:111579。\n29. Miyauchi Y, Maki A, Umeda N, Rachman D, Akimoto Y（2022）使用 CMA-ES 探索自动靠泊船舶操纵模型的系统参数。J Marine Sci Technol 27:1065。\n30. Rumelhart D, Hinton G, Williams R（1986）通过误差传播学习内部表征。Parallel Distributed Processing Explorations in the Microstructure of Cognition 1:318。\n31. Wang Z, Cheng J, Xu L, Hao L, Peng Y（2024）环境扰动下船舶操纵运动的物理—机器学习混合建模。arXiv:2411.13908，访问日期：2026年3月6日。\n32. Kingma D, Ba J（2014）Adam：随机优化方法。arXiv:1412.6980；作为会议论文发表于 2015 年圣迭戈第三届国际学习表征会议。\n33. Narendra K, Parthasarathy K（1990）使用神经网络进行动态系统辨识与控制。IEEE Trans Neu Netw 1(1):4。\n34. Benechehab A, Paolo G, Thomas A, Filippone M, Kégl B（2023）面向基于模型的强化学习的多时间步模型。第40届国际机器学习会议论文集，PMLR 202:1963–1983。",
+    "rect": [
+      50.91071319580078,
+      59.59809494018555,
+      289.165283203125,
+      715.6325073242188
+    ],
+    "scale": 1.0,
+    "effective_size": 8.468199729919434
+  },
+  {
+    "page": 20,
+    "block": 2,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "35. Gibson J, Vlahov B, Fan D, Spieler P, Pastor D, Agha-mohammadi\nA, Theodorou EA (2023) A multi-step dynamics modeling frame-\nwork for autonomous driving in multiple environments. arXiv\npreprint arXiv:2305.02241. Accessed 6 March 2026\n36. Yin Y, Le Guen V, Dona J, de Bézenac E, Ayed I, Thome N, Gal-\nlinari P (2021) Augmenting physical models with deep networks\nfor complex dynamics forecasting. Journal of Statistical Mechan-\nics: Theory and Experiment 2021(12):124012. https://doi.org/10.\n1088/1742-5468/ac3ae5. Accessed 6 March 2026\n37. Takeishi N, Kalousis A (2023) Deep grey-box modeling with\nadaptive data-driven models toward trustworthy estimation of\ntheory-driven models. in Proceedings of The 26th International\nConference on Artiﬁcial Intelligence and Statistics (AISTATS),\nvol. 206, vol. 206, pp. 4089–4100\n38. Duan W, Cao G, Huang L, Duan S (2019) Ship maneuvering predic-\ntion based on CFD method. in Conference proceedings, the Japan\nSociety of Naval Architects and Ocean Engineers, vol. 28 (The\nJapan Society of Naval Architects and Ocean Engineers), vol. 28\n39. Sun Y, Guo C, Li Y (2022) Out-of-distribution detection with deep\nnearest neighbors. in Proceedings of the 39th International Confer-\nence on Machine Learning (ICML), vol. 162 , pp. 20887–20900\n40. Gal Y, Ghahramani Z (2016) Dropout as a bayesian approximation:\nRepresenting model uncertainty in deep learning. https://arxiv.org/\nabs/1506.02142. Accessed 6 Mar 2026\n41. Lakshminarayanan B, Pritzel A, Blundell C (2017) Simple and\nscalable predictive uncertainty estimation using deep ensembles.\nhttps://arxiv.org/abs/1612.01474. Accessed 6 Mar 2026\n42. An J, Cho S (2015) Variational autoencoder based anomaly detec-\ntion using reconstruction probability. Technical Report, Seoul\nNational University\n43. Lee K, Lee K, Lee H, Shin J (2018) A simple uniﬁed framework\nfor detecting out-of-distribution samples and adversarial attacks.\nhttps://arxiv.org/abs/1807.03888. Accessed 6 Mar 2026\n44. Gianluca G, Marc M (2025) Leveraging intermediate representa-\ntions for better out-of-distribution detection, Proceedings of the\n28th Computer Vision Winter Workshop CVWW pp. 53–61\n45. Nonaka K, Mori M, Matsumoto N (1972) Estimating Maneuvering\nCoefﬁcients from Free-Running Trials. Tech. rep., 20th National\nMaritime Research Institute Report\n46. Yoon HK, Rhee KP (2003) Identiﬁcation of hydrodynamic coef-\nﬁcients in ship maneuvering equations of motion by estimation-\nbefore-modeling technique. Ocean Eng 30(18):2379\n47. Belkin M, Hsu D, Xu J (2020) Two models of double descent for\nweak features. SIAM J Math Data Sci 2(4):1167–1180\n48. Prechelt L (2012) Early stopping – but when? Springer, Berlin\nHeidelberg, pp 53–67\n49. Hachii T (2004) The prediction of manoeuvring motion on ships\nwith low speed using standard mmg model. Master’s thesis, Osaka\nUniversity (in Japanese)\n50. Yoshimura AIY, Nakao I (2009) Model for ocean and harbour\nmanoeuvring, MARSIM2009 pp. 116–233\n51. Kobayashi H, Blok J, Barr R, Kim J, Nowick J (2002) The specialist\ncommittee on esso osaka ﬁnal report and recommendations to the\n23rd ittc, Proc. of 23rd International Towing Tank Conference II,\n581\n52. Yasukawa H, Kose K (2003) Simulation of stopping maneuver of\na tanker in wind and waves. Trans West-Jpn Soc Naval Architects\n106:57\n53. Ueno M, Nimura T, Miyazaki H, Fujiwara T, Nonaka K, Yabuki H\n(2001) Model experiment and sea trial for investigating manoeu-\nvrability of a training ship. J Soc Naval Architects Jpn 2001:71\n54. Hasegawa K, Fukutomi T (1994) On harbour manoeuvring and\nneural control system for berthing with tug operation, Proc. of\n3rd International Conference Manoeuvring and Control of Marine\nCraft (MCMC’94) pp. 197–210",
+    "text": "35. Gibson J, Vlahov B, Fan D, Spieler P, Pastor D, Agha-mohammadi A, Theodorou EA（2023）面向多环境自动驾驶的多步动力学建模框架。arXiv:2305.02241，访问日期：2026年3月6日。\n36. Yin Y, Le Guen V, Dona J, de Bézenac E, Ayed I, Thome N, Gallinari P（2021）利用深度网络增强物理模型以预测复杂动力学。Journal of Statistical Mechanics: Theory and Experiment 2021(12):124012。https://doi.org/10.1088/1742-5468/ac3ae5，访问日期：2026年3月6日。\n37. Takeishi N, Kalousis A（2023）采用自适应数据驱动模型的深度灰箱建模：迈向理论驱动模型的可信估计。第26届人工智能与统计国际会议（AISTATS），206:4089–4100。\n38. Duan W, Cao G, Huang L, Duan S（2019）基于 CFD 方法的船舶操纵预测。日本船舶与海洋工程学会会议论文集，第28卷。\n39. Sun Y, Guo C, Li Y（2022）使用深度最近邻进行分布外检测。第39届国际机器学习会议（ICML），162:20887–20900。\n40. Gal Y, Ghahramani Z（2016）作为贝叶斯近似的 Dropout：表示深度学习中的模型不确定性。https://arxiv.org/abs/1506.02142，访问日期：2026年3月6日。\n41. Lakshminarayanan B, Pritzel A, Blundell C（2017）使用深度集成进行简单且可扩展的预测不确定性估计。https://arxiv.org/abs/1612.01474，访问日期：2026年3月6日。\n42. An J, Cho S（2015）使用重构概率的变分自编码器异常检测。首尔国立大学技术报告。\n43. Lee K, Lee K, Lee H, Shin J（2018）检测分布外样本与对抗攻击的简单统一框架。https://arxiv.org/abs/1807.03888，访问日期：2026年3月6日。\n44. Gianluca G, Marc M（2025）利用中间表征改善分布外检测。第28届计算机视觉冬季研讨会 CVWW:53–61。\n45. Nonaka K, Mori M, Matsumoto N（1972）从自由航行试验估算操纵系数。第20号日本海上技术安全研究所技术报告。\n46. Yoon HK, Rhee KP（2003）采用先估计后建模技术辨识船舶操纵运动方程中的水动力系数。Ocean Eng 30(18):2379。\n47. Belkin M, Hsu D, Xu J（2020）弱特征的两种双下降模型。SIAM J Math Data Sci 2(4):1167–1180。\n48. Prechelt L（2012）早停——但何时停止？Springer, Berlin Heidelberg:53–67。\n49. Hachii T（2004）使用标准 MMG 预测低速船舶操纵运动。大阪大学硕士论文（日文）。\n50. Yoshimura AIY, Nakao I（2009）海上与港内操纵模型。MARSIM2009:116–233。\n51. Kobayashi H, Blok J, Barr R, Kim J, Nowick J（2002）Esso Osaka 专家委员会向第23届 ITTC 提交的最终报告及建议。第23届国际拖曳水池会议论文集 II:581。\n52. Yasukawa H, Kose K（2003）风浪中油轮停船操纵仿真。Trans West-Jpn Soc Naval Architects 106:57。\n53. Ueno M, Nimura T, Miyazaki H, Fujiwara T, Nonaka K, Yabuki H（2001）研究实习船操纵性的船模试验与海试。J Soc Naval Architects Jpn 2001:71。\n54. Hasegawa K, Fukutomi T（1994）港内操纵与拖轮辅助靠泊的神经控制系统。第3届船舶操纵与控制国际会议（MCMC’94）:197–210。",
+    "rect": [
+      306.0313720703125,
+      59.5909538269043,
+      544.2841796875,
+      705.6795043945312
+    ],
+    "scale": 1.0,
+    "effective_size": 8.468199729919434
+  },
+  {
+    "page": 21,
+    "block": 1,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "55. Fujii H, Tuda T (1961) Experimental researches on rudder per-\nformance. (2). j zosen kiokai 1961(110):31, J Jpn Inst Navig 91,\n263\n56. M.H. Kitagawa Y, Tsukada Y (2015) A study on mathematical\nmodels of propeller and rudder under maneuvering with propeller\nreverse rotation, Conf Proc Jpn Soc Naval Architect Ocean Eng\n117(20)–120",
+    "text": "55. Fujii H, Tuda T（1961）舵性能试验研究（二）。J Zosen Kiokai 1961(110):31；J Jpn Inst Navig 91:263。\n56. M.H. Kitagawa Y, Tsukada Y（2015）螺旋桨反转操纵条件下螺旋桨与舵数学模型研究。Conf Proc Jpn Soc Naval Architect Ocean Eng 117(20)–120。",
+    "rect": [
+      50.909820556640625,
+      59.59809494018555,
+      289.1471862792969,
+      127.84326934814453
+    ],
+    "scale": 1.0,
+    "effective_size": 8.468199729919434
+  },
+  {
+    "page": 21,
+    "block": 2,
+    "kind": "block",
+    "size": 8.468199729919434,
+    "source": "57. N.T. Fujiwara T, Ueno M (1998) Estimation of wind forces and\nmoments acting on ships. J Soc Naval Architect Jpn 183: 77–\n90.https://doi.org/10.2534/jjasnaoe1968.1998.77",
+    "text": "57. N.T. Fujiwara T, Ueno M（1998）作用于船舶的风力与风力矩估算。J Soc Naval Architect Jpn 183:77–90。https://doi.org/10.2534/jjasnaoe1968.1998.77。",
+    "rect": [
+      306.0312805175781,
+      59.5971794128418,
+      544.2618408203125,
+      87.99103546142578
+    ],
+    "scale": 0.8343291689299293,
+    "effective_size": 7.065266042996332
+  },
+  {
+    "page": 21,
+    "block": 3,
+    "kind": "block",
+    "size": 8,
+    "source": "Publisher’s Note Springer Nature remains neutral with regard to juris-\ndictional claims in published maps and institutional afﬁliations.",
+    "text": "出版者声明　Springer Nature 对已发表地图和机构隶属信息中的司法管辖权主张保持中立。",
+    "rect": [
+      306.1566162109375,
+      113.6996841430664,
+      544.2424926757812,
+      140.2255401611328
+    ],
+    "scale": 1.0,
+    "effective_size": 8.0
+  }
+]

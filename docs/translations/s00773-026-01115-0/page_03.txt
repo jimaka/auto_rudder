@@ -1,0 +1,126 @@
+PAGE 3
+
+[0] (51.0,33.5,544.3,41.9) Journal of Marine Science and Technology (2026) 31:277–297
+279
+
+[1] (51.0,58.5,289.2,628.8) can learn nonlinear maneuvering motions through training,
+offering high accuracy predictions. However, they face chal-
+lenges such as data dependency and a lack of interpretability.
+Against this background, numerous hybrid approaches
+have been proposed that integrate the strengths of both meth-
+ods. Shi et al [12, 24] developed the “RM-SVM/RM-RF
+model”, which integrates known physical models with SVM
+or Random Forest. It achieved higher accuracy than physical-
+only models while requiring less data than data-driven-only
+models would need. Skulstad et al. (2020, 2021) [13, 25] pro-
+posed the “Co-operative Hybrid Model” which corrects the
+predictions of physical models using LSTM or ANN, reduc-
+ing the position prediction errors by an average of 4m for
+30-second predictions.
+Furthermore, Wang et al. (2022) [14] reported a 90%
+reduction in position error and improved stability by correct-
+ingpredictionerrorsofphysicalmodelswithANN.However,
+the models proposed by Skulstad et al. (2020, 2021) [13, 25]
+and Wang et al. (2022) [14] face the challenge of unclear con-
+tributions of the physical and data-driven components due
+to the complexity of the integration. As a result, the indi-
+vidual contributions of each model to the overall behavior
+prediction remain unclear, leading to a loss of interpretability.
+Kanazawa et al. (2022) [15, 18] reported that in the construc-
+tion of hybrid models, the balance between the contributions
+of physical and data-driven models is crucial, and a clear,
+simpliﬁed structure is effective for improving accuracy.
+Other approaches, such as those by Li et al. (2024) [16]
+and Zhu et al. (2025) [26], used Automatic Identiﬁcation
+System (AIS) data along with ANN or Multi-Objective Gaus-
+sian Process (MOGP) to achieve high prediction accuracy.
+However, the data dependency still presents a challenge.
+Additionally, Physics-Informed Neural Networks (PINNs),
+which integrate constraints based on physical formulas into
+the loss function, allow for learning with limited data while
+ensuring physical consistency [17, 27]. However, they still
+struggle to accurately replicate physical phenomena.
+From these previous studies, it has been conﬁrmed that
+hybrid models can achieve high accuracy predictions with
+less data than data-driven models by complementing the
+ﬂuid dynamics knowledge of physical models. In contrast,
+the complexity of the integration structure leads to unclear
+contributions from both physical and data-driven models,
+resulting in reduced interpretability of the model. Issues
+such as signiﬁcant prediction accuracy degradation for OOD
+inputs also remain.
+
+[2] (51.0,654.8,152.2,666.7) 3 Proposing model
+
+[3] (51.0,681.3,289.1,716.2) This section describes the overall structure of the proposed
+hybrid model. The proposed hybrid maneuvering model
+operates in three degrees of freedom (surge, sway, and yaw).
+
+[4] (306.2,58.5,544.3,143.2) It consists of a physical modeling part (MMG model), a data-
+driven correction part (FNN), and an integration scheme that
+combines these two components. The model’s inputs include
+the state variables of the ship, actuator states, and relative
+wind states. Using these inputs, the model predicts the its
+state variables for the next time step, with a 1s time incre-
+ment. The prediction ﬂow within the model is shown in Fig.1.
+
+[5] (306.2,159.9,408.2,170.9) 3.1 Coordinate system
+
+[6] (306.2,185.6,544.3,320.2) Figure2 shows the Earth-ﬁxed coordinate system O-x0y0 and
+the ship-ﬁxed coordinate system O-xy used in this study. We
+deﬁne the ship’s state variables using two vectors: the atti-
+tude vector η ≡(x0, y0, ψ)T ∈R3, and the velocity vector
+ν ≡(u, vm,r)T ∈R3. Here, (x0, y0) represents the midship
+position in the Earth-ﬁxed coordinate system, ψ is the head-
+ing angle, (u, vm) are the surge speed and the sway speed of
+the ship, andr is the yaw rate. Additionally, the state variables
+of the ship are collectively deﬁned as x ≡(ηT, νT)T ∈R6.
+Note that the following relationship holds between the atti-
+tude vector η and the velocity vector ν:
+
+[7] (306.2,336.0,544.3,354.5) ˙η = R (η) ν,
+(1)
+
+[8] (306.2,360.9,544.3,399.4) where R(η) ∈R3×3 is the rotation matrix from the O-xy to
+the O0-x0y0 coordinate system. The rotation matrix R(η) is
+given by
+
+[9] (307.1,427.1,339.1,445.6) R (η) =
+
+[10] (341.9,408.4,349.1,445.5) ⎡
+
+[11] (341.9,414.6,413.7,463.5) ⎣
+cos ψ −sin ψ 0
+sin ψ
+cos ψ 0
+0
+0
+1
+
+[12] (413.8,408.4,421.0,445.5) ⎤
+
+[13] (413.8,426.4,544.3,463.5) ⎦.
+(2)
+
+[14] (306.2,466.9,544.3,576.5) For actuator states, the angle of the rudder is denoted as
+δr, and the propeller rotation number is denoted as np. These
+are deﬁned as u ≡(δr, np)T ∈R2. The true wind speed and
+wind direction are denoted as UT and γT, respectively, while
+the relative wind speed and direction as seen from the ship are
+denoted as UA and γA, respectively. The relative wind state
+is deﬁned as ω ≡(UA, γA)T ∈R2. In this study, we assume
+that the wind speed and direction are uniform in space (no
+spatial variation) and vary only with time.
+
+[15] (306.2,593.3,398.4,604.2) 3.2 Hybrid structure
+
+[16] (306.2,619.1,544.3,716.2) In this study, corrections in terms of forces/moments are
+applied to the MMG model to complement the dynamics
+of ship motions that the MMG model cannot capture, while
+ensuring consistency with the maneuvering equation. Specif-
+ically, the proposed hybrid model predicts the ship’s state
+variables at the next time step by incorporating the forces
+computed independently by the MMG model and the FNN
+into the right-hand side of the maneuvering equations, using
+
+[17] (504.5,736.0,544.3,751.9) 123

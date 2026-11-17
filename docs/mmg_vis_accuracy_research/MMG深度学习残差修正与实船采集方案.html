@@ -1,0 +1,799 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-render-status="pending">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MMG深度学习残差修正与实船采集方案</title>
+<link rel="stylesheet" href="file:///home/jim/.cursor/extensions/allwin-antony.md-viewer-1.1.4-universal/resources/katex/katex.min.css">
+<style>
+* { box-sizing: border-box; }
+body {
+    font-family: 'Noto Sans CJK SC', 'Noto Serif CJK SC', 'AR PL UKai CN', sans-serif;
+    font-size: 11pt;
+    line-height: 1.75;
+    color: #1a1a1a;
+    max-width: 820px;
+    margin: 0 auto;
+    padding: 0 20px;
+}
+h1 {
+    font-size: 21pt;
+    border-bottom: 2px solid #2c5aa0;
+    padding-bottom: 10px;
+    margin-top: 30px;
+    margin-bottom: 16px;
+    color: #1a1a1a;
+}
+h2 {
+    font-size: 16pt;
+    border-bottom: 1px solid #b0b0b0;
+    padding-bottom: 6px;
+    margin-top: 26px;
+    margin-bottom: 12px;
+}
+h3 { font-size: 13.5pt; margin-top: 22px; margin-bottom: 10px; }
+h4 { font-size: 12pt; margin-top: 18px; }
+h5, h6 { font-size: 11pt; }
+p { margin: 8px 0; text-align: justify; }
+strong { color: #111; }
+
+blockquote {
+    border-left: 4px solid #4a90d9;
+    padding: 10px 16px;
+    margin: 14px 0;
+    background: #f0f6ff;
+    color: #333;
+    border-radius: 0 4px 4px 0;
+}
+blockquote p { margin: 4px 0; }
+
+pre {
+    background: #f6f8fa;
+    border: 1px solid #e0e0e0;
+    border-radius: 6px;
+    padding: 12px 16px;
+    overflow-x: auto;
+    font-family: 'Noto Sans Mono CJK SC', 'DejaVu Sans Mono', monospace;
+    font-size: 9.5pt;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    page-break-inside: avoid;
+}
+code {
+    font-family: 'Noto Sans Mono CJK SC', 'DejaVu Sans Mono', monospace;
+    font-size: 9.5pt;
+    background: #f0f0f0;
+    padding: 1px 5px;
+    border-radius: 3px;
+}
+pre code {
+    background: none;
+    padding: 0;
+}
+
+table {
+    border-collapse: collapse;
+    width: 100%;
+    margin: 14px 0;
+    font-size: 10.5pt;
+    page-break-inside: auto;
+}
+th, td {
+    border: 1px solid #c8c8c8;
+    padding: 7px 11px;
+    text-align: left;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+}
+th { background: #e8f0fe; font-weight: bold; }
+tr:nth-child(even) { background: #fafafa; }
+
+img { max-width: 100%; height: auto; }
+hr { border: none; border-top: 1px solid #d0d0d0; margin: 22px 0; }
+a { color: #1a73e8; text-decoration: none; }
+a:hover { text-decoration: underline; }
+ul, ol { padding-left: 26px; margin: 8px 0; }
+li { margin: 4px 0; }
+
+/* 目录区块 */
+h1#目录, h2#目录 { border: none; color: #333; }
+
+/* KaTeX 公式 */
+.katex { font-size: 1.05em; }
+.katex-display {
+    margin: 14px 0;
+    padding: 10px 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+}
+
+/* mermaid 图 */
+pre.mermaid-block {
+    background: #ffffff;
+    border: none;
+    padding: 10px 0;
+    text-align: center;
+    overflow: visible;
+    white-space: normal;
+}
+pre.mermaid-block svg { max-width: 100%; height: auto; }
+pre.mermaid-block p { text-align: center; }
+
+/* 页面设置 */
+@page {
+    size: A4;
+    margin: 18mm 16mm 18mm 16mm;
+}
+
+h2 { page-break-after: avoid; }
+h3, h4, h5, h6 { page-break-after: avoid; }
+tr, img { page-break-inside: avoid; }
+thead { display: table-header-group; }
+@media print {
+    pre { page-break-inside: auto; }
+    .katex-display { overflow: visible; }
+}
+</style>
+
+    <style>
+      pre.mermaid-block code {display:block; line-height:1; white-space:normal;}
+      pre.mermaid-block svg {
+        display:block; margin:auto; width:100%; height:auto;
+        max-height:155mm; max-width:100%;
+      }
+      @media print {
+        .review-figure, pre {break-inside:avoid; page-break-inside:avoid;}
+        pre.mermaid-block {break-inside:avoid; page-break-inside:avoid;}
+        pre.mermaid-block svg {max-height:150mm;}
+        p {orphans:2; widows:2;}
+      }
+    </style>
+    </head>
+<body>
+<h1 id="mmg--深度学习残差修正与实船数据采集方案">MMG + 深度学习残差修正与实船数据采集方案</h1>
+<p><strong>对象：30 kn 以上高速游艇｜日期：2026-10-27｜状态：工程实施建议 + 已实现通用采集工具</strong></p>
+<p>本方案承接<a href="MMG%E5%86%85%E6%A0%B8%E4%BC%98%E5%8C%96%E4%BF%AE%E6%94%B9%E6%96%B9%E6%A1%88.md">MMG 内核优化修改方案</a>和<a href="../%E9%AB%98%E9%80%9F%E6%B8%B8%E8%89%8730%E8%8A%82%E4%BB%A5%E4%B8%8A%E8%AE%BE%E8%AE%A1%E7%BA%A6%E6%9D%9F.md">高速设计约束</a>。分析依据为当前仓库与公开原始研究；尚无目标船数据，本文没有训练结果，也不声称已经完成高速艇模型验证。图中流程均为工程设计示意。</p>
+<h2 id="1-结论可行但提高精度的前提是可观测可辨识可验证">1. 结论：可行，但提高精度的前提是可观测、可辨识、可验证</h2>
+<p>建议采用 <strong>经校准的目标船 MMG / 扩展 MMG + 离线训练的力与力矩残差网络 + 模型有效域检查</strong>。先用于仿真和船上影子预测，再评估是否用于控制器设计。它比直接让神经网络预测整条航迹更便于保留船体、推进、转向各模块的解释性。</p>
+<p>已有直接相关研究：Hatayama 等在 2026 年将 MMG 与前馈网络在力/力矩层相加，使用输出约束及基于 kNN 的分布外检测，并通过自由航行缩尺船模数据验证。这支持“结构上可行”，但不是 30 kn 以上游艇的实船精度证明；作者也指出数据不足可能导致精度退化。<a href="https://link.springer.com/article/10.1007/s00773-026-01115-0">原始论文：MMG 与 FNN 力/力矩融合</a></p>
+<p>高速艇还需要判断模型结构是否充分。关于滑行艇的研究采用六自由度或包含横摇、升沉、纵倾影响的模型，说明水平面响应与航态存在耦合。由此给本项目的工程判断是：如果同样的水平状态与操纵输入，在不同横倾/纵倾下产生明显不同响应，单纯扩大三自由度网络不能解决缺失状态问题。<a href="https://www.sciencedirect.com/science/article/pii/S0029801819304949">滑行艇六自由度转弯研究</a>、<a href="https://research.aalto.fi/en/publications/mathematical-simulation-of-planar-motion-mechanism-test-for-plani/">Aalto：滑行艇 PMM 建模</a></p>
+<table>
+<thead>
+<tr>
+<th>判断项</th>
+<th>本项目结论</th>
+<th>实施条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>数学结构</td>
+<td>可以叠加未知水动力残差</td>
+<td>力、力矩、坐标和惯量一致</td>
+</tr>
+<tr>
+<td>提高域内精度</td>
+<td>值得验证，不能预先保证提升比例</td>
+<td>独立航次测试优于已校准 MMG</td>
+</tr>
+<tr>
+<td>少量数据是否适合深度学习</td>
+<td>不一定</td>
+<td>必须比较线性/多项式残差与小型 MLP</td>
+</tr>
+<tr>
+<td>直接套用现有 KVLCC2 参数</td>
+<td>不适合目标船验证</td>
+<td>目标船尺度、推进形式与参数必须重新建立</td>
+</tr>
+<tr>
+<td>跨速度、载荷、海况泛化</td>
+<td>有限，需逐项验证</td>
+<td>记录运行包络并设置分布外门控</td>
+</tr>
+<tr>
+<td>替代高速艇姿态模型</td>
+<td>不成立</td>
+<td>必要时扩展横摇或完整航态模型</td>
+</tr>
+<tr>
+<td>直接在线学习并改舵</td>
+<td>当前不建议</td>
+<td>先完成离线、软件在环、影子与闭环验证</td>
+</tr>
+</tbody>
+</table>
+<h3 id="11-30-节以上不能只改一个船速常数">1.1 “30 节以上”不能只改一个船速常数</h3>
+<p>30 kn 约为 15.433 m/s。示例：以水线长 10–20 m 计算，长度傅汝德数约为 1.56–1.10。此计算只是量级说明，具体航态还取决于船型、载荷和重心，不能单凭速度断定已经稳定滑行。</p>
+<p>$$
+Fn_L=\frac{U}{\sqrt{gL}}.
+$$</p>
+<p>高速游艇可能使用双舷外机、艉驱或喷水推进，原有“单桨 + 舵”的力链未必适用。应先建对应的推力矢量、推力作用点和操纵延迟模型，再让网络补偿剩余误差。横倾、纵倾、升沉、湿表面积变化若影响显著，需速度/载荷/航态调度或扩展自由度。</p>
+<h3 id="12-哪些误差适合交给残差网络">1.2 哪些误差适合交给残差网络</h3>
+<table>
+<thead>
+<tr>
+<th>误差来源</th>
+<th>优先处理办法</th>
+<th>是否适合网络补偿</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>度/弧度、节/m/s、艏向正号错误</td>
+<td>修正接口并测试</td>
+<td>否</td>
+</tr>
+<tr>
+<td>传感器时间偏移、杆臂、航向偏差</td>
+<td>同步和标定</td>
+<td>否</td>
+</tr>
+<tr>
+<td>质量、重心、推进形式错误</td>
+<td>建立目标船物理参数</td>
+<td>否</td>
+</tr>
+<tr>
+<td>现有 MMG 数值/零速分支错误</td>
+<td>修复内核及回归验证</td>
+<td>否</td>
+</tr>
+<tr>
+<td>未建模的非线性水动力、模块干涉</td>
+<td>可先尝试结构化残差</td>
+<td>是，限已覆盖工况</td>
+</tr>
+<tr>
+<td>稳定的执行器滞后</td>
+<td>先建执行器模型，再考虑时序残差</td>
+<td>有条件</td>
+</tr>
+<tr>
+<td>风浪流随机扰动、传感器噪声</td>
+<td>环境估计、滤波、概率误差评价</td>
+<td>不能当成确定性船体力学习</td>
+</tr>
+<tr>
+<td>缺失横摇/纵倾状态</td>
+<td>增加观测或扩展模型</td>
+<td>仅靠无记忆网络通常不充分</td>
+</tr>
+</tbody>
+</table>
+<h2 id="2-推荐结构在力和力矩层修正">2. 推荐结构：在力和力矩层修正</h2>
+<div class="review-figure"><pre><code class="language-mermaid">flowchart TB
+  A[同步后的状态与实际执行器量] --&gt; B[目标船 MMG 或扩展 MMG]
+  A --&gt; C[归一化与残差网络]
+  A --&gt; D[数据质量与模型有效域]
+  C --&gt; E[物理尺度限幅]
+  D --&gt; F[门控系数与状态]
+  E --&gt; G[受限残差力与力矩]
+  F --&gt; G
+  B --&gt; H[合力与合力矩]
+  G --&gt; H
+  H --&gt; I[质量阵求解与一致积分]
+  I --&gt; J[运动预测与误差记录]
+</code></pre><p><em>图 1：推荐的力级残差结构。预测与诊断是第一阶段用途。</em></p></div>
+<h3 id="21-方程尺度与修正位置">2.1 方程、尺度与修正位置</h3>
+<p>以下为固定质量参数、已统一处理水流与坐标变换的三自由度简化表示。船体系取 x 向前、y 向右舷、z 向下；状态原点选重心并贯穿数据与模型。</p>
+<p>$$
+\boldsymbol\nu=[u,v,r]^T,\qquad
+M\dot{\boldsymbol\nu}+\boldsymbol c
+=\boldsymbol\tau_{\mathrm{MMG}}+\boldsymbol\tau_{\mathrm{env}}
++\Delta\boldsymbol\tau_\theta.
+$$</p>
+<p>其中 $M$ 为刚体与附加质量/惯量组合，$\boldsymbol c$ 为一致推导的惯性耦合等项。$X,Y$ 单位 N，$N$ 单位 N·m；力矩必须关于相同原点。已有风载项不能在 MMG 与环境模块中重复相加。时变水流需处理相对速度导数；若附加质量随航态变化，必须重推相关项，不能直接把常量质量阵替换成时变矩阵后继续使用旧方程。</p>
+<p>$$
+\Delta\boldsymbol\tau_\theta
+=\alpha(\boldsymbol z)\,S_\tau\tanh\!\left(f_\theta(\widetilde{\boldsymbol z})\right),
+\qquad 0\leq\alpha\leq1.
+$$</p>
+<p>$\widetilde{\boldsymbol z}$ 是仅用训练集统计量归一化后的特征；$S_\tau=\operatorname{diag}(s_X,s_Y,s_N)$ 是有物理单位的正尺度。三个尺度根据目标船有效域内的力范围、参数不确定性和验证结果确定。可以按速度/载荷平滑调度，但须设置合理正下限与总上限；不要直接令它等于“瞬时 MMG 合力的某个百分比”，否则平衡工况下合力接近零时无法补偿偏差。</p>
+<p>$\alpha$ 综合模型有效域、输入质量和分布外指标；门控正常变化使用迟滞与平滑过渡。无效输入、非有限输出必须立即使预测失效，而不是继续混入网络结果。残差有界不等于系统稳定，有界力长期作用仍可能产生大偏差。若基础 MMG 本身也超出有效域，应报告“模型不可用”，不能把关闭网络称作已验证的安全回退。</p>
+<h3 id="22-网络输入与模型选择">2.2 网络输入与模型选择</h3>
+<p>首版建议比较两个隐藏层、每层 32 或 64 单元的 MLP；这是搜索起点，不是已经调好的结构。输出为三个残差分量。只有在控制目标和观测能力足够时才使用完整三自由度残差。</p>
+<table>
+<thead>
+<tr>
+<th>特征组</th>
+<th>首选量</th>
+<th>注意事项</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>运动</td>
+<td>对水 $u,v$、船体角速度 $r$</td>
+<td>对地速度不能不加说明地替代对水速度</td>
+</tr>
+<tr>
+<td>操纵</td>
+<td>实际舵/转向角、实际左右桨轴转速</td>
+<td>指令量与实际量分别记录</td>
+</tr>
+<tr>
+<td>高速航态</td>
+<td>横倾、纵倾、左右 trim、必要的角速度</td>
+<td>多步预测时也需能预测或提供这些量</td>
+</tr>
+<tr>
+<td>工况</td>
+<td>质量、重心、载荷、推进配置</td>
+<td>航次元数据，不凭网络猜测</td>
+</tr>
+<tr>
+<td>环境</td>
+<td>相对风、可用的水流估计与质量</td>
+<td>缺失时标记，并限定验证结论</td>
+</tr>
+<tr>
+<td>时间信息</td>
+<td>仅因果历史窗口、实际采样间隔</td>
+<td>不把未来观测、航次编号或绝对位置当捷径</td>
+</tr>
+</tbody>
+</table>
+<p>若 MLP 残差存在明显时序相关，可比较短历史 MLP、GRU 或 TCN。历史长度根据响应时间和验证集选择，不照搬大型船的采样周期。用历史弥补隐状态只能扩大已验证的适用范围，不能保证识别所有航态。</p>
+<p>**预测泄漏特别检查：**若预测未来 10 秒，却把未来实测横倾、trim 或水流输入网络，得到的是条件预测，不能宣称为在线自由预测效果。报告必须分别说明“已知未来操纵输入的模型评价”和“真实部署输入条件”的结果。</p>
+<h3 id="23-从导数标签到多步滚动训练">2.3 从导数标签到多步滚动训练</h3>
+<p>在状态与质量参数可靠时，可构造预训练标签：</p>
+<p>$$
+\Delta\boldsymbol\tau^*
+=M\dot{\boldsymbol\nu}_{\mathrm{obs}}+\boldsymbol c
+-\boldsymbol\tau_{\mathrm{MMG}}-\boldsymbol\tau_{\mathrm{env}}.
+$$</p>
+<p>实船通常没有直接测得的总水动力，因此这只是由观测和模型得到的“等效残差标签”。质量阵错误会污染标签；侧向与艏摇耦合时不能把三轴分别当成独立质量乘加速度。带噪速度差分会放大噪声，优先采用校准后的状态估计、离线平滑与多步滚动损失。平滑只在各自航次/数据分区内部执行，不能跨训练测试边界；在线输入必须使用可部署的因果估计器。</p>
+<p>$$
+\mathcal L=\sum_{h\in\mathcal H}\lambda_h
+\left\|W_x(\widehat x_{k+h}-x_{k+h})\right\|^2
++\lambda_\tau\left\|S_\tau^{-1}\Delta\boldsymbol\tau_\theta\right\|^2
++\lambda_w\|\theta\|^2.
+$$</p>
+<p>速度、角速度、位置分别设置权重；航向误差取最短角差。残差正则避免网络完全替代物理项。先固定已校准 MMG 再训练残差；若以后联合优化，应增加物理参数先验并检查可辨识性。将物理方程加入损失不自动保证守恒、被动性或闭环稳定。</p>
+<h2 id="3-结合当前项目的实际实施步骤">3. 结合当前项目的实际实施步骤</h2>
+<p>当前 <a href="../../control/sim/mmg_plant.h">mmg_plant.h</a> 已有三自由度被控对象、船体/桨/舵力链及 <code>fx_dist/fy_dist/fn_dist</code>。<code>v</code> 为重心横荡速度，内部转换到船中；<code>delta_act</code> 特例使用度。默认 KVLCC2 工况与高速游艇不同，不能仅覆盖 <code>u0</code> 就作为目标船。现有 <a href="../../control/include/autopilot_core.h">sensor_input_t</a> 只有航向、角速度、舵角、船速和海况索引，不足以承载完整辨识数据。</p>
+<div class="review-figure"><pre><code class="language-mermaid">flowchart TB
+  A[P0 修正内核并建立目标船基线] --&gt; B[P1 明确观测能力与采集契约]
+  B --&gt; C[P2 采集试验与整航次数据划分]
+  C --&gt; D[P3 物理参数校准]
+  D --&gt; E[P4 简单残差和神经网络比较]
+  E --&gt; F[P5 独立航次与分布外验证]
+  F --&gt; G[P6 C 推理对照与软件在环]
+  G --&gt; H[P7 实船影子预测]
+  H --&gt; I[另行评审控制用途]
+</code></pre><p><em>图 2：从当前代码到目标船混合模型的实施顺序。</em></p></div>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>具体任务</th>
+<th>交付物 / 通过条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P0</td>
+<td>处理前文发现的零速分支、参数检查、积分时序和交叉验证失效问题；确认坐标/单位</td>
+<td>确定性的物理内核和数值回归报告</td>
+</tr>
+<tr>
+<td>P1</td>
+<td>确定目标船推进、传感器、时钟、实际执行器反馈</td>
+<td>观测矩阵、元数据、传感器到通用协议适配</td>
+</tr>
+<tr>
+<td>P2</td>
+<td>按第 5 节采集，生成原始档案与质量报告</td>
+<td>无伪同步、可追溯的航次数据</td>
+</tr>
+<tr>
+<td>P3</td>
+<td>先辨识推进/执行器，再约束优化水动力参数</td>
+<td>已校准 MMG 与参数置信范围</td>
+</tr>
+<tr>
+<td>P4</td>
+<td>冻结物理模型；训练线性/多项式、小 MLP；必要时再加时序模型</td>
+<td>训练配置、随机种子、归一化参数、权重</td>
+</tr>
+<tr>
+<td>P5</td>
+<td>保留整航次测试集，分速度/载荷/方向/环境统计</td>
+<td>相对基线增益、最差工况和失效边界</td>
+</tr>
+<tr>
+<td>P6</td>
+<td>导出静态网络并测试 Python/C 一致性、积分与门控</td>
+<td>黄金向量、目标硬件耗时/内存报告</td>
+</tr>
+<tr>
+<td>P7</td>
+<td>同步运行基线和混合预测，记录误差，预测不驱动舵</td>
+<td>新航次证据与版本冻结记录</td>
+</tr>
+</tbody>
+</table>
+<h3 id="31-内核改造落点待实施">3.1 内核改造落点（待实施）</h3>
+<ol>
+<li>将当前 step 中的力计算和状态积分拆开，提取无副作用的 <code>mmg_rhs()</code>。输出明确区分船体、推进、转向、环境、学习残差，便于诊断。</li>
+<li>新增独立 <code>mmg_residual_eval()</code>，输入状态、实际执行器、航态与质量，输出残差、门控值、有效域状态。首版为无记忆 MLP，零权重时精确恢复物理基线。</li>
+<li>现有 <code>fx_dist/fy_dist/fn_dist</code> 可做离线原型注入验证，但不能长期同时承担“真实环境扰动”和“学习补偿”两个含义，且需核对力矩参考点。</li>
+<li>使用 RK 等积分器时，每个 stage 在相应状态重新计算力。RNN 隐状态只在约定采样拍推进一次，不能每个 RK 子步推进一次；MLP 本身无隐状态副作用。</li>
+<li>C99 侧优先静态数组权重，模型包绑定输入顺序、单位、归一化、物理参数版本、有效域、训练数据摘要与哈希。缺模型、NaN、超域和超时分别有显式状态。</li>
+<li>模型预测与 <code>auto_tuner</code> 的 K/T、增益调度之间保持明确边界。不能未经稳定性检查直接把网络修正后的局部线性化参数灌入在线极点配置。</li>
+</ol>
+<p>这些训练与 C 推理模块是本方案提出的后续开发项；本次实际新增代码只包括数据采集、标记、审计和测试，没有修改控制回路或声称已训练出模型。</p>
+<h3 id="32-训练数据划分与精度验收">3.2 训练数据划分与精度验收</h3>
+<div class="review-figure"><pre><code class="language-mermaid">flowchart LR
+  A[原始整航次] --&gt; B[按日期和载荷分组]
+  B --&gt; C[训练航次]
+  B --&gt; D[验证航次]
+  B --&gt; E[封存测试航次]
+  C --&gt; F[拟合滤波与归一化参数]
+  F --&gt; G[固定参数后应用各分区]
+  D --&gt; G
+  E --&gt; G
+</code></pre><p><em>图 3：先分航次再切窗口。相邻窗口随机拆分会虚增测试精度。</em></p></div>
+<p>可从整航次约 60/20/20 的分组比例起步，但每类工况必须有独立测试航次；样本少时优先留一航次交叉验证。所有参数选择只看训练/验证部分。测试集只在方案冻结后评价，不反复调参。</p>
+<p>至少比较：未校准 MMG、<strong>已校准 MMG（主要基准）</strong>、MMG + 简单残差、MMG + MLP；数据足够再比较 GRU/TCN 与纯数据模型。使用同一输入、同一初始化、同一测试航次和同一预测时域。</p>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>评价办法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>状态误差</td>
+<td>$u,v,r$ 的 RMSE、偏置、95% 误差分位，分别以实际单位报告</td>
+</tr>
+<tr>
+<td>预测误差</td>
+<td>候选 1/5/10 秒时域的航向、横向位置误差；另做完整航段自由滚动</td>
+</tr>
+<tr>
+<td>高速适配</td>
+<td>分速度、载荷、左右转、trim、环境列出结果，不只给总体平均</td>
+</tr>
+<tr>
+<td>动力学合理性</td>
+<td>残差饱和比例、超域比例、平衡漂移、异常能量注入迹象</td>
+</tr>
+<tr>
+<td>部署行为</td>
+<td>延迟、丢传感器、时钟跳变、权重损坏、门控切换与回退</td>
+</tr>
+<tr>
+<td>不确定性</td>
+<td>按航次 bootstrap 给区间，不能把同一航次的百万采样点当成百万独立试验</td>
+</tr>
+</tbody>
+</table>
+<p>建议立项时冻结验收门：关键指标较<strong>已校准</strong> MMG 明显改善，改善幅度超过观测误差与航次间方差；关键高速/载荷分层无不可接受退化，长滚动不出现数值发散。若需要数值研发目标，可暂以关键航向指标平均降低 20%、各关键分层退化不超过 5% 作讨论起点，最终须按测量噪声与操控需求确认。它们是待确认目标，不是论文结论或当前承诺；基线误差接近零时改用绝对误差门限。</p>
+<h2 id="4-实船观测先明确能训练到什么程度">4. 实船观测：先明确能训练到什么程度</h2>
+<h3 id="41-两条可落地路线">4.1 两条可落地路线</h3>
+<table>
+<thead>
+<tr>
+<th>路线</th>
+<th>最低观测能力</th>
+<th>可以得到的结果</th>
+<th>暂不能宣称</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A：航向响应先行</td>
+<td>真航向、角速度、实际转向角、速度、左右实际转速、姿态与时钟</td>
+<td>限定工况的航向/转向响应等效修正</td>
+<td>已准确识别三轴水动力残差</td>
+</tr>
+<tr>
+<td>B：完整三自由度</td>
+<td>A + 可靠对水纵横速度，或经验证的流速/状态估计 + 质量惯量信息</td>
+<td>目标有效域内的力/力矩混合模型</td>
+<td>任意海况、载荷与航态均有效</td>
+</tr>
+</tbody>
+</table>
+<p>路线 A 可用航向滚动损失先探索局部艏摇响应。没有横向观测时，艏摇残差可能吸收横荡误差，不能将它解释为独立真实艏摇水动力。不要为了凑齐三输出，把缺失的 $v$ 填为零。</p>
+<h3 id="42-速度杆臂与姿态转换">4.2 速度、杆臂与姿态转换</h3>
+<p>在水平近似下，由 GNSS 对地 N/E 速度与真航向可得船体系<strong>对地</strong>速度：</p>
+<p>$$
+\begin{bmatrix}u_g\\v_g\end{bmatrix}
+=\begin{bmatrix}\cos\psi&amp;\sin\psi\\-\sin\psi&amp;\cos\psi\end{bmatrix}
+\begin{bmatrix}V_N\\V_E\end{bmatrix},\qquad
+\begin{bmatrix}u_r\\v_r\end{bmatrix}
+=\begin{bmatrix}u_g\\v_g\end{bmatrix}-R^T(\psi)\boldsymbol V_c.
+$$</p>
+<p>$\boldsymbol V_c$ 为 N/E 水流。未知水流时得到的不是可靠对水速度，应标记为代理状态或只做对地条件预测。仅靠 COG 与 heading 的差值，不能分离侧滑和横向流。显著横倾/纵倾时使用完整三维姿态旋转。</p>
+<p>GNSS 天线与 IMU 常不在重心。若 $\boldsymbol l$ 从模型原点指向传感器，速度需减去 $\boldsymbol\omega\times\boldsymbol l$；加速度还需考虑角加速度与向心项。IMU 的比力要经安装变换和重力处理后才是惯性加速度，船体系速度导数又涉及旋转项，不能直接用 <code>specific_force_y_mps2</code> 当 $\dot v$。</p>
+<p>采集时分别保存 roll/pitch 和 p/q/r。三自由度近似下可用 $\dot\psi\approx r$，明显姿态变化时应使用姿态运动学转换。真航向与磁航向不可混用。单天线 COG 也不是静止或侧滑时的艏向测量。</p>
+<h3 id="43-建议采集量与节拍">4.3 建议采集量与节拍</h3>
+<p>下表是采集系统设计起点，最终按传感器原生输出、运动带宽、存储和同步能力确认；提高记录频率不能制造传感器没有的带宽。</p>
+<table>
+<thead>
+<tr>
+<th>来源</th>
+<th>主要记录量</th>
+<th>建议起始频率</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>IMU / AHRS</td>
+<td>真航向、roll/pitch、p/q/r、三轴比力及有效状态</td>
+<td>50–100 Hz</td>
+<td>姿态与动态响应</td>
+</tr>
+<tr>
+<td>GNSS / 双天线</td>
+<td>N/E/D 速度、位置、真航向、定位质量和精度</td>
+<td>10–20 Hz</td>
+<td>运动轨迹与速度约束</td>
+</tr>
+<tr>
+<td>转向执行器</td>
+<td>指令角、实际角，双推进器分别记录</td>
+<td>20–50 Hz 或原生更高</td>
+<td>延迟、饱和、回差</td>
+</tr>
+<tr>
+<td>推进 ECU</td>
+<td>左右实际桨轴转速、油门、trim</td>
+<td>10–50 Hz</td>
+<td>推进与干涉建模</td>
+</tr>
+<tr>
+<td>对水速度/流速</td>
+<td>已校准速度分量或独立流速估计</td>
+<td>按设备原生频率</td>
+<td>分离水流与船体响应</td>
+</tr>
+<tr>
+<td>风与环境</td>
+<td>相对风分量、浪况记录、流况说明</td>
+<td>按设备原生频率</td>
+<td>环境分层与模型解释</td>
+</tr>
+<tr>
+<td>人工与配置</td>
+<td>航段开始结束、控制模式、载荷变化、异常</td>
+<td>事件触发</td>
+<td>标签与可追溯性</td>
+</tr>
+</tbody>
+</table>
+<p>每条数据同时记录设备采样时间、时钟 ID、源序号、主机 UTC 接收时间和单调接收时间。设备时间缺失就明确记空；主机收包时间不能冒充设备采样时间。存在 PPS/PTP 等能力时优先建立共同时间基准，并量测固定延迟和漂移。</p>
+<p>以 30 kn 为例，100 ms 时间偏差对应约 1.54 m 的沿程错位。若最高关注频率为 $f_{\max}$，允许时间误差应由相位预算推导：$\Delta\phi=2\pi f_{\max}\Delta t$。例如 0.5 Hz 下 10 ms 为 1.8° 相位误差；这只是预算示例，不是所有船统一的同步门限。插值不能消除未知延迟。</p>
+<h2 id="5-实船数据采集流程">5. 实船数据采集流程</h2>
+<div class="review-figure"><pre><code class="language-mermaid">flowchart TB
+  A[填写船舶和传感器元数据] --&gt; B[码头检查单位 正号 杆臂 时钟]
+  B --&gt; C[静态记录与低速接口验证]
+  C --&gt; D[分速度和载荷开展批准航段]
+  D --&gt; E[每航段检查质量与补采需求]
+  E --&gt; F[正常收尾 生成质量报告]
+  F --&gt; G[原始数据双份保存与哈希核验]
+  G --&gt; H[独立航次测试集封存]
+</code></pre><p><em>图 4：采集以航段为单位闭环检查，避免结束后才发现缺少实际舵角或时钟失配。</em></p></div>
+<h3 id="51-出航前">5.1 出航前</h3>
+<ol>
+<li>填写船型、尺度、排水质量/载荷、重心、推进配置、燃油与人数、传感器型号/固件和安装位置。缺失的惯量参数列入待估计项，不填造假精确值。</li>
+<li>测量传感器相对模型原点的杆臂，核对艏向、左右转正号、桨轴转速方向、trim 定义及单位换算。记录发动机与桨轴传动比。</li>
+<li>独立检查采样时间与接收时间，记录同步方式、最大误差、固定延迟、时钟重启和漂移。台架做断线、重复包、乱序和磁盘剩余空间检查。</li>
+<li>明确现场批准的速度、转向角/角速率、姿态、海况和中止条件。高速测试的具体幅值由船舶资料与现场负责人确定，本文不把仿真中的大舵角试验直接搬到实船。</li>
+<li>首先在码头记录静态数据与受控低速反馈检查，确认实际转向角和转速真正变化，质量状态能正确上传。</li>
+</ol>
+<h3 id="52-试验矩阵与顺序">5.2 试验矩阵与顺序</h3>
+<p>每个工况单元是“速度段 × 载荷/重心 × trim/推进配置 × 环境 × 操纵类型”。不要把所有点的笛卡尔积机械执行，应优先覆盖计划使用的运行包络及当前模型误差大的区域。</p>
+<table>
+<thead>
+<tr>
+<th>顺序</th>
+<th>航段类型</th>
+<th>主要识别内容</th>
+<th>记录重点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>稳态直航、往返重复</td>
+<td>配平、阻力/推进平衡、环境偏置</td>
+<td>实际速度、转速、trim、风流</td>
+</tr>
+<tr>
+<td>2</td>
+<td>批准范围内的平缓变速</td>
+<td>推进动态和速度依赖</td>
+<td>左右推进差异与姿态过渡</td>
+</tr>
+<tr>
+<td>3</td>
+<td>小幅左右转向响应</td>
+<td>转向滞后、局部水动力</td>
+<td>左右对称性、实际角、角速度</td>
+</tr>
+<tr>
+<td>4</td>
+<td>经批准的变化频率/多段操纵</td>
+<td>动态可辨识性、记忆效应</td>
+<td>频带覆盖、无饱和、姿态</td>
+</tr>
+<tr>
+<td>5</td>
+<td>相同工况独立重复</td>
+<td>置信范围与再现性</td>
+<td>不同航次、时间和航向</td>
+</tr>
+<tr>
+<td>6</td>
+<td>验证集专用组合</td>
+<td>已知包络内的新工况</td>
+<td>不参与拟合与超参数选择</td>
+</tr>
+</tbody>
+</table>
+<p>先验证低速采集链路，再逐级接近 30 kn 边界并扩展到批准的更高速度。左右转都需覆盖；同一速度直航大量记录不能替代有信息量的转向响应。自动舵闭环会把状态噪声与操纵输入相关联，因此必须记录目标航向、控制模式与控制器版本；目标航向当前可写入航段记录，若需连续量应扩展协议并升级版本。</p>
+<p>采集时间不宜预先承诺“多少小时足够”。先做小批试采，绘制工况覆盖、参数置信范围和数据量学习曲线，再决定补采。一次航次内的重复不替代跨航次重复；分布外验证可优先用留出工况和离线故障注入完成，无需为检验算法故意超出船舶运行包络。</p>
+<h3 id="53-每航段及收尾">5.3 每航段及收尾</h3>
+<p>航段开始/结束发送人工标记，附速度目标、载荷、控制方式、变化项与异常说明。每段后核对 GNSS/AHRS、实际执行器反馈、时间和存储；关键量缺失就标记该段不用于相应训练目标。</p>
+<p>结束采集后执行审计，保存原始分块与 manifest，生成独立质量报告并复制到第二存储位置核验哈希。保留原始异常报文；清洗输出另存且记录处理版本。未完整收尾或发生时钟重置的文件先恢复和分段，不直接拼接训练。</p>
+<h2 id="6-数据处理采到报文不等于得到训练样本">6. 数据处理：采到报文不等于得到训练样本</h2>
+<div class="review-figure"><pre><code class="language-mermaid">flowchart TB
+  A[厂商原始数据与通用采集记录] --&gt; B[校验时间 单位 正号 质量]
+  B --&gt; C[时钟映射与延迟补偿]
+  C --&gt; D[安装 杆臂 重力 水流处理]
+  D --&gt; E[按航次分训练 验证 测试]
+  E --&gt; F[各分区内滤波 对齐与窗口化]
+  F --&gt; G[物理校准及残差训练]
+  B --&gt; H[异常数据保留并排除或降权]
+</code></pre><p><em>图 5：离线处理流水线。异常不丢档，处理过程保持可追溯。</em></p></div>
+<p>时钟映射可采用分段仿射模型 $t_{\mathrm{ref}}=a_st_s+b_s$，参数来自同步事件或已验证校准，不能仅按“收包时间相等”确定。重启处分段，估计误差与漂移应一并保存。通用采集脚本不自动拟合这一步。</p>
+<p>统一训练节拍前先抗混叠再降采样。连续量允许在限定间隔内插值；执行器指令通常按保持型信号处理；角度先处理环绕。超过允许时间差、长缺口、定位无效、饱和、时钟重置、传感器未校准的样本使用掩码排除，禁止长时间前向填充。</p>
+<p>派生样本建议包含 <code>run_id/leg_id/time_ref</code>、状态估计与协方差、实际执行器量、环境/载荷、原始记录索引、有效掩码、处理版本。参数校准和网络训练使用完全相同的坐标、单位与延迟定义，防止物理模型和网络各自补偿同一误差。</p>
+<h2 id="7-本次可运行采集脚本">7. 本次可运行采集脚本</h2>
+<p>接口尚未确定，按用户选择实现通用采集层；串口、NMEA 2000、CAN 和具体 ECU 需要日后适配。所有工具使用 Python 标准库，当前支持 IPv4 UDP。</p>
+<table>
+<thead>
+<tr>
+<th>文件</th>
+<th>功能</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../control/tools/sea_trial/collect.py">collect.py</a></td>
+<td>UDP 接收、JSONL 离线回放、demo；轮转和同步落盘</td>
+</tr>
+<tr>
+<td><a href="../../control/tools/sea_trial/protocol.py">protocol.py</a></td>
+<td>单位明确的字段契约、严格 JSON、序号/时间质量跟踪</td>
+</tr>
+<tr>
+<td><a href="../../control/tools/sea_trial/mark.py">mark.py</a></td>
+<td>向采集器发送人工航段标记</td>
+</tr>
+<tr>
+<td><a href="../../control/tools/sea_trial/audit.py">audit.py</a></td>
+<td>文件哈希/计数/状态、来源节拍、字段覆盖与质量审计</td>
+</tr>
+<tr>
+<td><a href="../../control/tools/sea_trial/session.example.json">session.example.json</a></td>
+<td>船舶、环境、安装、时钟元数据模板</td>
+</tr>
+<tr>
+<td><a href="../../control/tools/sea_trial/README.md">使用说明</a></td>
+<td>协议示例、参数、退出码与限制</td>
+</tr>
+<tr>
+<td><a href="../../control/tools/tests/test_sea_trial_collection.py">测试</a></td>
+<td>协议、原始字节、分块、回放、UDP 和退出收尾验证</td>
+</tr>
+</tbody>
+</table>
+<div class="review-figure"><pre><code class="language-mermaid">flowchart TB
+  A[GNSS AHRS ECU] --&gt; B[待适配的厂商网关]
+  B --&gt; C[每个来源独立 JSON 事件]
+  C --&gt; D[只读 UDP 采集器]
+  E[人工航段标记] --&gt; D
+  D --&gt; F[原始字节与解析记录]
+  F --&gt; G[完整性与质量报告]
+</code></pre><p><em>图 6：本次实现覆盖采集器及其下游审计；上游硬件驱动待接口确定后增加。</em></p></div>
+<h3 id="71-五秒演示与质量检查">7.1 五秒演示与质量检查</h3>
+<p>以下命令在仓库根目录运行，输出目录和报告文件必须不存在：</p>
+<pre><code class="language-bash">python3 control/tools/sea_trial/collect.py --demo \
+  --metadata control/tools/sea_trial/session.example.json \
+  --duration 5 --rate 20 --out /tmp/mmg_demo_trial_01
+python3 control/tools/sea_trial/audit.py /tmp/mmg_demo_trial_01 \
+  --out /tmp/mmg_demo_trial_01/quality_report.json
+</code></pre>
+<p>demo 自动标注 <code>synthetic</code>，仅检查采集流水线。它不是海试数据、不是动力学仿真，也不能用于声称模型精度。审计的 <code>training_readiness</code> 始终为 <code>not_assessed</code>，避免把“文件正常”误认为“可辨识”。</p>
+<h3 id="72-实船接入命令">7.2 实船接入命令</h3>
+<p>复制模板并填写实际信息后，启动一小时的本机 UDP 接收：</p>
+<pre><code class="language-bash">python3 control/tools/sea_trial/collect.py --udp 127.0.0.1:17771 \
+  --metadata /tmp/boat_trial.json --duration 3600 \
+  --out /tmp/boat_trial_001
+</code></pre>
+<p>网关在另一台机器时，改为采集机实际局域网地址；只接收协议 JSON，不直接解析船载总线。每个来源单独发报，保留源采样时间与序号，不把不同传感器的旧值拼成“同时刻”报文。</p>
+<pre><code class="language-bash">python3 control/tools/sea_trial/mark.py --to 127.0.0.1:17771 &quot;leg_03_start&quot;
+python3 control/tools/sea_trial/mark.py --to 127.0.0.1:17771 &quot;leg_03_end&quot;
+python3 control/tools/sea_trial/audit.py /tmp/boat_trial_001 \
+  --out /tmp/boat_trial_001/quality_report.json
+</code></pre>
+<p>审计应在该会话结束后执行。中途 <code>Ctrl+C</code> 会保留数据并标记 <code>interrupted</code>；操作员需复核哪些航段完整。每个输入报文保留 Base64 原始字节与解析结果，无效报文也留档。默认每 10,000 条分块、每 1 秒 flush/fsync；断电/存储故障仍可能损失未同步数据，不能承诺零丢失。</p>
+<h3 id="73-当前边界与下一步">7.3 当前边界与下一步</h3>
+<p>本次完成的是可演示、可回放、可接网关的采集与审计工具，以及模型实施设计。尚未完成厂商驱动、自动时间同步、状态估计、训练脚本、C 网络推理和实船闭环验证。这些步骤依赖目标船推进形式与传感器清单，不能用模拟报文替代。</p>
+<p>下一步的最小有效动作是：确定传感器与执行器反馈接口，取得一小批带原始时间和质量标记的试采数据，先检查路线 A/B 的观测条件，再决定网络输出维数与是否需要扩展 MMG 自由度。优先证明“已校准 MMG 仍存在可重复、可预测的残差”，再增加网络复杂度。</p>
+<h3 id="74-本次验证记录">7.4 本次验证记录</h3>
+<p>2026-10-27 在本机执行 8 项自动化测试，全部通过，含真实回环 UDP 接收与 SIGTERM 后同步收尾。另运行 5 秒、20 Hz demo，得到 100 条观测，分块哈希和计数审计无错误；全部保留模拟数据和未验证同步标记。以上验证覆盖软件采集链路，不代表实船采样质量或混合模型预测精度。</p>
+
+<script src="file:///home/jim/.cursor/extensions/allwin-antony.md-viewer-1.1.4-universal/resources/katex/katex.min.js"></script>
+<script src="file:///home/jim/.cursor/extensions/allwin-antony.md-viewer-1.1.4-universal/resources/katex/auto-render.min.js"></script>
+<script src="file:///home/jim/.cursor/extensions/allwin-antony.md-viewer-1.1.4-universal/resources/mermaid/mermaid.min.js"></script>
+<script>
+async function renderAll() {
+    try {
+        // 数学公式包括表格单元格；代码块中的美元符号不作为公式。
+        if (true && !window.renderMathInElement) {
+            throw new Error('KaTeX resources unavailable');
+        }
+        if (window.renderMathInElement) {
+            renderMathInElement(document.body, {
+                delimiters: [
+                    { left: '$$', right: '$$', display: true },
+                    { left: '$', right: '$', display: false },
+                    { left: '\\(', right: '\\)', display: false },
+                    { left: '\\[', right: '\\]', display: true }
+                ],
+                throwOnError: false,
+                strict: 'ignore'
+            });
+        }
+        // 渲染 mermaid 图
+        const diagrams = document.querySelectorAll('pre code.language-mermaid');
+        if (diagrams.length && !window.mermaid) throw new Error('Mermaid resources unavailable');
+        if (diagrams.length) {
+            document.querySelectorAll('pre code.language-mermaid').forEach(function (el) {
+                var pre = el.closest('pre');
+                if (pre) pre.classList.add('mermaid-block');
+            });
+            mermaid.initialize({
+                startOnLoad: false,
+                theme: 'default',
+                flowchart: {nodeSpacing: 18, rankSpacing: 22, padding: 8},
+                themeVariables: {fontSize: '14px'},
+                securityLevel: 'loose',
+                fontFamily: "'Noto Sans CJK SC', 'Noto Serif CJK SC', 'AR PL UKai CN', sans-serif"
+            });
+            await mermaid.run({ querySelector: 'pre code.language-mermaid' });
+        }
+        await document.fonts.ready;
+        await Promise.all(Array.from(document.images, img => img.complete ? Promise.resolve() :
+            new Promise(resolve => { img.onload = resolve; img.onerror = resolve; })));
+        if (document.querySelector('.katex-error') ||
+            Array.from(document.images).some(img => !img.naturalWidth)) {
+            throw new Error('Invalid formula or missing image');
+        }
+        // Shrink only oversized display equations, preserving complete expressions.
+        document.querySelectorAll('.katex-display').forEach(el => {
+            const equation = el.querySelector('.katex');
+            if (equation && equation.scrollWidth > el.clientWidth) {
+                equation.style.fontSize = (100 * el.clientWidth / equation.scrollWidth) + '%';
+            }
+        });
+        document.documentElement.dataset.renderStatus = 'ready';
+    } catch (e) {
+        document.documentElement.dataset.renderStatus = 'error';
+        document.documentElement.dataset.renderError = String(e);
+        console.error('render error:', e);
+    }
+}
+renderAll();
+</script>
+</body>
+</html>

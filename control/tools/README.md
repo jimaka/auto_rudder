@@ -1,4 +1,4 @@
-# 仿真可视化工具（tools/）
+# 仿真可视化与数据采集工具（tools/）
 
 `plot_sim.py` 读取 `ar_sim` 导出的 CSV，生成多子图分析图与机动极坐标轨迹图。
 `animate_sim.py` 读取 CSV，生成时间演化的动画视频（MP4/GIF）。
@@ -6,6 +6,10 @@
 ESC 增益/J 收敛与全链路概览三张效果图（见 `docs/auto_tuning/自动调参测试用例.md` §6.4）。
 `esc_monitor.py` 专门监测 ESC 当前窗口代价、上窗代价、Kp/Kd 梯度及增益，支持 CSV 离线回放、
 实时跟随追加日志和无 GUI 图片导出；它只读数据，不发送调参或执行器命令。
+
+## MMG 实船通用数据采集
+
+[sea_trial 工具](sea_trial/README.md) 提供只读 UDP JSON 采集、JSONL 回放、模拟数据、航段标记和质量审计，供 MMG 参数辨识与残差学习准备数据。它仅使用 Python 标准库，保留原始报文、采样/接收时间和质量标记；具体传感器及 ECU 驱动待接口确定后适配。
 
 ## 依赖
 

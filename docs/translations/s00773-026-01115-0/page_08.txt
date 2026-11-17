@@ -1,0 +1,162 @@
+PAGE 8
+
+[0] (51.0,33.5,544.3,41.9) 284
+Journal of Marine Science and Technology (2026) 31:277–297
+
+[1] (51.0,58.4,289.1,80.9) wind states ω are provided, the entire dataset is deﬁned as
+follows:
+
+[2] (51.0,88.5,221.1,125.6) D ≡
+
+xn(t), un(t), ωn(t) | t ∈[t0,n, t1,n]
+
+
+[3] (221.0,96.6,289.1,115.3) n=1,2,...,N .
+(23)
+
+[4] (51.0,122.1,289.1,189.1) Here, t represents the time step, and n represents the index
+of a time-series sample. Using this dataset, numerical sim-
+ulation of the ship’s state can be performed for any given
+time-series.
+The predicted state variables ˆxn(t; θ) are deﬁned as
+
+[5] (53.2,195.7,129.8,214.2) ˆxn(t; θ) = xn(t0,n)
+
+[6] (97.8,206.1,119.7,243.2) +
+ t
+
+[7] (113.0,211.6,258.5,248.7) t0,n
+f
+
+
+ˆxn(τ; θ), un(τ), ωn(τ); θ
+
+dτ
+
+[8] (111.1,242.0,198.5,260.5) for n = 1, 2, . . . , N.
+
+[9] (272.5,220.2,289.2,230.2) (24)
+
+[10] (51.0,267.9,289.1,309.9) Finally,thepredictionaccuracyisquantiﬁedbytheprediction
+error, deﬁned as the difference between the observed velocity
+components ν and the simulated values ˆν.
+
+[11] (51.0,329.7,257.5,341.7) 4 Validation by numerical experiments
+
+[12] (51.0,356.3,289.1,403.6) This section aims to quantitatively validate the effective-
+ness of the proposed hybrid model by evaluating its motion
+prediction accuracy through comparative experiments with
+conventional models.
+
+[13] (51.0,418.9,154.2,429.9) 4.1 Measurement data
+
+[14] (51.0,444.7,289.2,716.2) The dataset used for training and testing in this study was
+generated through free-running model tests conducted at the
+Inukai Pond facility of the University of Osaka. A 1/108.33
+scale model of the VLCC M.V. ESSO OSAKA was selected
+as the subject ship. Although the full-scale vessel typically
+requires tug assistance for berthing, this ship was chosen due
+to the availability of detailed model parameters and an exist-
+ing free-running model suitable for data acquisition. Each
+test was conducted at the center of the experimental pool,
+ignoring the presence of a quay and shallow water effects.
+The principal particulars of the model ship are listed in Table
+2. The loading condition was set to correspond to the full-
+scale trial conditions.
+The model ship is equipped with a high-precision onboard
+measurement system, which includes a Fiber Optic Gyro-
+scope (FOG), three Global Navigation Satellite System
+(GNSS) receivers (Magellan Systems Japan MJ-3021-GM4-
+QZS-EVK), and two ultrasonic anemometers (Gill PGWS-
+100-3). These instruments were used to record the time-series
+of the ship’s state vector x(t) and the true wind vector ωT (t).
+Regarding the data processing, all measurements were
+originally performed at a sampling frequency of 10 Hz. The
+
+[15] (306.2,59.5,498.5,68.1) Table 2 Principal particulars of subject ship Esso Osaka
+
+[16] (306.2,75.8,540.0,84.2) Item
+Value
+
+[17] (306.2,94.6,531.5,103.9) Length between perpendicular: Lpp(m)
+3.0
+
+[18] (306.2,107.5,540.0,116.1) Ship breadth: B(m)
+0.489
+
+[19] (306.2,120.5,540.0,129.1) Ship draft: d(m)
+0.201
+
+[20] (306.2,133.4,540.0,142.8) Diameter of propeller: Dp(m)
+0.084
+
+[21] (306.2,140.0,544.3,171.6) Area of rudder: AR
+
+
+m2
+0.0106
+
+[22] (306.2,158.6,540.0,175.6) Diameter of bow thruster: DBT : (m)
+0.050
+
+[23] (306.2,171.6,540.0,188.6) Diameter of stern thruster: DST : (m)
+0.050
+
+[24] (306.2,185.6,539.8,194.2) Mass: m (kg)
+244.6
+
+[25] (306.2,198.6,540.0,207.9) Longitudinal center of gravity: xG(m)
+0.094
+
+[26] (306.2,205.1,540.0,236.7) Transverse projected area: AT
+
+
+m2
+0.135
+
+[27] (306.2,218.4,540.0,250.0) Lateral projected area: AL
+
+
+m2
+0.520
+
+[28] (306.2,238.1,540.0,247.5) Block coefﬁcient: Cb
+0.830
+
+[29] (306.2,278.9,544.3,563.0) ship’spositiontrajectory(x0, y0)wasderivedfromtheGNSS
+receivers and converted to the midship position. To ensure
+high positioning accuracy, the Centimeter Level Augmenta-
+tion Service (CLAS) was utilized. Furthermore, the relative
+distancebetweenthetwoGNSSreceiverswasmonitoreddur-
+ing the tests, and only data with a distance error of less than
+5cm were used to guarantee reliability. The surge and sway
+velocities were estimated by numerically differentiating the
+midship trajectory using a second-order central difference
+method (with a differential time of t = 1.0 s) and smooth-
+ing the results with a linear Kalman ﬁlter.
+The heading angle ψ was calculated based on the rela-
+tive position vector between the fore and aft GNSS antennas.
+This approach was adopted to eliminate the inﬂuence of sen-
+sor drift observed in the FOG, which was approximately 5
+degrees per 10min. The yaw rate r was directly measured by
+the FOG and processed using a low-pass ﬁlter with a cutoff
+frequency of 0.2 Hz. Wind disturbances were modeled as a
+function of time. To mitigate spatial dependency, apparent
+wind velocities measured by the two onboard anemometers
+were converted into local true wind velocities and then aver-
+aged to determine the environmental parameters.
+The maneuvering data collected include the following:
+
+[30] (311.1,581.7,546.8,716.2) – Berthing maneuver: These were included to cover com-
+plexmaneuveringmotiondataforberthingandunberthing
+in the low-speed range, which are difﬁcult to obtain in
+standard turning and zigzag tests.
+– Turning test and zigzag test: These were selected as the
+baseline data for verifying model accuracy, because they
+are standard maneuvers widely used to evaluate a ship’s
+turning ability, course-keeping ability, and yaw-checking
+performance
+– Random maneuver: These inputs were introduced to efﬁ-
+ciently enhance the model’s generalization performance
+
+[31] (52.7,736.0,92.5,751.9) 123

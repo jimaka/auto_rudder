@@ -1,0 +1,141 @@
+PAGE 7
+
+[0] (51.0,33.5,544.3,41.9) Journal of Marine Science and Technology (2026) 31:277–297
+283
+
+[1] (51.0,58.3,225.8,68.3) 3.4.3 OOD detection based on kNN distance
+
+[2] (51.0,83.4,289.2,579.0) In this study, a kNN distance-based detection mechanism
+is introduced to prevent the FNN from making unreliable
+corrections on OOD inputs. If an OOD input is detected, the
+FNN output is set to zero, and only the output of MMG model
+is used [39].
+Regarding the choice of the OOD detection method, com-
+parisons were made with other approaches such as ensemble
+methods (e.g., MC Dropout)[40, 41], generative models
+(e.g., VAE)[42], and statistical distances (e.g., Mahalanobis
+distance)[43]. First, in terms of computational efﬁciency
+for real-time implementation, ensemble methods generally
+require multiple forward passes, signiﬁcantly increasing the
+computational load. In contrast, the proposed kNN-based
+method utilizes the low-dimensional feature vector (zt ∈
+R64) extracted from the intermediate layer of the FNN.
+Distance calculations between a 64-dimensional vector and
+thousands of data points can be completed in the order of
+milliseconds on modern CPUs. Therefore, the computational
+load is negligible relative to the 1 Hz simulation cycle, mak-
+ing it highly suitable for real-time control loops. Second,
+regarding data characteristics, generative models risk over-
+ﬁtting when training data is limited. Furthermore, statistical
+methods like Mahalanobis distance assume a Gaussian distri-
+bution, which may not capture the complex manifold of ship
+maneuvering motions (e.g., Random maneuvers). The kNN
+approach is non-parametric and makes no assumptions about
+the data distribution, allowing for robust detection based on
+local density in the semantic feature space learned by the
+FNN. Therefore, considering the trade-off between compu-
+tational cost and robustness with limited data, we selected
+the kNN distance method.
+To increase the reliability of OOD detection, the kNN dis-
+tance is calculated using the feature vector zt extracted from
+the intermediate layers of the FNN [44]. This vector is a high-
+dimensional activation vector obtained just before the output
+layer when the input state st at time t is given to the FNN.
+It represents the learned semantic feature in the training pro-
+cess. We deﬁne dkNN(zt) as the average Euclidean distance
+between zt and its k-nearest feature vectors from the training
+data
+
+[3] (51.0,598.8,106.4,622.9) dkNN(zt) = 1
+
+[4] (101.4,612.8,105.8,622.7) k
+
+[5] (109.3,595.0,123.4,633.4) k
+
+
+[6] (110.0,618.9,122.5,633.0) i=1
+
+[7] (125.0,594.3,289.1,643.4) zt −z(i)
+NN
+
+2 .
+(18)
+
+[8] (51.0,644.0,289.2,717.7) Based on this distance, the FNN output is switched ON/OFF
+according to an adaptive threshold δkNN. Let Dtrain
+=
+{d1, d2, . . . , dN} be the set of kNN distances in the train-
+ing dataset, and let α ∈(0, 1) be a ﬁxed hyperparameter
+representing the target coverage rate of the normal data. The
+threshold δkNN is determined as the α-quantile of the dis-
+
+[9] (306.2,58.5,544.3,93.3) tribution of Dtrain. Formally, using the empirical cumulative
+distribution function (ECDF) ˆF(x), the threshold is deﬁned
+as
+
+[10] (306.2,105.4,544.3,127.4) δkNN = inf{x ∈R : ˆF(x) ≥α},
+(19)
+
+[11] (306.2,134.3,330.5,144.3) where
+
+[12] (306.9,160.1,348.1,184.2) ˆF(x) = 1
+
+[13] (342.0,174.1,348.7,184.0) N
+
+[14] (352.7,156.3,366.8,194.7) N
+
+
+[15] (353.5,165.5,544.3,194.2) i=1
+I(di ≤x).
+(20)
+
+[16] (306.2,200.1,544.3,298.6) In this study, we set α = 0.9995, meaning δkNN corresponds
+to the top 0.05% of the kNN distances in the training data.
+This high threshold was chosen, because the training data
+are sparse relative to the pattern diversity; valid data falling
+into gaps in the training distribution could be misclassiﬁed
+as OOD with a stricter threshold. By setting the threshold to
+cover 99.95% of the training data, we aim to detect only clear
+OOD inputs and avoid false positives
+
+[17] (307.5,320.9,325.9,341.8) yt =
+
+[18] (328.7,305.2,544.3,348.8) 
+FMMG + FNN
+if dkNN(zt) ≤δkNN
+FMMG + 0
+if dkNN(zt) > δkNN.
+(21)
+
+[19] (306.2,355.3,544.3,477.4) This mechanism reduces the risk of the FNN making unre-
+liable corrections on OOD-inputs-corrections that could
+otherwise degrade overall prediction accuracy. Although this
+hard switching logic inevitably introduces discontinuities
+in the acceleration vector, we determined that the risk of
+model destabilization caused by erroneous FNN predictions
+in OOD regions signiﬁcantly outweighs the drawbacks of
+these transient discontinuities. Therefore, mitigating severe
+deterioration in predictive performance was given prece-
+dence over maintaining smoothness in the transition.
+
+[20] (306.2,492.5,411.4,503.5) 3.5 Simulation method
+
+[21] (306.2,516.9,544.3,553.2) Solving Eq. (4) for ˙ν yields the state derivative ˙x. The entire
+model is formulated in the form of the following differential
+equation:
+
+[22] (306.6,567.3,544.3,585.8) ˙x(t) = f (x(t), u(t), ω(t); θ) .
+(22)
+
+[23] (306.2,594.1,544.3,716.2) Here, f is the model function that takes the given ship’s states
+variables x, actuator states u, and relative wind states ω as
+inputs and outputs ˙x based on Eq. (4). Also, θ represents
+the model parameters that are trained by minimizing the loss
+function.
+We then predict the state variables of the ship at the next
+time step by numerically integrating ˙x(t) forward using a
+simple Euler method. This process is applied repeatedly to
+simulate the trajectory sequentially. When time-series data
+for the ship’s state variables x, actuator states u, and relative
+
+[24] (504.5,736.0,544.3,751.9) 123

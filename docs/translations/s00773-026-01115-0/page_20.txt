@@ -1,0 +1,139 @@
+PAGE 20
+
+[0] (51.0,33.5,544.3,41.9) 296
+Journal of Marine Science and Technology (2026) 31:277–297
+
+[1] (50.9,59.6,289.2,715.6) representative model for ship maneuvering prediction. IEEE Trans
+Industr Inf 18(3):1781
+15. Kanazawa M, Wang T, Skulstad R, Li G, Zhang H (2022) Knowl-
+edge and data in cooperative modeling: Case studies on ship
+trajectory prediction. Ocean Eng 266:112998
+16. Li S, Xiang J, Xia G (2024) Enhancing ship maneuvering models
+through hybrid integration of data-driven velocity calibrator for
+improved performance, OCEANS 2024 - Singapore pp. 1–6
+17. Gomi S, Mitsuyuki T (2025) A study in identifying maneuvering
+models using a physics-informed neural network with the mmg
+model. Proc Jpn Soc Naval Architects Ocean Eng 40:353
+18. Kanazawa M, Skulstad R, Wang T, Li G, Hatledal L, Zhang H
+(2022) A physics-data co-operative ship dynamic model for a dock-
+ing operation. IEEE Sens J 22(11):11173
+19. Kuniji K, Hiroyoshi H, Yasuhisa H, Eijiro F (1984) On a mathe-
+matical model of maneuvering motions of ships in low speeds. J
+Soc Naval Architects Japan 1984(155):132
+20. Yamato H (1990) Automatic berthing by the neural controller. in
+Proceedings of the Ninth Ship Control Systems Symposium, pp.
+3183–3201
+21. Hasegawa K, Kitera K (1993) Automatic berthing control system
+using network and knowledge-base. J Kansai Soc Naval Architects
+Jpn 220:135
+22. Zhang X, Zou Z (2013) Black-box modeling of ship manoeu-
+vringmotionbasedonfeed-forwardneuralnetworkwithchebyshev
+orthogonal basis function. J Mar Sci Technol 18:1
+23. Wakita K, Maki A, Umeda N, Miyauchi Y, Shimoji T, Rachman D,
+Akimoto Y (2022) On neural network identiﬁcation for low-speed
+ship maneuvering model. J Mar Sci Technol 27:772
+24. Mei B, Sun L, Shi G (2019) White-black-box hybrid model identiﬁ-
+cation based on rm-rf for ship maneuvering. IEEE Access 7:57691
+25. SkulstadR,Li G,FossenT,WangT,ZhangH(2021)Aco-operative
+hybrid model for ship motion prediction. MIC Model Identif Con-
+trol 42:17
+26. Zhu M, Han P, Wang C, Skulstad R, Zhang H, Li G (2025) An
+ais data-driven hybrid approach to ship trajectory prediction. IEEE
+Trans Syst Man Cybern Syst 55(1):96
+27. Xu P, Han C, Cheng H, Cheng C, Ge T (2022) A physics-informed
+neural network for the prediction of unmanned surface vehicle
+dynamics. J Marine Sci Eng 10(2):148
+28. Nielsen R, Papageorgiou D, Nalpantidis L, Jensen B, Blanke M
+(2022) Machine learning enhancement of manoeuvring predic-
+tion for ship digital twin using full-scale recordings. Ocean Eng
+257:111579
+29. Miyauchi Y, Maki A, Umeda N, Rachman D, Akimoto Y (2022)
+System parameter exploration of ship maneuvering model for
+automatic docking/berthing using cma-es. J Marine Sci Technol
+27:1065
+30. Rumelhart D, Hinton G, Williams R (1986) Learning internal rep-
+resentations by error propagation. Parallel Distributed Processing
+Explorations in the Microstructure of Cognition 1:318
+31. Wang Z, Cheng J, Xu L, Hao L, Peng Y (2024) Hybrid physics-ml
+modeling for marine vehicle maneuvering motions in the presence
+of environmental disturbances, arXiv preprint arXiv:2411.13908.
+Accessed 6 Mar 2026
+32. Kingma D, Ba J (2014) Adam: A method for stochastic optimiza-
+tion, Arxiv:1412.6980 Published as a conference paper at the 3rd
+International Conference for Learning Representations, San Diego,
+2015
+33. Narendra K, Parthasarathy K (1990) Identiﬁcation and control of
+dynamical systems using neural networks. IEEE Trans Neu Netw
+1(1):4
+34. Benechehab A, Paolo G, Thomas A, Filippone M, Kégl B (2023)
+Multi-timestep models for model-based reinforcement learning.
+In: Proceedings of the 40th International Conference on Machine
+Learning, PMLR 202:1963–1983
+
+[2] (306.0,59.6,544.3,705.7) 35. Gibson J, Vlahov B, Fan D, Spieler P, Pastor D, Agha-mohammadi
+A, Theodorou EA (2023) A multi-step dynamics modeling frame-
+work for autonomous driving in multiple environments. arXiv
+preprint arXiv:2305.02241. Accessed 6 March 2026
+36. Yin Y, Le Guen V, Dona J, de Bézenac E, Ayed I, Thome N, Gal-
+linari P (2021) Augmenting physical models with deep networks
+for complex dynamics forecasting. Journal of Statistical Mechan-
+ics: Theory and Experiment 2021(12):124012. https://doi.org/10.
+1088/1742-5468/ac3ae5. Accessed 6 March 2026
+37. Takeishi N, Kalousis A (2023) Deep grey-box modeling with
+adaptive data-driven models toward trustworthy estimation of
+theory-driven models. in Proceedings of The 26th International
+Conference on Artiﬁcial Intelligence and Statistics (AISTATS),
+vol. 206, vol. 206, pp. 4089–4100
+38. Duan W, Cao G, Huang L, Duan S (2019) Ship maneuvering predic-
+tion based on CFD method. in Conference proceedings, the Japan
+Society of Naval Architects and Ocean Engineers, vol. 28 (The
+Japan Society of Naval Architects and Ocean Engineers), vol. 28
+39. Sun Y, Guo C, Li Y (2022) Out-of-distribution detection with deep
+nearest neighbors. in Proceedings of the 39th International Confer-
+ence on Machine Learning (ICML), vol. 162 , pp. 20887–20900
+40. Gal Y, Ghahramani Z (2016) Dropout as a bayesian approximation:
+Representing model uncertainty in deep learning. https://arxiv.org/
+abs/1506.02142. Accessed 6 Mar 2026
+41. Lakshminarayanan B, Pritzel A, Blundell C (2017) Simple and
+scalable predictive uncertainty estimation using deep ensembles.
+https://arxiv.org/abs/1612.01474. Accessed 6 Mar 2026
+42. An J, Cho S (2015) Variational autoencoder based anomaly detec-
+tion using reconstruction probability. Technical Report, Seoul
+National University
+43. Lee K, Lee K, Lee H, Shin J (2018) A simple uniﬁed framework
+for detecting out-of-distribution samples and adversarial attacks.
+https://arxiv.org/abs/1807.03888. Accessed 6 Mar 2026
+44. Gianluca G, Marc M (2025) Leveraging intermediate representa-
+tions for better out-of-distribution detection, Proceedings of the
+28th Computer Vision Winter Workshop CVWW pp. 53–61
+45. Nonaka K, Mori M, Matsumoto N (1972) Estimating Maneuvering
+Coefﬁcients from Free-Running Trials. Tech. rep., 20th National
+Maritime Research Institute Report
+46. Yoon HK, Rhee KP (2003) Identiﬁcation of hydrodynamic coef-
+ﬁcients in ship maneuvering equations of motion by estimation-
+before-modeling technique. Ocean Eng 30(18):2379
+47. Belkin M, Hsu D, Xu J (2020) Two models of double descent for
+weak features. SIAM J Math Data Sci 2(4):1167–1180
+48. Prechelt L (2012) Early stopping – but when? Springer, Berlin
+Heidelberg, pp 53–67
+49. Hachii T (2004) The prediction of manoeuvring motion on ships
+with low speed using standard mmg model. Master’s thesis, Osaka
+University (in Japanese)
+50. Yoshimura AIY, Nakao I (2009) Model for ocean and harbour
+manoeuvring, MARSIM2009 pp. 116–233
+51. Kobayashi H, Blok J, Barr R, Kim J, Nowick J (2002) The specialist
+committee on esso osaka ﬁnal report and recommendations to the
+23rd ittc, Proc. of 23rd International Towing Tank Conference II,
+581
+52. Yasukawa H, Kose K (2003) Simulation of stopping maneuver of
+a tanker in wind and waves. Trans West-Jpn Soc Naval Architects
+106:57
+53. Ueno M, Nimura T, Miyazaki H, Fujiwara T, Nonaka K, Yabuki H
+(2001) Model experiment and sea trial for investigating manoeu-
+vrability of a training ship. J Soc Naval Architects Jpn 2001:71
+54. Hasegawa K, Fukutomi T (1994) On harbour manoeuvring and
+neural control system for berthing with tug operation, Proc. of
+3rd International Conference Manoeuvring and Control of Marine
+Craft (MCMC’94) pp. 197–210
+
+[3] (52.7,736.0,92.5,751.9) 123

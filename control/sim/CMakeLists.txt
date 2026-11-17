@@ -1,9 +1,18 @@
 add_executable(ar_sim
     main.c
 )
+add_executable(ar_sim_board_suite main_stm32_all.c)
+target_link_libraries(ar_sim_board_suite PRIVATE ar_headers)
 target_link_libraries(ar_sim PRIVATE ar_headers)
+add_library(ar_sim_stm32 STATIC main_stm32.c)
+target_link_libraries(ar_sim_stm32 PUBLIC ar_headers)
+target_include_directories(ar_sim_stm32 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(ar_sim_stm32 PRIVATE
+    $<$<COMPILE_LANG_AND_ID:C,GNU,Clang,AppleClang>:-Wall -Wextra -Wpedantic>)
 if(AR_HAVE_LIB_M)
     target_link_libraries(ar_sim PRIVATE m)
+    target_link_libraries(ar_sim_board_suite PRIVATE m)
+    target_link_libraries(ar_sim_stm32 PUBLIC m)
 endif()
 # MMG 开环操纵性指标 CLI（交叉验证驱动器，独立于 ar_sim 主 CLI）
 add_executable(ar_mmg_xcheck
@@ -19,6 +28,9 @@ target_compile_options(ar_sim PRIVATE
 
 # ar_sim 冒烟测试（依赖修复后的退出码语义：任一 FAIL → 非零退出）
 if(AR_BUILD_TESTS)
+    add_executable(ar_sim_stm32_compare test_stm32_sim.c)
+    target_link_libraries(ar_sim_stm32_compare PRIVATE ar_sim_stm32)
+    add_test(NAME sim_stm32_compare COMMAND ar_sim_stm32_compare)
     add_executable(ar_sim_metrics_fixture test_simulation_metrics.c)
     target_link_libraries(ar_sim_metrics_fixture PRIVATE ar_headers)
     if(AR_HAVE_LIB_M)

@@ -1,0 +1,189 @@
+PAGE 11
+
+[0] (51.0,33.5,544.3,41.9) Journal of Marine Science and Technology (2026) 31:277–297
+287
+
+[1] (51.0,59.5,159.9,88.0) Table 8 RMSE [m/s, rad/s] for
+u, v, r predictions at 100 s for
+each test (by model and dataset)
+
+[2] (178.6,64.2,524.1,83.3) Test Name
+Model
+D1
+D2
+u
+vm
+r
+u
+vm
+r
+
+[3] (178.6,93.0,544.3,101.5) Berthing maneuver
+MMG
+0.0237
+0.0173
+0.0161
+0.0237
+0.0173
+0.0161
+
+[4] (264.2,106.0,544.3,114.5) NN
+0.0207
+0.0062
+0.0080
+0.0331
+0.0074
+0.0066
+
+[5] (264.2,118.9,544.3,127.4) Hybrid
+0.0170
+0.0095
+0.0082
+0.0222
+0.0060
+0.0061
+
+[6] (178.6,129.5,544.2,141.4) Turning 20◦test
+MMG
+0.0372
+0.0294
+0.0138
+0.0372
+0.0294
+0.0138
+
+[7] (264.2,144.8,544.3,153.3) NN
+0.0132
+0.0091
+0.0051
+0.0192
+0.0075
+0.0040
+
+[8] (264.2,157.8,544.3,166.3) Hybrid
+0.0099
+0.0067
+0.0039
+0.0169
+0.0068
+0.0032
+
+[9] (178.6,168.3,544.2,180.3) Turning 35◦test
+MMG
+0.0455
+0.0224
+0.0098
+0.0455
+0.0224
+0.0098
+
+[10] (264.2,183.7,544.3,192.2) NN
+0.0101
+0.0096
+0.0065
+0.0087
+0.0126
+0.0052
+
+[11] (264.2,196.7,544.3,205.1) Hybrid
+0.0173
+0.0122
+0.0055
+0.0107
+0.0109
+0.0032
+
+[12] (178.6,207.2,544.2,219.1) Zigzag 20◦/20◦test
+MMG
+0.0645
+0.0398
+0.0144
+0.0645
+0.0398
+0.0144
+
+[13] (264.2,222.6,544.3,231.0) NN
+0.0170
+0.0239
+0.0114
+0.0286
+0.0270
+0.0140
+
+[14] (264.2,235.5,544.3,244.0) Hybrid
+0.0233
+0.0163
+0.0093
+0.0145
+0.0115
+0.0056
+
+[15] (178.6,246.1,544.2,258.0) Zigzag 30◦/30◦test
+MMG
+0.0273
+0.0520
+0.0217
+0.0273
+0.0520
+0.0217
+
+[16] (264.2,261.4,544.3,269.9) NN
+0.0659
+0.0355
+0.0254
+0.0682
+0.0478
+0.0323
+
+[17] (264.2,274.4,544.3,282.8) Hybrid
+0.0283
+0.0260
+0.0160
+0.0347
+0.0288
+0.0144
+
+[18] (178.6,287.3,544.2,295.8) Random maneuver
+MMG
+0.0299
+0.0154
+0.0085
+0.0299
+0.0154
+0.0085
+
+[19] (264.2,300.3,544.3,308.7) NN
+0.0373
+0.0273
+0.0082
+0.0138
+0.0079
+0.0070
+
+[20] (264.2,313.2,544.3,321.7) Hybrid
+0.0230
+0.0148
+0.0086
+0.0126
+0.0086
+0.0041
+
+[22] (51.0,599.8,271.7,611.7) Fig. 4 Absolute error in the zigzag 30◦/30◦test (30-s prediction)
+
+[23] (51.0,644.0,289.2,716.2) Figures7 and 9 show the 100-s prediction results for each
+model (MMG, NN, Hybrid), trained using D2. The results
+correspond to the Berthing maneuver (0–100s) and Random
+maneuver (200–300s), and compare the predicted attitude
+vector ˆη and velocity vector ˆν with the observed data. Addi-
+tionally, Figs.6 and 8 show the corresponding actuator states
+
+[25] (306.2,602.1,523.2,610.7) Fig. 5 Absolute error in the random maneuver (30-s prediction)
+
+[26] (306.2,644.0,544.3,716.2) and the relative wind states. Both time intervals involve irreg-
+ular and unsteady maneuvers, revealing the characteristics of
+each model and the supportive role of the FNN. These ﬁgures
+are used to observe and evaluate how well each model can
+predict the characteristics of short-term ship motion under
+unsteady actuator states.
+
+[27] (504.5,736.0,544.3,751.9) 123

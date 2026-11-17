@@ -1,0 +1,35 @@
+PAGE 12
+
+[0] (51.0,33.5,544.3,41.9) 288
+Journal of Marine Science and Technology (2026) 31:277–297
+
+[2] (51.0,247.8,289.2,269.4) Fig. 6 Actuator state and relative wind state in the Zigzag 30◦/30◦test
+(trained with D2: 0–100s)
+
+[4] (51.0,581.4,289.1,601.0) Fig. 7 Time variation of the attitude vector and velocity vector in the
+Zigzag 30◦/30◦test (trained with D2: 0–100s)
+
+[5] (51.0,631.5,289.2,716.2) Figures10 to 12 show the comparison results between the
+predicted trajectories and the observed trajectories for each
+model (MMG, NN, Hybrid) trained by D2. The evaluation
+includes the Turning 20◦test, the Zigzag 30◦/30◦test, and the
+Random maneuver. These tests are used to visualize the spa-
+tial prediction performance for each motion and to compare
+the differences between models.
+
+[7] (306.2,251.1,544.3,270.4) Fig. 8 Actuator state and relative wind state in the Random maneuver
+(trained with D2: 500–600s)
+
+[9] (306.2,575.4,544.3,594.7) Fig. 9 Time variation of the attitude vector and velocity vector in the
+Random maneuver (trained with D2: 500–600s)
+
+[10] (306.2,619.1,544.3,716.2) Figures13 to 16 show the results of OOD detection based
+on kNN distance in the Hybrid model for the 30-s predic-
+tions. The horizontal axis represents the time steps (seconds),
+and the vertical axis represents the kNN distance (k = 10).
+The blue line indicates the kNN distance at each time step,
+the green dashed line shows the predeﬁned detection thresh-
+old, and the red shaded area represents the periods identiﬁed
+as OOD input. Figures13 and 14 show the behavior when
+
+[11] (52.7,736.0,92.5,751.9) 123

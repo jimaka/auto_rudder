@@ -1,0 +1,850 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-render-status="pending">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MMG内核优化修改方案</title>
+<link rel="stylesheet" href="file:///home/jim/.cursor/extensions/allwin-antony.md-viewer-1.1.4-universal/resources/katex/katex.min.css">
+<style>
+* { box-sizing: border-box; }
+body {
+    font-family: 'Noto Sans CJK SC', 'Noto Serif CJK SC', 'AR PL UKai CN', sans-serif;
+    font-size: 11pt;
+    line-height: 1.75;
+    color: #1a1a1a;
+    max-width: 820px;
+    margin: 0 auto;
+    padding: 0 20px;
+}
+h1 {
+    font-size: 21pt;
+    border-bottom: 2px solid #2c5aa0;
+    padding-bottom: 10px;
+    margin-top: 30px;
+    margin-bottom: 16px;
+    color: #1a1a1a;
+}
+h2 {
+    font-size: 16pt;
+    border-bottom: 1px solid #b0b0b0;
+    padding-bottom: 6px;
+    margin-top: 26px;
+    margin-bottom: 12px;
+}
+h3 { font-size: 13.5pt; margin-top: 22px; margin-bottom: 10px; }
+h4 { font-size: 12pt; margin-top: 18px; }
+h5, h6 { font-size: 11pt; }
+p { margin: 8px 0; text-align: justify; }
+strong { color: #111; }
+
+blockquote {
+    border-left: 4px solid #4a90d9;
+    padding: 10px 16px;
+    margin: 14px 0;
+    background: #f0f6ff;
+    color: #333;
+    border-radius: 0 4px 4px 0;
+}
+blockquote p { margin: 4px 0; }
+
+pre {
+    background: #f6f8fa;
+    border: 1px solid #e0e0e0;
+    border-radius: 6px;
+    padding: 12px 16px;
+    overflow-x: auto;
+    font-family: 'Noto Sans Mono CJK SC', 'DejaVu Sans Mono', monospace;
+    font-size: 9.5pt;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    page-break-inside: avoid;
+}
+code {
+    font-family: 'Noto Sans Mono CJK SC', 'DejaVu Sans Mono', monospace;
+    font-size: 9.5pt;
+    background: #f0f0f0;
+    padding: 1px 5px;
+    border-radius: 3px;
+}
+pre code {
+    background: none;
+    padding: 0;
+}
+
+table {
+    border-collapse: collapse;
+    width: 100%;
+    margin: 14px 0;
+    font-size: 10.5pt;
+    page-break-inside: auto;
+}
+th, td {
+    border: 1px solid #c8c8c8;
+    padding: 7px 11px;
+    text-align: left;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+}
+th { background: #e8f0fe; font-weight: bold; }
+tr:nth-child(even) { background: #fafafa; }
+
+img { max-width: 100%; height: auto; }
+hr { border: none; border-top: 1px solid #d0d0d0; margin: 22px 0; }
+a { color: #1a73e8; text-decoration: none; }
+a:hover { text-decoration: underline; }
+ul, ol { padding-left: 26px; margin: 8px 0; }
+li { margin: 4px 0; }
+
+/* 目录区块 */
+h1#目录, h2#目录 { border: none; color: #333; }
+
+/* KaTeX 公式 */
+.katex { font-size: 1.05em; }
+.katex-display {
+    margin: 14px 0;
+    padding: 10px 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+}
+
+/* mermaid 图 */
+pre.mermaid-block {
+    background: #ffffff;
+    border: none;
+    padding: 10px 0;
+    text-align: center;
+    overflow: visible;
+    white-space: normal;
+}
+pre.mermaid-block svg { max-width: 100%; height: auto; }
+pre.mermaid-block p { text-align: center; }
+
+/* 页面设置 */
+@page {
+    size: A4;
+    margin: 18mm 16mm 18mm 16mm;
+}
+
+h2 { page-break-after: avoid; }
+h3, h4, h5, h6 { page-break-after: avoid; }
+tr, img { page-break-inside: avoid; }
+thead { display: table-header-group; }
+@media print {
+    pre { page-break-inside: auto; }
+    .katex-display { overflow: visible; }
+}
+</style>
+
+    <style>
+      pre.mermaid-block code {display:block; line-height:1; white-space:normal;}
+      pre.mermaid-block svg {
+        display:block; margin:auto; width:100%; height:auto;
+        max-height:155mm; max-width:100%;
+      }
+      @media print {
+        .review-figure, pre {break-inside:avoid; page-break-inside:avoid;}
+        pre.mermaid-block {break-inside:avoid; page-break-inside:avoid;}
+        pre.mermaid-block svg {max-height:150mm;}
+        p {orphans:2; widows:2;}
+      }
+    </style>
+    </head>
+<body>
+<h1 id="mmg-内核优化修改方案">MMG 内核优化修改方案</h1>
+<h2 id="面向-30-节以上高速游艇的模型接口与验证改进">面向 30 节以上高速游艇的模型、接口与验证改进</h2>
+<blockquote>
+<p><strong>版本</strong>：V1.0 · <strong>日期</strong>：2026-10-27<br />
+<strong>性质</strong>：代码审查后的修改设计与实施清单，供开发、模型和测试人员评审。<br />
+<strong>审查基线</strong>：提交 <code>28fec73</code> 的相关源码，文件哈希见<a href="optimization_review/evidence.json">复算证据</a>。<br />
+<strong>边界</strong>：本轮完成方案、图表与局部复算；不表示控制代码已修复，也不表示高速实船性能已经验证。</p>
+</blockquote>
+<p>本文细化<a href="MMG%E5%86%85%E6%A0%B8%E6%9B%BF%E6%8D%A2%E8%AF%A6%E7%BB%86%E6%96%B9%E6%A1%88.md">内核替换详细方案</a>和<a href="MMG%E5%8D%87%E7%BA%A7%E5%AE%9E%E7%8E%B0%E6%B5%81%E7%A8%8B%E6%96%87%E6%A1%A3.md">升级实现流程</a>。当前源码已包含 MMG 内核、仿真分发和交叉验证脚本，后续应按“审查并修正现有实现”组织。高速应用目标及待确认船型资料遵循<a href="../%E9%AB%98%E9%80%9F%E6%B8%B8%E8%89%8730%E8%8A%82%E4%BB%A5%E4%B8%8A%E8%AE%BE%E8%AE%A1%E7%BA%A6%E6%9D%9F.md">高速设计约束</a>。</p>
+<p><strong>主要判断：先让验证能够识别错误，再修正模型与控制接口，最后扩展目标游艇模型。</strong> KVLCC2 继续用于数值回归；目标船建模与数据准备同步开展，不能把油船参数或人工 fast 变体当作高速游艇。</p>
+<h2 id="1-修改范围与优先级">1. 修改范围与优先级</h2>
+<table>
+<thead>
+<tr>
+<th>编号</th>
+<th>优先级</th>
+<th>当前证据或差距</th>
+<th>修改目标</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>O01</td>
+<td>P0</td>
+<td>NaN 参考指标可得到 PASS；参考进程失败可返回成功</td>
+<td>验收状态可信，非有限数据与参考错误明确失败</td>
+</tr>
+<tr>
+<td>O02</td>
+<td>P0</td>
+<td>零进速舵流量纲不符，函数级力矩跳变约 41 倍</td>
+<td>推导连续极限，明确停桨、零进速和倒航边界</td>
+</tr>
+<tr>
+<td>O03</td>
+<td>P0</td>
+<td>负 K/T 被取绝对值后用于原极点配置</td>
+<td>保留符号，用完整局部模型验证控制设计</td>
+</tr>
+<tr>
+<td>O04</td>
+<td>P0</td>
+<td>控制器船速输入与 MMG 实际速度独立</td>
+<td>目标、实际、测量速度分离并检查一致性</td>
+</tr>
+<tr>
+<td>O05</td>
+<td>P1</td>
+<td>NaN 导数漏检、非法参数静默换船、负 dt 未拒绝</td>
+<td>参数与运行错误可观测、可拒绝</td>
+</tr>
+<tr>
+<td>O06</td>
+<td>P1</td>
+<td>受力、舵机和积分耦合在单步函数中</td>
+<td>导数计算独立，支持积分器与步长对比</td>
+</tr>
+<tr>
+<td>O07</td>
+<td>P1</td>
+<td>原点、无因次速度和力矩口径需系统核对</td>
+<td>统一坐标/单位契约与变换验证</td>
+</tr>
+<tr>
+<td>O08</td>
+<td>P1</td>
+<td>扰动主要等效为舵角，缺少真实测量链</td>
+<td>分离环境受力、传感器误差与执行器约束</td>
+</tr>
+<tr>
+<td>O09</td>
+<td>P1</td>
+<td>高速模型、有效域与包络仍是设计目标</td>
+<td>明确目标船交付内容与验证门槛</td>
+</tr>
+<tr>
+<td>O10</td>
+<td>P2</td>
+<td>在线辨识子集、可追溯性和性能计划需细化</td>
+<td>先离线识别与证据建设，再扩展在线能力</td>
+</tr>
+</tbody>
+</table>
+<p>P0 指继续依赖仿真结论前必须解决的问题；P1 为形成可信高速研发平台的必要工作；P2 为后续扩展。此处优先级不是海事法规中的安全等级。</p>
+<div class="review-figure"><pre><code class="language-mermaid">flowchart TB
+    A[&quot;O01 验证可信&lt;br/&gt;拒绝假通过&quot;] --&gt; B[&quot;O02 / O05&lt;br/&gt;边界与输入检查&quot;]
+    B --&gt; C[&quot;O04 / O07&lt;br/&gt;速度、坐标与单位&quot;]
+    C --&gt; D[&quot;O03 / O06&lt;br/&gt;局部模型与积分&quot;]
+    D --&gt; E[&quot;O08 / O09&lt;br/&gt;目标船受限闭环&quot;]
+    E --&gt; F[&quot;HIL 与逐级海试&quot;]
+    E -. 条件满足 .-&gt; G[&quot;O10 可选在线辨识&quot;]
+    classDef gate fill:#e7f3f3,stroke:#24878a,color:#153b40;
+    class A,B,C,D,E,F gate;
+</code></pre><p><em>图 1：任务依赖顺序。目标船资料收集可从首阶段同步开展，但不能提前把高速能力标记为通过。</em></p></div>
+<h2 id="2-局部复算证据">2. 局部复算证据</h2>
+<p>C 探针直接包含当前 <code>mmg_plant.h</code>；Python 探针通过注入 NaN 参考指标检查验收脚本。图中曲线为公式级复算，不是水池、海试或完整闭环结果。</p>
+<pre><code class="language-bash">python3 docs/mmg_vis_accuracy_research/optimization_review/build_figures.py
+</code></pre>
+<p>运行生成<a href="optimization_review/probe_output.txt">原始输出</a>、<a href="optimization_review/evidence.json">JSON 证据与源码哈希</a>、<a href="optimization_review/rudder_limit_curve.csv">曲线数据</a>和图 2、3。脚本在临时目录编译，不修改控制源码。修复后重新生成证据时，应同步说明基线变化。</p>
+<table>
+<thead>
+<tr>
+<th>输入/检查</th>
+<th>本次观察</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>KVLCC2 桥接</td>
+<td>K=-0.207793699，T=-22.6094595 s</td>
+<td>文档正 K 数值与输出不一致；不能抹去负号</td>
+</tr>
+<tr>
+<td>fast 变体桥接</td>
+<td>K=2.13827526，T=108.339353 s</td>
+<td>名称不代表高速船型或真实快响应</td>
+</tr>
+<tr>
+<td>u=0，δ=0.1 rad，n=17.95 rps</td>
+<td>舵艏摇力矩约 1.733688 N·m</td>
+<td>当前零进速分支</td>
+</tr>
+<tr>
+<td>u=10⁻⁹ m/s，其余相同</td>
+<td>约 70.984519 N·m</td>
+<td>接近零点的正向分支</td>
+</tr>
+<tr>
+<td>Yv=NaN</td>
+<td>参数校验 true</td>
+<td>未覆盖全部导数</td>
+</tr>
+<tr>
+<td>Lpp=-1 初始化</td>
+<td>Lpp 变为 7，fault=false</td>
+<td>静默使用 KVLCC2</td>
+</tr>
+<tr>
+<td>dt=-0.02 s</td>
+<td>状态变化，fault=false</td>
+<td>无效步长未拒绝</td>
+</tr>
+<tr>
+<td>全部参考指标为 NaN</td>
+<td>PASS，exit=0</td>
+<td>NaN 比较未进入失败列表</td>
+</tr>
+</tbody>
+</table>
+<p>这些结果仅说明被测路径的当前行为，不代表其他路径或完整测试通过。</p>
+<div class="review-figure"><p><img src="file:///home/jim/Desktop/auto_rudder/docs/mmg_vis_accuracy_research/optimization_review/fig15_rudder_limit.png" alt="零进速舵流复算" ></p><p><em>图 2：零点值与正向极限相差约 41 倍。右图显示正常分支与建议代数变形重合；条件为 KVLCC2 参数、β=r=0、δ=0.1 rad。建议公式尚未写入内核，也未经过实船验证。</em></p></div>
+<div class="review-figure"><p><img src="file:///home/jim/Desktop/auto_rudder/docs/mmg_vis_accuracy_research/optimization_review/fig16_metric_window.png" alt="稳态时间窗口对比" ></p><p><em>图 3：Python 参考计算共 600 s、6000 点，再取末 6000 点，实际覆盖整段；C 端取末 60 s。应统一按时间选择窗口，而不是分别硬编码点数。</em></p></div>
+<h2 id="3-o01验证与指标计算">3. O01：验证与指标计算</h2>
+<p>涉及<a href="../../control/tools/cross_check_mmg.py">交叉验证脚本</a>、<a href="../../control/sim/mmg_xcheck.h">开环指标计算</a>和<a href="../../control/sim/CMakeLists.txt">测试注册</a>。</p>
+<h3 id="31-验收状态">3.1 验收状态</h3>
+<div class="review-figure"><pre><code class="language-mermaid">flowchart TD
+    A[&quot;读取参考清单与数据&quot;] --&gt; B[&quot;检查一&lt;br/&gt;版本、单位、字段完整&quot;]
+    B -- 否 --&gt; X[&quot;正式验收失败&lt;br/&gt;保留错误原因&quot;]
+    B -- 是 --&gt; C[&quot;检查二&lt;br/&gt;数值有限且事件完整&quot;]
+    C -- 否 --&gt; X
+    C -- 是 --&gt; D[&quot;统一输入、坐标、采样&lt;br/&gt;与稳态窗口&quot;]
+    D --&gt; E[&quot;分指标计算误差&quot;]
+    E --&gt; F[&quot;检查三&lt;br/&gt;误差满足固定阈值&quot;]
+    F -- 是 --&gt; P[&quot;PASS 与证据清单&quot;]
+    F -- 否 --&gt; X
+    A -. 显式开发选项 .-&gt; S[&quot;NOT_VERIFIED&lt;br/&gt;不计入通过数量&quot;]
+</code></pre><p><em>图 4：正式验收不得把依赖缺失、参考求解失败或数据异常转为成功。开发环境跳过必须单独标记为未验证。</em></p></div>
+<p>独立交叉验证脚本建议采用：0=通过、1=指标失败、2=配置/计算/数据错误；开发跳过可用单独状态或退出码 77，并在 CTest 显式配置。正式交付拒绝跳过。此建议不改变现有 ar_sim 退出码契约。</p>
+<h3 id="32-数值与事件口径">3.2 数值与事件口径</h3>
+<p>计算误差前检查字段完整、时间严格递增、必需数据有限、单位坐标匹配、时长充足、求解成功及模型有效域。NaN/Inf 必须显式检查，不能只依赖大小比较。</p>
+<p>$$
+|q-q_{\mathrm{ref}}|\le a_{\mathrm{tol},q}
++r_{\mathrm{tol},q}|q_{\mathrm{ref}}|
+$$</p>
+<p>容差按指标分别确定，来源为步长收敛和误差预算；参考值接近零时使用有量纲绝对容差。原统一 15% 不再作为通用验收标准。</p>
+<p>稳态窗口按 <code>t &gt;= t_end - steady_window_s</code> 选择，并检查窗口内速度和转向率变化。未达到稳态时报告“稳态未建立”，不输出看似确定的定常指标。</p>
+<p>回转用累计航向和样本间插值定位 90°/180°，确认事件确实发生；不允许默认索引 0 冒充事件。Z 形按目标换舷事件与后续峰值定义超越角，不能仅以实际舵角过零替代换舷时刻。记录事件数量与截断原因。</p>
+<p>有横荡时，检查 $R\approx\sqrt{u^2+v^2}/|r|$ 的定常平面转弯适用条件，明确速度和轨迹的参考点；当前 $2u/|r|$ 不应无条件称为实际轨迹直径。可用稳定段圆拟合独立复核；有流时区分对水回转与对地轨迹。</p>
+<h3 id="33-两类对拍分开">3.3 两类对拍分开</h3>
+<table>
+<thead>
+<tr>
+<th>模式</th>
+<th>两端输入</th>
+<th>验证对象</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>动力学对拍</td>
+<td>相同实际舵角与桨转速时间序列</td>
+<td>受力、运动方程与积分</td>
+</tr>
+<tr>
+<td>系统对拍</td>
+<td>相同舵令，且执行器模型一致</td>
+<td>舵机动态、限幅和集成</td>
+</tr>
+</tbody>
+</table>
+<p>一端瞬时 35°、另一端舵机爬升会产生真实输入差异，不能算作积分误差。参考数据离线生成并固定版本；常规 CI 读取数据清单。生成失败保留 stderr，不统一解释为“未安装”。</p>
+<h2 id="4-o02零进速停桨与倒航边界">4. O02：零进速、停桨与倒航边界</h2>
+<h3 id="41-连续表达的候选推导">4.1 连续表达的候选推导</h3>
+<p>令 $a=u(1-w_P)$、$b=n_PD_P$。在 $a&gt;0$、$b&gt;0$ 且根号非负的原模型有效域内，代入 $J=a/b$ 并整理：</p>
+<p>$$
+u_R=\varepsilon
+\sqrt{\eta\left[(1-\kappa)a+
+\kappa\sqrt{a^2+\frac{8K_Tb^2}{\pi}}\right]^2
++(1-\eta)a^2}
+$$</p>
+<p>保持 $b&gt;0$，令 $a\to0^+$、$K_T\to k_0$，得到：</p>
+<p>$$
+u_R\to\varepsilon\kappa n_PD_P
+\sqrt{\frac{8\eta k_0}{\pi}}
+$$</p>
+<p>该极限量纲为 m/s，且与正常分支连续。当前零点分支含 $n_P^2D_P^4$，不能得到速度量纲。建议变形消除直接计算 $1/J^2$，但仍须独立复核和测试，不能自动扩展到倒航。</p>
+<p>核对的 <a href="https://raw.githubusercontent.com/ShipMMG/shipmmg/main/shipmmg/mmg_3dof.py">ShipMMG 上游代码</a>也含类似零点表达；同源对拍只能检查一致性，不能替代物理与量纲审查。</p>
+<h3 id="42-工况处理">4.2 工况处理</h3>
+<table>
+<thead>
+<tr>
+<th>工况</th>
+<th>策略</th>
+<th>验收条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>正向进速、正桨转速</td>
+<td>拟合域内采用连续表达</td>
+<td>与正常分支一致、零点极限连续</td>
+</tr>
+<tr>
+<td>零进速、正桨转速</td>
+<td>经审查的系柱/零进速极限</td>
+<td>量纲与独立受力点通过</td>
+</tr>
+<tr>
+<td>有进速、停桨</td>
+<td>单独定义自由来流与停桨阻力，或明确不支持</td>
+<td>不能因 J=0 假定舵没有来流</td>
+</tr>
+<tr>
+<td>倒航/反转</td>
+<td>需要对应四象限桨与舵模型；首版可拒绝</td>
+<td>明确超域，不按 n² 当作正常正推力</td>
+</tr>
+</tbody>
+</table>
+<p>同时检查几何比 $\eta$、$K_T$ 拟合域与根号定义域。不能无条件把负根号截为零继续判通过；浮点舍入与实际超域分别处理。增加量纲、零点、两侧转向及尺度一致性测试；原模型两侧流直化系数不同，不强行要求响应完全对称。</p>
+<h2 id="5-o03局部模型与增益桥接">5. O03：局部模型与增益桥接</h2>
+<p>当前<a href="../../control/sim/simulator.h">仿真增益函数</a>对 K/T 取绝对值，已改变原模型，不能继续引用原极点配置稳定性推导。</p>
+<p>先确定直航工作点：速度、桨转速、载荷和姿态，并验证纵向力平衡或明确外部恒速约束。任意速度与桨转速组合不能都称为平衡点。</p>
+<p>从同一完整动力学函数线性化：</p>
+<p>$$
+\Delta\dot x=A\Delta x+B\Delta q,\qquad
+A=\left.\frac{\partial f}{\partial x}\right|_0,\quad
+B=\left.\frac{\partial f}{\partial q}\right|_0
+$$</p>
+<p>先建立横荡—艏摇局部模型，按控制设计需要加入舵机、航向积分状态和高速姿态耦合。中心差分须检查扰动尺度收敛，并与解析导数或独立计算交叉核对；保留舵横向力和重心耦合。</p>
+<p>只有一阶 Nomoto 在指定频带内近似有效时，才输出带符号 K/T；否则标为“不支持一阶桥接”。不稳定对象检查完整闭环特征值、饱和及非线性响应，不能通过 fabs 变成稳定对象。KVLCC2 稳定性也不能只由简化桥接的 T 符号决定。</p>
+<p>交付局部模型版本、工作点、特征值、近似误差、增益和有效域，并用小扰动阶跃/频率响应与受限闭环验证。</p>
+<h2 id="6-o04--o07速度坐标与单位">6. O04 / O07：速度、坐标与单位</h2>
+<h3 id="61-真实状态到控制输入">6.1 真实状态到控制输入</h3>
+<div class="review-figure"><pre><code class="language-mermaid">flowchart LR
+    R[&quot;目标航速&quot;] --&gt; P[&quot;推进 / 纵向平衡&lt;br/&gt;船型模型&quot;]
+    P --&gt; T[&quot;真实状态&lt;br/&gt;速度、姿态、位置&quot;]
+    T --&gt; M[&quot;传感器模型&lt;br/&gt;采样、延迟、噪声&quot;]
+    M --&gt; C[&quot;控制器&lt;br/&gt;只消费测量量&quot;]
+    C --&gt; A[&quot;执行器与包络&quot;]
+    A --&gt; P
+    W[&quot;水流场&quot;] --&gt; T
+    T --&gt; L[&quot;真值与测量日志&quot;]
+    M --&gt; L
+</code></pre><p><em>图 5：目标值不直接冒充传感器输入；同时记录真值、测量和命令，才能解释控制误差。</em></p></div>
+<p>当前 L7 默认速度约 1.17248 m/s，控制器却可收到独立设置的 30/35 kn。先阻止“高速标签配低速船模”测试，再建立真实速度工况。</p>
+<p>模型尺度试验还须统一长度比、时间比、速度比和执行器时间尺度；不能只把船模速度换算为实船节数送入原时基控制器。原夹具 2.29×0.512 保留时明确其来源；一般换算使用 1852/3600，不把 0.512 当作精确常量。</p>
+<h3 id="62-坐标契约">6.2 坐标契约</h3>
+<p>原方案同时使用重心速度 v、船中速度 $v_m=v-rx_G$、船中受力参数和带 $x_G$ 的动力学，必须逐式核对，不能以“上游同形”替代统一定义。</p>
+<table>
+<thead>
+<tr>
+<th>量</th>
+<th>需明确的契约</th>
+<th>检查方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>x/y、u/v</td>
+<td>重心或船中点</td>
+<td>刚体位置与速度变换</td>
+</tr>
+<tr>
+<td>N、惯量、附加质量</td>
+<td>参考点与转换关系</td>
+<td>同一物理状态换原点后预测一致</td>
+</tr>
+<tr>
+<td>prime 导数</td>
+<td>速度、长度、吃水和来源</td>
+<td>参数表与公式逐项核对</td>
+</tr>
+<tr>
+<td>ψ、r、δ</td>
+<td>内部 rad、外部 deg 的接口边界</td>
+<td>单位转换和正负舵检查</td>
+</tr>
+<tr>
+<td>delta_act</td>
+<td>当前代码为 deg，原方案骨架写 rad</td>
+<td>显式命名/适配，避免无记录变更</td>
+</tr>
+</tbody>
+</table>
+<p>坐标问题属于待系统核对项；本文未宣称已判定所有原始定义。冻结文献、实现与参数版本后，再确定内部约定。</p>
+<h2 id="7-o05--o06接口故障与积分器">7. O05 / O06：接口、故障与积分器</h2>
+<h3 id="71-分层结构">7.1 分层结构</h3>
+<div class="review-figure"><pre><code class="language-mermaid">flowchart TB
+    S[&quot;试验配置&lt;br/&gt;船型、初值、输入、环境&quot;] --&gt; V[&quot;校验与派生量准备&quot;]
+    V --&gt; R[&quot;单步调度器&lt;br/&gt;控制周期 / 植物子步长&quot;]
+    R --&gt; E[&quot;执行器模型&quot;]
+    E --&gt; F[&quot;纯动力学函数 rhs&lt;br/&gt;状态 → 导数与受力&quot;]
+    F --&gt; I[&quot;积分器&lt;br/&gt;Euler / RK2 / RK4&quot;]
+    I --&gt; D[&quot;候选状态检查&lt;br/&gt;有限性与有效域&quot;]
+    D --&gt; O[&quot;提交状态与观测&quot;]
+    D -. 拒绝 .-&gt; X[&quot;保留最后有效状态&lt;br/&gt;终止该验收运行并报告原因&quot;]
+    O --&gt; R
+    N[&quot;Nomoto 兼容适配器&quot;] --&gt; R
+</code></pre><p><em>图 6：rhs 无日志或计数器副作用，RK 中间阶段不推进控制器时钟；状态提交与诊断由调度器负责。保留状态是仿真故障处理，不是实船操舵策略。</em></p></div>
+<p>保留枚举分发和无堆分配风格，首版无需复杂插件系统。旧 Nomoto 路径保留原运算次序用于兼容回归；新 MMG 路径按独立数值契约执行。</p>
+<h3 id="72-接口草案">7.2 接口草案</h3>
+<p>以下为建议接口，尚未实现：</p>
+<pre><code class="language-c">typedef enum {
+    MMG_OK = 0,
+    MMG_INVALID_CONFIG,
+    MMG_INVALID_INPUT,
+    MMG_OUT_OF_DOMAIN,
+    MMG_NUMERIC_FAULT
+} mmg_status_t;
+
+mmg_status_t mmg_init(mmg_plant_t *p,
+                     const mmg_config_t *cfg,
+                     const mmg_initial_t *initial);
+
+/* 纯计算：不推进执行器、不改参数、不写日志。 */
+mmg_status_t mmg_rhs(const mmg_config_t *cfg,
+                    const mmg_state_t *state,
+                    const mmg_input_t *input,
+                    const mmg_environment_t *env,
+                    mmg_derivative_t *derivative,
+                    mmg_force_breakdown_t *forces);
+
+mmg_status_t mmg_advance(mmg_plant_t *p,
+                        const mmg_input_t *input,
+                        double dt_s,
+                        mmg_observation_t *out);
+</code></pre>
+<p>配置与初值分离，避免参数表和 init 参数同时提供两份 u0/nps。兼容包装只用于迁移，不能掩盖失败状态。语义型转向输入应由推进适配器解释，不预设所有目标船都有传统舵。</p>
+<h3 id="73-校验与状态提交">7.3 校验与状态提交</h3>
+<p>初始化检查全部参与计算字段有限性、范围、几何关系、质量矩阵可解性和适当的条件数尺度；不只判断行列式大于零。参数更新后重新验证并计算派生量，不能残留旧缓存。批量检查显式列举字段，不把结构体强转为连续 double 数组。</p>
+<p>每步拒绝非有限/非正 dt、非有限命令、无效环境和超域参数。允许的最大 dt 由收敛结果确定。候选状态验证成功才提交；严重故障锁存至显式复位。超域和数值故障分开记录，不能返回有限航向就假装运行正常。</p>
+<p>模型有效域决定“预测是否可信”，控制运行包络决定“命令是否允许”。数值有限的状态仍可能违反二者。</p>
+<h3 id="74-多速率与积分收敛">7.4 多速率与积分收敛</h3>
+<p>控制器先保留默认 20 ms，植物可采用整数细分步长。20/10/5 ms 为收敛试验点，不是预设的安全配置。</p>
+<p>RK 每个阶段按阶段状态重算受力；执行器纳入共同状态积分，或采用经收敛验证的分裂积分。原方案“舵机必须先更新”属于具体离散约定，不能当作连续模型唯一正确顺序。</p>
+<p>当前位姿使用更新后的速度，应准确描述该混合更新方式并与统一积分比较。数值未收敛时调整步长或求解器，不通过放宽物理误差门槛掩盖。数值、参数和结构误差分别报告。</p>
+<h2 id="8-o08--o09高速模型测量与约束">8. O08 / O09：高速模型、测量与约束</h2>
+<h3 id="81-目标船模型">8.1 目标船模型</h3>
+<p>保留 3-DOF 参考配置。高速分支先评估 $(u,v,r,\phi,p)$ 动态与准静态升沉/纵倾表；若垂向动态或耦合显著影响控制与约束判定，再采用相应 6-DOF。增加自由度必须伴随可获取参数和独立验证数据。</p>
+<p>具体推进形式决定受力模块。高速滑行艇的自由横摇研究说明姿态耦合值得单独评估，但不能据此直接指定本船安全阈值。<a href="https://www.iris.unina.it/handle/11588/942003">研究来源</a></p>
+<h3 id="82-环境测量与执行器分开">8.2 环境、测量与执行器分开</h3>
+<table>
+<thead>
+<tr>
+<th>层</th>
+<th>示例</th>
+<th>放置位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>物理环境</td>
+<td>风力、波浪力/力矩、水流</td>
+<td>动力学与运动学，正确使用对水速度</td>
+</tr>
+<tr>
+<td>测量链</td>
+<td>偏置、噪声、安装误差、采样、延迟、丢包</td>
+<td>真值到控制输入之间，带时间戳和质量状态</td>
+</tr>
+<tr>
+<td>执行器</td>
+<td>负载、惯性、死区、速率/角度限制</td>
+<td>命令到实际转向输入之间</td>
+</tr>
+</tbody>
+</table>
+<p>等效扰动舵角只保留为历史压力测试模式。随机通道使用独立种子/状态，避免改变积分步长或关闭某传感器后改变其他通道的噪声。</p>
+<p>监督器覆盖 PD、直接给舵航段、辨识激励与模式切换；限值随速度、载荷和姿态变化。分别记录请求、限制后命令、实际响应，避免把饱和误判为辨识失效。</p>
+<h3 id="83-工况选择">8.3 工况选择</h3>
+<p>候选速度点 30、35、40 kn 与 $V_{\max}$ 仅在目标船额定/批准范围内选用，并补充起滑过渡、调度边界和加减速。载荷、重心、左右转向与遭遇条件按风险和敏感性排序，不盲目组合全部场景。</p>
+<p>35° 旋回、20°/20° Z 形是参考模型离线工况，不能直接搬到高速海试。实际幅值、转向率、侧向加速度与姿态限制待目标船资料和分阶段验证确定。</p>
+<h2 id="9-o10辨识追溯与计算效率">9. O10：辨识、追溯与计算效率</h2>
+<h3 id="91-先确定可辨识参数">9.1 先确定可辨识参数</h3>
+<p>船体多项式可对选定导数呈线性，但舵干涉参数存在乘积关系，不能把全部物理参数直接交给同一个线性 RLS。横荡速度、加速度和姿态缺少测量时，状态估计误差也须纳入评估。</p>
+<p>先离线分析灵敏度、矩阵秩/奇异值、相关性和不确定度。只能辨识组合参数时明确标注，不伪装成独立物理系数。标定集与验证集按航次/工况隔离，避免相邻样本随机拆分造成数据泄漏。在线仅调整有充分激励且可观测的小参数子集。</p>
+<h3 id="92-参数与运行清单">9.2 参数与运行清单</h3>
+<p>每次运行记录模型/参数 schema 版本、船型与推进类型、尺度、坐标单位、有效域、数据来源和哈希、代码版本、积分器/步长、输入序列、随机种子及阈值版本。CSV 配套 JSON 清单；不存在的姿态字段标为不可用，不能写 0 冒充实测。</p>
+<p>参考清单记录依赖版本、生成命令、初值、执行器口径、容差和事件定义。更新参考须保留理由及前后差异，不能覆盖旧数据后直接宣布通过。</p>
+<h3 id="93-性能优化">9.3 性能优化</h3>
+<p>先测量，再缓存固定质量矩阵分解、几何比例和尺度常量。动压、湿表面或纵倾相关项不能误作常量缓存；参数变更时重算派生量。</p>
+<p>开发机均值和分位数用于比较，目标机最坏工况耗时、抖动和全链路预算用于验收。控制器周期与 HIL 植物周期分别核算；不以“相对 Nomoto 四倍”代替实际时限，不为省算力未经验证就删高阶项。</p>
+<h2 id="10-分层验证与验收清单">10. 分层验证与验收清单</h2>
+<div class="review-figure"><pre><code class="language-mermaid">flowchart TB
+    A[&quot;L0 契约与算术&lt;br/&gt;单位、输入、量纲&quot;] --&gt; B[&quot;L1 数值实现&lt;br/&gt;受力点、积分收敛&quot;]
+    B --&gt; C[&quot;L2 参考船模型&lt;br/&gt;固定数据与指标&quot;]
+    C --&gt; D[&quot;L3 目标船模型&lt;br/&gt;独立实测验证&quot;]
+    D --&gt; E[&quot;L4 闭环与 HIL&lt;br/&gt;约束、故障、时序&quot;]
+    E --&gt; F[&quot;L5 分阶段海试&lt;br/&gt;逐工况放行&quot;]
+</code></pre><p><em>图 7：每层回答不同问题。KVLCC2 对拍通过只能提供对应的 L1/L2 证据，不能替代 L3～L5。</em></p></div>
+<table>
+<thead>
+<tr>
+<th>验收项</th>
+<th>必测情形</th>
+<th>通过条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>参考异常</td>
+<td>NaN/Inf、缺字段、进程报错、依赖缺失</td>
+<td>正式验收非通过，原因可追溯</td>
+</tr>
+<tr>
+<td>时间与事件</td>
+<td>缺 90°/180°、少一次换舷、采样率变化</td>
+<td>缺事件失败，同时间窗口径一致</td>
+</tr>
+<tr>
+<td>零进速</td>
+<td>u=0 与趋近零，正转速</td>
+<td>量纲正确、极限连续</td>
+</tr>
+<tr>
+<td>停桨/倒航</td>
+<td>n=0、n&lt;0、u&lt;0</td>
+<td>模型经验证或明确超域</td>
+</tr>
+<tr>
+<td>参数</td>
+<td>各类导数 NaN、几何错误、近奇异矩阵</td>
+<td>初始化拒绝，不换船</td>
+</tr>
+<tr>
+<td>时间步</td>
+<td>0、负值、NaN、超预算</td>
+<td>不推进状态并给出确定错误</td>
+</tr>
+<tr>
+<td>速度一致</td>
+<td>目标改变、转弯掉速、水流</td>
+<td>真值/测量/控制输入、尺度均可核对</td>
+</tr>
+<tr>
+<td>局部模型</td>
+<td>多工作点、小扰动、左右转向</td>
+<td>近似误差、特征值和增益有效域有证据</td>
+</tr>
+<tr>
+<td>积分</td>
+<td>dt、dt/2、dt/4、高精度解</td>
+<td>状态和事件指标满足数值预算</td>
+</tr>
+<tr>
+<td>包络与故障</td>
+<td>饱和、数据过期、超限、接管</td>
+<td>全部命令路径符合目标船约定</td>
+</tr>
+<tr>
+<td>目标船验证</td>
+<td>独立航次和未用于标定的工况</td>
+<td>分指标误差与不确定度满足要求</td>
+</tr>
+<tr>
+<td>兼容回归</td>
+<td>原 Nomoto 和工具链</td>
+<td>指定环境下原基准不劣化，差异有解释</td>
+</tr>
+</tbody>
+</table>
+<p>阈值必须在验收前填写数值、单位、适用域、来源与版本。空白阈值意味着待验证，不能由 exit=0 替代。</p>
+<h2 id="11-文件修改与任务卡">11. 文件修改与任务卡</h2>
+<table>
+<thead>
+<tr>
+<th>任务</th>
+<th>修改位置</th>
+<th>产物</th>
+<th>依赖与退出条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>M1 验证入口</td>
+<td>cross_check_mmg.py、测试注册</td>
+<td>有限性、错误分类、参考清单</td>
+<td>先行；NaN/异常不能通过</td>
+</tr>
+<tr>
+<td>M2 指标统一</td>
+<td>mmg_xcheck.h、参考脚本</td>
+<td>同时间窗、事件插值、稳态检查</td>
+<td>M1；解析轨迹可核对</td>
+</tr>
+<tr>
+<td>M3 边界修正</td>
+<td>mmg_plant.h、边界测试</td>
+<td>连续舵流、停桨/倒航有效域</td>
+<td>M1；量纲与极限通过</td>
+</tr>
+<tr>
+<td>M4 参数状态</td>
+<td>mmg_plant.h、CLI、日志</td>
+<td>校验、状态码、诊断锁存</td>
+<td>M1；坏参数不换船</td>
+</tr>
+<tr>
+<td>M5 速度坐标</td>
+<td>simulator.h、参数表、CSV</td>
+<td>真值/测量链与参考点契约</td>
+<td>M3/M4；速度尺度一致</td>
+</tr>
+<tr>
+<td>M6 积分解耦</td>
+<td>模型与积分实现</td>
+<td>纯 rhs、子步长、收敛报告</td>
+<td>M3～M5；数值预算通过</td>
+</tr>
+<tr>
+<td>M7 控制桥接</td>
+<td>simulator.h、局部模型工具</td>
+<td>带符号模型、增益有效域</td>
+<td>M5/M6；不依赖 fabs</td>
+</tr>
+<tr>
+<td>M8 高速分支</td>
+<td>目标船、监督和遥测模块</td>
+<td>姿态/推进模型、离线增益、包络</td>
+<td>数据齐备；独立模型验证</td>
+</tr>
+<tr>
+<td>M9 HIL/海试</td>
+<td>场景、硬件集成、报告</td>
+<td>时序、故障、逐级试验记录</td>
+<td>M8；每级独立放行</td>
+</tr>
+<tr>
+<td>M10 文档同步</td>
+<td>三份 MMG 文档、领域说明</td>
+<td>实现状态、图表和接口一致</td>
+<td>随验收更新，不提前标完成</td>
+</tr>
+</tbody>
+</table>
+<p>这是工作分解，不要求一次性创建全部新模块。参考内核已存在，工期应按修正任务重估；原 20～21.5 人日不含目标船数据、试验、姿态模型与高速验证，不能作为新交付承诺。</p>
+<h2 id="12-原方案逐节修改对照">12. 原方案逐节修改对照</h2>
+<table>
+<thead>
+<tr>
+<th>原位置</th>
+<th>建议修改</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>详细方案 §1～§2</td>
+<td>更新实现状态，区分当前代码、审查发现和拟议设计</td>
+</tr>
+<tr>
+<td>§3.1～§3.2</td>
+<td>核对参考点、速度、惯量与力矩变换</td>
+</tr>
+<tr>
+<td>§3.5～§3.7</td>
+<td>重写零进速，区分停桨/倒航，补参数与有效域检查</td>
+</tr>
+<tr>
+<td>§3.8、§4.4</td>
+<td>用收敛证据选积分器，删除“舵机必须先更新”的绝对表述</td>
+</tr>
+<tr>
+<td>§4.1～§4.3</td>
+<td>同步 delta_act 单位、状态码，清除“拒绝并置故障 KVLCC2”等混合旧文案</td>
+</tr>
+<tr>
+<td>§4.4 桥接</td>
+<td>修正 K 的数值符号，不以取绝对值作为设计依据</td>
+</tr>
+<tr>
+<td>§6 场景矩阵</td>
+<td>按模型能力和有效域准入，不宣称机动判据与模型无关</td>
+</tr>
+<tr>
+<td>§7 交叉验证</td>
+<td>正式验收缺参考失败，消除旧 15% 与新预算混用</td>
+</tr>
+<tr>
+<td>§8 任务卡</td>
+<td>按 M1～M10 更新，补数据和硬件依赖</td>
+</tr>
+<tr>
+<td>流程 §5 辨识</td>
+<td>区分线性导数、非线性参数与可辨识组合，在线扩展后置</td>
+</tr>
+</tbody>
+</table>
+<p>本文件定义修改方案。原三份文档本轮只新增本方案入口；控制实现和原详细设计的逐项替换随后续任务验收同步进行，避免把提议误写成已落地能力。</p>
+<h2 id="13-来源与证据边界">13. 来源与证据边界</h2>
+<ul>
+<li>当前<a href="../../control/sim/mmg_plant.h">MMG 内核</a>、<a href="../../control/sim/simulator.h">仿真集成</a>、<a href="../../control/sim/mmg_xcheck.h">指标计算</a>、<a href="../../control/tools/cross_check_mmg.py">交叉验证</a>：代码事实来源。</li>
+<li><a href="optimization_review/mmg_review_probe.c">C 探针</a>、<a href="optimization_review/build_figures.py">图表与证据脚本</a>、<a href="optimization_review/evidence.json">证据清单</a>：局部检查的可复现材料。</li>
+<li><a href="https://raw.githubusercontent.com/ShipMMG/shipmmg/main/shipmmg/mmg_3dof.py">ShipMMG 源码</a>：2026-10-27 核对的上游表达；main 可变，正式对拍须冻结版本。</li>
+<li><a href="https://doi.org/10.1007/s00773-014-0293-y">Yasukawa 与 Yoshimura，2015</a>：原方案引用的理论来源；实施时须逐式核对原文，本文不声称完成全文复核。</li>
+<li><a href="https://www.iris.unina.it/handle/11588/942003">高速滑行艇自由横摇研究</a>：姿态耦合研究参考，不是本船许可域证据。</li>
+<li><a href="../%E9%AB%98%E9%80%9F%E6%B8%B8%E8%89%8730%E8%8A%82%E4%BB%A5%E4%B8%8A%E8%AE%BE%E8%AE%A1%E7%BA%A6%E6%9D%9F.md">高速设计约束</a>：项目目标、待确认输入与验证要求。</li>
+</ul>
+<p>导出 HTML/PDF 使用<a href="optimization_review/build_document.py">专用排版脚本</a>：<code>python3 docs/mmg_vis_accuracy_research/optimization_review/build_document.py</code>。它限制长流程图高度并避免跨页拆图；不修改全仓库导出样式。</p>
+<p>图 1、4～7 为拟议架构/流程；图 2、3 为函数和脚本级复算示意。渲染通过只证明图表、公式和链接可呈现，不代表物理假设已通过试验。</p>
+
+<script src="file:///home/jim/.cursor/extensions/allwin-antony.md-viewer-1.1.4-universal/resources/katex/katex.min.js"></script>
+<script src="file:///home/jim/.cursor/extensions/allwin-antony.md-viewer-1.1.4-universal/resources/katex/auto-render.min.js"></script>
+<script src="file:///home/jim/.cursor/extensions/allwin-antony.md-viewer-1.1.4-universal/resources/mermaid/mermaid.min.js"></script>
+<script>
+async function renderAll() {
+    try {
+        // 数学公式包括表格单元格；代码块中的美元符号不作为公式。
+        if (true && !window.renderMathInElement) {
+            throw new Error('KaTeX resources unavailable');
+        }
+        if (window.renderMathInElement) {
+            renderMathInElement(document.body, {
+                delimiters: [
+                    { left: '$$', right: '$$', display: true },
+                    { left: '$', right: '$', display: false },
+                    { left: '\\(', right: '\\)', display: false },
+                    { left: '\\[', right: '\\]', display: true }
+                ],
+                throwOnError: false,
+                strict: 'ignore'
+            });
+        }
+        // 渲染 mermaid 图
+        const diagrams = document.querySelectorAll('pre code.language-mermaid');
+        if (diagrams.length && !window.mermaid) throw new Error('Mermaid resources unavailable');
+        if (diagrams.length) {
+            document.querySelectorAll('pre code.language-mermaid').forEach(function (el) {
+                var pre = el.closest('pre');
+                if (pre) pre.classList.add('mermaid-block');
+            });
+            mermaid.initialize({
+                startOnLoad: false,
+                theme: 'default',
+                flowchart: {nodeSpacing: 18, rankSpacing: 22, padding: 8},
+                themeVariables: {fontSize: '14px'},
+                securityLevel: 'loose',
+                fontFamily: "'Noto Sans CJK SC', 'Noto Serif CJK SC', 'AR PL UKai CN', sans-serif"
+            });
+            await mermaid.run({ querySelector: 'pre code.language-mermaid' });
+        }
+        await document.fonts.ready;
+        await Promise.all(Array.from(document.images, img => img.complete ? Promise.resolve() :
+            new Promise(resolve => { img.onload = resolve; img.onerror = resolve; })));
+        if (document.querySelector('.katex-error') ||
+            Array.from(document.images).some(img => !img.naturalWidth)) {
+            throw new Error('Invalid formula or missing image');
+        }
+        // Shrink only oversized display equations, preserving complete expressions.
+        document.querySelectorAll('.katex-display').forEach(el => {
+            const equation = el.querySelector('.katex');
+            if (equation && equation.scrollWidth > el.clientWidth) {
+                equation.style.fontSize = (100 * el.clientWidth / equation.scrollWidth) + '%';
+            }
+        });
+        document.documentElement.dataset.renderStatus = 'ready';
+    } catch (e) {
+        document.documentElement.dataset.renderStatus = 'error';
+        document.documentElement.dataset.renderError = String(e);
+        console.error('render error:', e);
+    }
+}
+renderAll();
+</script>
+</body>
+</html>

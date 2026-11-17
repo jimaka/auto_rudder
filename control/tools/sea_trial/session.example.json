@@ -1,0 +1,26 @@
+{
+  "session_label": "EDIT_BEFORE_SEA_TRIAL",
+  "vessel_id": "UNKNOWN",
+  "operator": "UNKNOWN",
+  "hull_type": "UNKNOWN",
+  "propulsion_type": "UNKNOWN",
+  "mass_kg": null,
+  "cg_location_m": null,
+  "length_waterline_m": null,
+  "loading_fuel_people": "UNKNOWN",
+  "body_frame": "x forward, y starboard, z down; origin and lever arms must be surveyed",
+  "earth_frame": "NED; heading clockwise from true north",
+  "rudder_sign_definition": "MUST_CALIBRATE_AND_DOCUMENT",
+  "sensor_mounts_and_lever_arms": {},
+  "sensor_models_firmware_and_calibrations": {},
+  "approved_operating_envelope": "NOT_SPECIFIED",
+  "weather_wave_current": "UNKNOWN",
+  "control_mode": "UNKNOWN",
+  "expected_source_rates_hz": {},
+  "clocks": {
+    "demo_clock": {"sync_status": "synthetic", "epoch": "synthetic UTC nanoseconds"},
+    "gnss_utc": {"sync_status": "unknown", "epoch": "UTC Unix nanoseconds", "evidence": null, "max_error_ns": null},
+    "operator_host": {"sync_status": "unknown", "epoch": "UTC Unix nanoseconds"}
+  },
+  "notes": "Template only. UNKNOWN/null values do not authorize model training or sea trials."
+}

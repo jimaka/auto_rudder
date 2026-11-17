@@ -1,0 +1,77 @@
+PAGE 1
+
+[0] (51.0,33.1,249.9,53.0) Journal of Marine Science and Technology (2026) 31:277–297
+https://doi.org/10.1007/s00773-026-01115-0
+
+[2] (56.4,64.9,150.9,75.6) ORIGINAL ARTICLE
+
+[3] (51.0,106.6,444.2,158.4) Proposing a hybrid ship maneuvering model through
+force/moment-level integration of MMG and FNN with output
+constraints
+
+[4] (51.0,172.0,351.8,193.9) Kosuke Hatayama1
+· Kouki Wakita1 · Yasuo Ichinose1 · Atsuo Maki1
+
+[5] (51.0,206.5,342.6,225.0) Received: 15 August 2025 / Accepted: 15 February 2026 / Published online: 24 March 2026
+© The Author(s) 2026
+
+[6] (51.0,245.0,544.3,441.8) Abstract
+With recent advances in autonomous navigation technology, the importance of ship maneuvering models that can predict
+maneuvering motions with high accuracy and interpretability has increased. This study proposes a hybrid maneuvering
+model for predicting ship motions using the Maneuvering Modeling Group (MMG) model and the Feedforward Neural
+Network (FNN). In the proposed model, the modular structure of the MMG model is enhanced through the addition of
+a complementary FNN module. This approach improves the prediction accuracy while maintaining the interpretability of
+the model. Furthermore, to prevent the FNN output from depending too heavily on its training data, an output constraint
+and a mechanism for detecting Out-of-Distribution (OOD) based on k-Nearest Neighbors (kNN) distance are introduced.
+Numerical veriﬁcation using multiple maneuvering test datasets demonstrates that the proposed model consistently exhibits
+higher prediction accuracy than both the MMG-only and the FNN-only models. Speciﬁcally, it attains an average reduction
+of 30–40% in Root-Mean-Squared Error (RMSE) compared to the MMG-only model. In particular, under highly nonlinear
+maneuvering conditions, such as Turning test and Random maneuver, the model shows up to a 70% RMSE reduction.
+Additionally, the model exhibits low accuracy degradation over long-term predictions, ensuring stable motion predictions.
+Based on these results, the proposed hybrid model successfully integrates the characteristics of physical models and data-
+driven models, providing a practical maneuvering model that offers high accuracy, lower data dependency, and interpretability.
+This model offers a valuable foundation for applications in autonomous navigation support systems.
+
+[7] (51.0,455.4,411.6,473.9) Keywords Ship maneuvering · Maneuvering model · System identiﬁcation · Hybrid model
+
+[8] (51.0,492.2,128.3,504.1) 1 Introduction
+
+[9] (51.0,518.7,289.2,665.7) Torealizeautonomousshipnavigation,asystem-basedmath-
+ematical model (hereinafter referred to as a maneuvering
+model) capable of accurately reproducing ship motions in
+real-world maritime environments is indispensable [1–3].
+A maneuvering model can predict ship motions with lim-
+ited computational resources, while high-ﬁdelity models are
+essential for designing, tuning, and verifying control algo-
+rithms, as well as for developing autonomous navigation
+systems.
+Maneuvering models are broadly categorized into phys-
+ical models, data-driven models, and hybrid models. First,
+physical models provide a white-box approach with high
+
+[10] (50.6,673.1,214.8,697.0) B Kosuke Hatayama
+hatayama_kousuke@naoe.eng.osaka-u.ac.jp
+
+[11] (51.0,707.0,251.7,716.9) 1
+Osaka University, 2-1 Yamadaoka, Suita, Osaka, Japan
+
+[12] (306.2,493.8,544.3,715.5) interpretability, based on principles of ﬂuid dynamics. Rep-
+resentative examples include the Maneuvering Modeling
+Group (MMG) model [4] and the Abkowitz model [5, 6],
+which remain the foundation of many research studies and
+practical applications. However, these models may not fully
+capture highly nonlinear maneuvering motions, such as those
+that occur during low-speed maneuvers.
+Second, in contrast to physical models, data-driven mod-
+els achieve superior prediction accuracy through a black-box
+approach, where machine learning is applied to operational
+data from real ships or model ships. Methods, such as Arti-
+ﬁcial Neural Networks (ANN) [7–9] and Support Vector
+Machines (SVM) [10], are commonly used. However, these
+models heavily depend on the quantity and quality of data,
+and lack a solid physical foundation, which leads to chal-
+lenges in terms of interpretability [11].
+Third, hybrid models integrate the physical knowledge of
+physical models with the nonlinear representational power of
+
+[13] (504.5,736.0,544.3,751.9) 123

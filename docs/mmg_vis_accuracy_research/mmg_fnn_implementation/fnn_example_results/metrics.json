@@ -1,0 +1,61 @@
+{
+  "data": "synthetic independent samples; not MMG/sea-trial validation",
+  "architecture": [
+    5,
+    32,
+    32,
+    3
+  ],
+  "parameters": 1347,
+  "features": [
+    "u_water_mps",
+    "v_water_mps",
+    "r_radps",
+    "rudder_actual_rad",
+    "shaft_rps"
+  ],
+  "outputs": [
+    "delta_X_N",
+    "delta_Y_N",
+    "delta_N_Nm"
+  ],
+  "residual_scale_demo_only": [
+    20000.0,
+    15000.0,
+    30000.0
+  ],
+  "split_sizes": [
+    4200,
+    900,
+    900
+  ],
+  "baseline_zero_residual_rmse": [
+    3840.652014173778,
+    2349.944915562591,
+    6508.075920356869
+  ],
+  "fnn_residual_rmse": [
+    215.8877564018209,
+    158.34021727631125,
+    318.0500913526854
+  ],
+  "saturation_fraction_abs_tanh_gt_0_95": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "numpy_version": "2.3.5",
+  "checkpoint_reload": "exact_match",
+  "example_input": [
+    15.43332,
+    0.2,
+    0.01,
+    0.05,
+    12.0
+  ],
+  "example_predicted_residual": [
+    4230.200245224101,
+    1345.4300113795305,
+    2393.984594953951
+  ]
+}

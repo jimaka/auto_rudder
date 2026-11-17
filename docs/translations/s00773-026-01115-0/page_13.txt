@@ -1,0 +1,51 @@
+PAGE 13
+
+[0] (51.0,33.5,544.3,41.9) Journal of Marine Science and Technology (2026) 31:277–297
+289
+
+[2] (51.0,241.8,288.6,253.7) Fig. 10 Trajectory prediction results for each model in the Turning 20◦
+
+[3] (51.0,254.1,123.3,263.4) test (trained with D2)
+
+[5] (51.0,465.3,289.1,484.9) Fig. 11 Trajectory prediction results for each model in the Zigzag
+30◦/30◦test (trained with D2)
+
+[6] (51.0,504.2,289.2,717.4) Turning 20◦test data are used, showing output results for
+models trained with D1 (which includes many Turning tests
+but excludes Random maneuver data) and D2 (an extended
+dataset including Random maneuver). In contrast, Figs.15
+and 16 show the behavior when Random maneuver data are
+used, where D1 represents the untrained state, and D2 repre-
+sents the trained state. In each ﬁgure, you can compare how
+the inclusion of training data affects the kNN distance and
+the OOD detection behavior. These results visually conﬁrm
+the effectiveness of the OOD detection mechanism using the
+kNN distance to distinguish between data inside and outside
+the input state distribution. They also allow for a detailed
+evaluation of the detection system’s behavior and overall per-
+formance.
+Figures17 and 19 show the time variations of the ﬂuid
+forces/moments in the Hybrid model, trained using D2, for
+the predictions of 100 s of the Turning 20◦test and Zigzag
+
+[8] (306.2,243.1,544.3,262.4) Fig. 12 Trajectory prediction results for each model in the Random
+maneuver (trained with D2)
+
+[10] (306.2,394.7,544.3,416.3) Fig. 13 kNN distance and OOD detection for the Turning 20◦test
+(trained with D1)
+
+[12] (306.2,548.6,544.3,570.2) Fig. 14 kNN distance and OOD detection for the Turning 20◦test
+(trained with D2)
+
+[13] (306.2,591.3,544.3,716.2) 30◦/30◦test. These ﬁgures show the time-series of the com-
+ponents FMMG fromtheMMGmodelandthecomplementary
+FNN module FNN. Subscripts H, P, R, A, NN represent Hull,
+Propeller, Rudder, Air, and FNN, respectively. Figures18 and
+20 separately display the components FMMG, FNN, and their
+combined term FMMG + FNN. These ﬁgures allow for visu-
+alizing the contributions of each module and their correction
+relationships. They also illustrate how the FNN complements
+the MMG model and how the interaction between the phys-
+ical and data-driven model evolves over time.
+
+[14] (504.5,736.0,544.3,751.9) 123

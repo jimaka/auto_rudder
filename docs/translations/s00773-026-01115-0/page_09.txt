@@ -1,0 +1,152 @@
+PAGE 9
+
+[0] (51.0,33.5,544.3,41.9) Journal of Marine Science and Technology (2026) 31:277–297
+285
+
+[1] (51.0,59.5,289.1,78.0) Table 3 Control conditions for the rudder angle and the propeller rota-
+tion number in each maneuvering test
+
+[2] (51.0,85.7,289.1,105.2) Test type
+Rudder angle
+Propeller rotation number
+[◦]
+[rps]
+
+[3] (51.0,113.4,218.6,129.1) Turning test
+±20, ±35
+8, 10
+
+[4] (51.0,126.4,248.2,142.1) Zigzag test
+±15, ±20, ±30
+10, 12, 15, 17
+
+[5] (51.0,139.3,235.1,155.0) Random maneuver
+[−35, 35]
+[−10, 10]
+
+[6] (66.0,178.8,289.2,276.0) by ensuring data diversity. Speciﬁcally, they encompass
+diverse motion states independent of speciﬁc patterns—
+such as astern motion and propeller reversal—which are
+not fully covered by standard Turning and Zigzag tests.
+As demonstrated in the previous studies [45, 46], learning
+from such randomized inputs is an effective approach to
+achieving robust estimation even with a limited amount
+of data.
+
+[7] (51.0,291.0,289.1,350.8) Table 3 summarizes the rudder angle and propeller rotation
+number settings for each maneuvering test. We obtained all
+data at 10 Hz and downsampled to 1 Hz for the experiment.
+The detailed measurement procedures and equipment con-
+ﬁguration follow those described in [23, 29].
+
+[8] (51.0,364.9,218.6,375.8) 4.2 Datasets and comparison models
+
+[9] (51.0,390.7,289.2,462.9) In this paper, we refer to a Turning test with a rudder deﬂec-
+tion of δ◦as the “Turning δ◦Test”, and a Zigzag test with a
+rudder deﬂection of δ◦/ and a heading change of ψ◦as the
+“Zigzag δ◦/ψ◦Test”. The datasets used in this study are clas-
+siﬁed into two types based on their characteristics, as shown
+in Table 4:
+
+[10] (56.0,479.9,289.2,589.5) – D1: Composed of scenarios with relatively limited con-
+trol conditions, intended for model accuracy validation
+within a narrow distribution range.
+– D2: Includes all data from D1 and additionally incorpo-
+rates random maneuver data (including scenarios with
+reverse motion and propeller reversal) to expose the
+model to a wider, more diverse set of motion patterns and
+thus validate the maneuvering model’s accuracy over a
+broader domain.
+
+[11] (51.0,606.5,289.1,678.8) We applied the multi-step sampling method to augment the
+training data, by sliding a 5-s window through each time-
+seriesin2-sincrements.Thisapproachincreasesthediversity
+of training samples extracted from the limited dataset.
+For comparison of performance, the following three types
+of models were used:
+
+[12] (56.0,693.7,289.1,716.2) – MMG-only model: a traditional physics-based MMG
+model. Forces and moments are calculated from the con-
+
+[13] (306.2,59.5,506.4,68.1) Table 4 Time durations [s] of each test type in the datasets
+
+[14] (335.4,75.8,544.2,94.2) Berthing
+Turning Test
+Zigzag Test
+Random
+Maneuver
+Maneuver
+
+[15] (306.2,104.6,518.5,113.9) D1
+1042.4
+5269.6
+914.1
+—
+
+[16] (306.2,117.6,533.3,126.8) D2
+1042.4
+5269.6
+914.1
+5281.0
+
+[17] (306.2,149.7,541.4,158.3) Table 5 Maneuvering tests and their time durations used for test data
+
+[18] (306.2,166.0,544.3,174.5) Test type
+Duration [s]
+
+[19] (306.2,184.9,522.1,193.4) Berthing Maneuver
+127.7
+
+[20] (306.2,195.5,522.2,207.4) Turning 20◦Test
+311.2
+
+[21] (306.2,208.4,522.2,220.3) Turning 35◦Test
+519.7
+
+[22] (306.2,221.4,522.2,233.3) Zigzag 20◦/20◦Test
+140.2
+
+[23] (306.2,234.3,522.2,246.2) Zigzag 30◦/30◦Test
+121.1
+
+[24] (306.2,249.7,522.2,258.1) Random Maneuver
+671.6
+
+[25] (306.2,262.6,526.4,271.1) Total
+1891.5
+
+[26] (311.1,301.7,544.3,411.3) tributions of the hull, rudder, propeller, and wind using
+theoretical formulas.
+– NN-only model: a fully data-driven model consisting
+solely of an FNN. Forces and moments are approximated
+by the FNN.
+– Hybrid model: the proposed MMG+FNN hybrid. It
+combines the MMG model’s output FMMG with an addi-
+tional FNN-generated force/moment term FNN, thereby
+capturing complex nonlinear motions.
+
+[27] (306.2,427.4,544.3,574.4) For each model, two training datasets (D1 and D2) were
+used. Prediction accuracy was evaluated using the RMSE of
+the predicted velocity vector ˆν. Six types of maneuvering
+tests were used as test scenarios to evaluate model perfor-
+mance (Table 5).
+The prediction period was set to 1s per step and pre-
+dictions were made for medium-term (30-s) and long-term
+(100-s) horizons. The medium-term prediction is suitable for
+accuracy comparison with minimal cumulative error, while
+the long-term prediction highlights the model stability. A
+comprehensive evaluation was performed using both periods
+[15, 23].
+
+[28] (306.2,589.6,406.8,600.6) 4.3 Model parameters
+
+[29] (306.2,615.3,544.3,687.6) The details of the FNN model used to construct f NN for
+simulation experiments are shown in Table 6. The datasetsD1
+and D2 were split into training and validation sets using a 0.7
+ratio (70% for training and 30% for validation). The numbers
+of training samples were ND1 = 2330 and ND2 = 4338. The
+total number of parameters in the FNN is
+
+[30] (307.0,704.9,542.9,723.4) P = (9 · 64 + 64) + (64 · 64 + 64) + (64 · 3 + 3) = 4995.
+
+[31] (504.5,736.0,544.3,751.9) 123

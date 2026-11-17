@@ -2460,12 +2460,6 @@
                 <group>
                     <name>Autopilot</name>
                     <file>
-                        <name>$PROJ_DIR$\..\..\Src\User\App\autopilot\autopilot_bridge.c</name>
-                    </file>
-                    <file>
-                        <name>$PROJ_DIR$\..\..\Src\User\App\autopilot\autopilot_bridge.h</name>
-                    </file>
-                    <file>
                         <name>$PROJ_DIR$\..\..\Src\User\App\autopilot\autopilot_task.c</name>
                     </file>
                     <file>

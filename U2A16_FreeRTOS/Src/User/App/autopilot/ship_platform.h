@@ -1,5 +1,6 @@
-/* Board-specific contract for the ship control integration skeleton.
- * No implementation is supplied: the project must provide and validate it. */
+/* Control-owned board contract; only this interface belongs to the control module.
+ * Base software must implement and validate every function outside autopilot/.
+ * Register access, drivers, and board adaptation must not be added here. */
 #ifndef AR_SHIP_PLATFORM_H
 #define AR_SHIP_PLATFORM_H
 #include <stdbool.h>
@@ -11,10 +12,10 @@ typedef struct {
     pd_controller_params_t pd;
     gain_point_t gains[GAIN_SCHEDULE_MAX_POINTS];
     size_t gain_count;
-    uint32_t period_us;          /* validated task and sensor period */
-    uint32_t max_sensor_age_us;  /* oldest permitted age for each measurement */
-    uint32_t min_cycle_us;       /* earliest permitted cycle start */
-    uint32_t max_cycle_us;       /* latest permitted cycle start, > period_us */
+    uint32_t period_us;          /* task and sensor period, microseconds */
+    uint32_t max_sensor_age_us;  /* oldest permitted measurement age, microseconds */
+    uint32_t min_cycle_us;       /* earliest permitted cycle start, microseconds */
+    uint32_t max_cycle_us;       /* latest permitted cycle start, microseconds */
 } ship_config_t;
 
 typedef struct {
@@ -23,7 +24,7 @@ typedef struct {
     bool auto_requested;
     bool operator_authorized;
     bool steering_ready;
-    /* Ages calculated by the driver from monotonic reception timestamps. */
+    /* Ages from reception timestamps on the same monotonic clock, in microseconds. */
     uint32_t heading_age_us, rate_age_us, rudder_age_us, speed_age_us;
 } ship_input_t;
 
@@ -33,20 +34,27 @@ typedef enum {
     SHIP_FAULT_SCHEDULER
 } ship_fault_t;
 
-/* Must boot with output/authority inhibited; init peripherals and monotonic clock. */
+/* Called once before configuration and control; true only when initialization
+ * completes with output/authority inhibited and the monotonic clock running. */
 bool ship_platform_init(void);
-/* Must return independently validated vessel-specific configuration, never defaults. */
+/* Called after successful init; true only for a complete, validated, vessel-specific
+ * configuration issued by the control owner. Never substitute generic defaults. */
 bool ship_platform_load_config(ship_config_t *config);
-/* Monotonic modulo-2^32 microsecond counter; valid across wrap for short intervals. */
+/* Monotonic modulo-2^32 microsecond counter shared by all reception timestamps.
+ * Unsigned subtraction must be used for elapsed time and ages across wrap. */
 uint32_t ship_platform_monotonic_us(void);
-/* Atomic, coherent snapshot; false on driver, communication, or authorization errors. */
+/* Nonblocking control-task snapshot; true only when all fields and ages form a
+ * coherent, valid snapshot. false reports driver, communication, or validity errors. */
 bool ship_platform_read(ship_input_t *input);
-/* Assert external inhibit / transfer authority per vessel-specific approved design.
- * Must be idempotent; must not imply that zero or last rudder angle is safe. */
+/* Startup/control-task context; assert external inhibit / transfer authority per
+ * vessel-specific approved design. Idempotent and independent of RTOS availability.
+ * Zero or last rudder angle must not be assumed safe. */
 void ship_platform_inhibit(void);
-/* Must recheck interlocks and authority atomically before forwarding the command.
- * false means no verified acceptance; external safety path must act independently. */
+/* Nonblocking control-task context; recheck interlocks and authority atomically
+ * before forwarding rudder_deg (degrees). false means no verified acceptance;
+ * the independent external safety path must remain effective. */
 bool ship_platform_command(double rudder_deg);
-/* Nonblocking alarm/telemetry; must not be the only safety mechanism. */
+/* Nonblocking startup/control-task alarm and telemetry; safe without the RTOS.
+ * Logging must not delay control or serve as the only safety mechanism. */
 void ship_platform_fault(ship_fault_t fault);
 #endif

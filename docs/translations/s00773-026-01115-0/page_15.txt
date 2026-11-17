@@ -1,0 +1,82 @@
+PAGE 15
+
+[0] (51.0,33.5,544.3,41.9) Journal of Marine Science and Technology (2026) 31:277–297
+291
+
+[2] (51.0,203.8,289.2,225.4) Fig. 20 External forces (by internal model) in the Zigzag 30◦/30◦test
+(trained with D2)
+
+[4] (51.0,485.1,289.1,505.5) Fig. 21 Relationship between |FNN| and absolute prediction errors for
+the velocity vector (trained with D2)
+
+[5] (51.0,531.9,289.2,716.2) tional range. Furthermore, Figs.6 to 9 conﬁrm that, even
+under complex and unsteady actuator operations, the Hybrid
+model retains features similar to those of the MMG-only
+model while locally correcting predictions using the FNN.
+This demonstrates the integrated strength of the proposed
+model, in which the MMG model provides a physical foun-
+dation and the FNN ﬂexibly applies corrections according to
+the situation.
+In Figs.10 to 12, it is clear that the Hybrid model gener-
+ally follows the behavior of the MMG-only model, making
+stable predictions without signiﬁcant deviation. Especially in
+the Zigzag test, the NN-only model shows signiﬁcant devi-
+ation due to insufﬁcient training, whereas the hybrid model
+maintains a trajectory close to the actual motion through rea-
+sonable predictions based on MMG. These ﬁgures visually
+
+[6] (306.2,58.5,544.3,716.0) demonstrate the effective integration of data-independent
+physical knowledge from the MMG model and appropriate
+corrections by the FNN in the hybrid model. They also show
+thatthisintegrationmaintainshighstabilityeveninlong-term
+predictions (see Fig. 11).
+In the proposed model, the OOD detection based on kNN
+distance introduces a mechanism to switch to the MMG
+model in OOD inputs. As a result, as shown in Table 7, for
+the Random maneuver (trained with D1), while the NN-only
+model shows declined accuracy, the Hybrid model maintains
+good performance. This is because the FNN’s ON/OFF sys-
+tem, based on OOD detection, appropriately switches to the
+only MMG based prediction, as shown in Fig.15. Addition-
+ally, when Random maneuver are included in D2, as seen in
+Fig.16, most of the data are judged as being within the in dis-
+tribution, and FNN corrections are utilized. This allows for
+effective correction with minimal data and avoids excessive
+data dependency compared to the NN-only model.
+In Figs.17 and 19, the external force in the x direction is
+found to be strongly negatively correlated with the ﬂuid force
+XH during turnings, with corrections being applied accord-
+ingly. Similarly, in the y direction, large ﬂuid forces YH occur
+when the rudder angle is switched, and the FNN outputs
+YNN to mitigate their impact. For yaw moments, the correc-
+tions are smaller during turnings, and Fig.17 shows that NNN
+helps reduce the variation in moments. Focusing on the inter-
+nal models, as shown in Figs.18 and 20, the FNN generally
+follows the forces/moments FMMG of the MMG model and
+contributes to accuracy improvement through local correc-
+tions. In the x-direction, there are exceptions where XNN
+notably exceeds XMMG. These results suggest that while
+the MMG model cannot fully predict nonlinear maneuvers
+such as sharp turnings, the FNN learns these features and
+conﬁdently applies corrections. This correction ultimately
+leads to a reduction in RMSE, supporting the effectiveness
+of the proposed model. Moreover, the structure of the Hybrid
+model is highly interpretable, which makes it straightforward
+to analyze each internal module. This ﬂexibility allows for
+easy modiﬁcation and extension of individual components,
+enabling clear evaluation of changes in behavior when a com-
+ponent is modiﬁed.
+As shown in Fig.21, the scatter plot of the relationship
+between the absolute values of FNN and prediction errors
+visually demonstrates that the correction terms effectively
+reduce errors by preventing unnecessary growth of FNN, par-
+ticularly in the lower half of the plot.
+Summarizing the results: the proposed hybrid model sig-
+niﬁcantly outperforms the MMG-only model in prediction
+accuracy, and it is more stable (especially in long-term
+predictions) than the NN-only model. At the same time,
+it reduces the dependency on training data and maintains
+high interpretability, especially in comparison to previously
+reported hybrid methods. Furthermore, the hybrid model’s
+
+[7] (504.5,736.0,544.3,751.9) 123

@@ -1,0 +1,158 @@
+PAGE 18
+
+[0] (51.0,33.5,544.3,41.9) 294
+Journal of Marine Science and Technology (2026) 31:277–297
+
+[1] (51.0,58.5,289.1,82.4) the ﬂow rectiﬁcation coefﬁcient γ and the experimental con-
+stant lR as follows:
+
+[2] (51.0,101.4,72.1,121.4) vR =
+
+[3] (74.9,85.8,217.2,122.9) 
+−γp(vm + lRr)
+(vm + xRr ≥0)
+
+[4] (81.8,102.8,289.1,129.4) −γN(vm + lRr) (vm + xRr < 0).
+(43)
+
+[5] (51.0,134.7,289.1,182.1) The longitudinal inﬂow velocity uR is strongly inﬂuenced
+by the ship’s motion direction and the propeller-induced ﬂow.
+During forward rotation (np ≥0), a correction model for the
+low-speed range [50] is used
+
+[6] (51.0,210.5,72.8,227.5) uR =ϵ
+
+[7] (73.3,190.4,86.1,241.9) 
+
+
+
+ η
+
+[8] (87.7,194.3,94.4,233.5) ⎧
+⎨
+
+[9] (87.7,205.7,118.7,248.7) ⎩up+ kx
+
+[10] (113.3,217.7,117.0,226.2) ϵ
+
+[11] (121.8,194.7,128.6,226.2) ⎛
+
+[12] (121.8,209.9,128.6,241.5) ⎝
+
+[13] (128.6,195.1,135.6,226.6) #
+
+[14] (135.6,204.6,196.6,226.2) u2p+ 8KT(npDp)2
+
+[15] (172.0,210.5,216.6,226.2) π
+−up
+
+[16] (217.1,194.7,223.8,226.2) ⎞
+
+[17] (217.1,209.9,223.8,241.5) ⎠
+
+[18] (223.8,194.3,230.5,233.5) ⎫
+⎬
+
+[19] (223.8,217.2,230.5,248.7) ⎭
+
+[20] (230.5,198.4,233.7,204.8) 2
+
+[21] (234.7,210.1,279.0,226.2) +(1 −η)u2
+P,
+
+[22] (272.5,235.0,289.2,245.0) (44)
+
+[23] (51.0,258.1,289.2,306.7) where uP = (1 −wP)u, η = Dp/HR (HR is the rudder
+height), ϵ is the wake ratio, and kx is an empirical coefﬁcient.
+For reverse rotation (np < 0) and forward motion (u ≥0),
+Kitagawa’s model [56] is applied
+
+[24] (51.0,312.9,130.4,350.0) uR = sgn(uRsq) ·
+)
+
+[25] (130.4,319.8,289.1,338.3) |uRsq|,
+(45)
+
+[26] (51.0,345.6,75.4,355.6) where
+
+[27] (57.3,367.7,289.1,406.7) uRsq = η · sgn(uRPR1) · u2
+RPR1
++ (1 −η) sgn(uRPR2) · u2
+RPR2 + CPR · u
+(46)
+
+[28] (51.1,395.4,195.9,432.5) uRPR1 = uϵ(1 −wp) + npDpkxPR
+)
+
+[29] (195.9,402.9,289.1,421.4) 8|KT|/π
+(47)
+
+[30] (51.0,418.3,289.1,438.3) uRPR2 = uϵ(1 −wp),
+(48)
+
+[31] (51.0,444.0,289.2,512.5) kxPR is the velocity increase coefﬁcient, and CPR is the
+correction coefﬁcient during propeller reverse rotation.
+For reverse rotation (np < 0) and backward motion (u <
+0), it is assumed that the inﬂow velocity is equal to the ship’s
+motion (uR = u) [51].
+
+[32] (306.2,57.6,497.4,68.5) A.5 Fluid forces and moments due to wind
+
+[33] (306.2,83.4,544.3,130.7) Regarding the external forces induced by wind turbulence,
+Fujiwara’s regression formula [57] is used to estimate the
+wind pressure coefﬁcients. The wind forces and moment are
+expressed as follows:
+
+[34] (306.9,142.4,339.3,168.0) XA = 1
+
+[35] (334.3,147.1,544.3,168.0) 2ρAU 2
+A AT · CX
+(49)
+
+[36] (308.2,167.1,339.3,192.7) YA = 1
+
+[37] (334.3,171.8,544.3,192.7) 2ρAU 2
+A AL · CY
+(50)
+
+[38] (306.9,191.7,339.3,217.3) NA = 1
+
+[39] (334.3,196.4,544.3,217.3) 2ρAU 2
+A ALLOA · CN.
+(51)
+
+[40] (306.2,225.3,544.3,247.8) The wind pressure coefﬁcients CX, CY , CN in the equa-
+tions are as follows:
+
+[41] (306.6,260.9,515.2,280.9) CX = X0 + X1 cos(2π −γA) + X3 cos 3(2π −γA)
+
+[42] (329.9,276.3,544.3,294.8) + X5 cos 5(2π −γA)
+(52)
+
+[43] (307.3,291.8,484.1,311.7) CY = Y1 sin(2π −γA) + Y3 sin 3(2π −γA)
+
+[44] (329.9,307.2,544.3,325.7) + Y5 sin 5(2π −γA)
+(53)
+
+[45] (306.1,322.7,488.0,342.6) CN = N1 sin(2π −γA) + N2 sin 2(2π −γA)
+
+[46] (329.9,338.1,544.3,356.6) + N3 sin 3(2π −γA),
+(54)
+
+[47] (306.2,363.8,544.3,461.0) where ρA is the air density, UA is the relative wind speed, γA
+is the relative wind direction angle, AT is the transverse pro-
+jected area, AL is the lateral projected area, and LOA is the
+length over all. The coefﬁcients Xi, Yi, Ni are wind pressure
+coefﬁcients derived by regression formulas [57] using the
+ship’s geometric parameters as explanatory variables, based
+on wind tunnel experiment data using numerous scale mod-
+els.
+
+[48] (306.2,475.1,433.9,486.0) A.6 MMG model parameters
+
+[49] (306.2,500.9,544.3,548.2) Table 9 shows the parameters of the MMG model used in this
+study. These parameters are adopted from the EFD (Experi-
+mental Fluid Dynamics) model parameters used by Miyauchi
+et al. (2021) [29] (Table 8 in their paper).
+
+[50] (52.7,736.0,92.5,751.9) 123

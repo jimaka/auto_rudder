@@ -1,0 +1,153 @@
+PAGE 6
+
+[0] (51.0,33.5,544.3,41.9) 282
+Journal of Marine Science and Technology (2026) 31:277–297
+
+[1] (51.0,58.4,289.1,105.8) By solving this optimization problem, we obtain θopt, the set
+of parameters that best ﬁt the given data. In this study, the
+Adam optimization method [32] is used.
+The loss function for the proposed model is deﬁned as
+
+[2] (51.0,115.8,289.1,138.5) L (θ; D) = λνLν (θ; D)+λFLF (θ; D)+λL2 ∥θ∥2 . (13)
+
+[3] (51.0,142.7,289.2,328.4) In Eq. (13), Lν (θ; D) represents the state variable predic-
+tion error, LF (θ; D) denotes the conditional regularization
+acting as a constraint for the FNN output, and ∥θ∥2 is the L2-
+regularization term to prevent overﬁtting. λν, λF, and λL2 are
+scaling parameters that adjust the relative magnitude of each
+term. The ﬁrst two terms, Lν (θ; D) and LF (θ; D), will be
+explained in detail later.
+Loss of state variables: Lν (θ; D)
+In model training, multi-step loss is used, where predic-
+tion errors for up to T = 5 steps ahead are included in the
+loss function. It has been reported that this method provides
+a smoothing effect against observation noise compared to
+single-step learning [33–35]. In theory, using an Root-Mean-
+Squared Error (RMSE) over T -step predictions shows that
+the error contribution from observation noise decays as 1/T
+
+[4] (51.0,348.0,98.3,373.6) MSET = 1
+
+[5] (92.4,361.9,98.0,371.9) T
+
+[6] (102.3,344.2,116.4,382.6) T
+
+
+[7] (103.1,345.9,286.4,382.1) t=1
+E[(ˆvt −vt)2] ≈Bias2 + Varmodel + σ 2
+obs
+T .
+
+[8] (272.5,379.0,289.2,389.0) (14)
+
+[9] (51.0,403.2,289.2,619.5) However, if T is set too large, the loss function will over-
+emphasize long-horizon averaging, potentially smoothing
+out the short-term errors that the FNN is supposed to learn
+to correct. This may reduce the FNN’s correction capability.
+Moreover, with limited data, the state distribution at long-
+term steps may not be adequately covered by the training
+data, leading to instability in training. In this study, based
+on the assumption that the observation noise from velocity
+sensors follows a Gaussian distribution with a variance of
+σobs = (0.01, 0.01, 0.01◦), we chose T = 5 in our training,
+as this value balanced noise suppression, data availability,
+and error smoothing. This choice allows the FNN to capture
+short-term prediction errors while maintaining stable training
+and prediction accuracy, even with limited data.
+The prediction error of state variables calculated as the
+squared error between the observed data ν and the predicted
+values ˆν over 5 steps
+
+[10] (51.0,634.6,74.8,654.6) Lν =
+
+[11] (77.5,625.2,91.6,663.6) B
+
+
+[12] (78.3,649.1,90.8,663.1) i=0
+
+[13] (93.3,619.0,107.5,656.1) 
+1
+T
+
+[14] (111.5,625.2,125.6,663.6) T
+
+
+[15] (112.3,619.0,197.8,663.1) t=0
+wT
+ν(νi,t −ˆνi,t)2
+
+
+[16] (199.5,636.0,289.1,646.0) .
+(15)
+
+[17] (51.0,668.8,289.2,716.2) Here, B represents the batch size, which is the number of
+data samples used for a single model update, and wν ∈R3 is
+a parameter that adjusts the scale differences in the velocity
+vector.
+
+[18] (306.2,58.4,544.3,417.1) Regularization term for FNN output: LF
+In this study, a conditional regularization term is intro-
+duced to the FNN output FNN. Without any constraints, the
+FNN output could potentially dominate the prediction. Given
+that the training data available for the FNN in this study are
+not abundant, such dominance could result in a model with
+low interpretability and low validity that ignores the physical
+insights provided by the MMG model. Therefore, to ensure
+that the MMG model remains the primary driver of the pre-
+diction while the FNN acts as a supplementary corrector, we
+introduce a penalty as a conditional regularization term [36,
+37].
+Domain knowledge from previous studies on maneuver-
+ing performance supports this design. For instance, evalu-
+ations of standard MMG models and Computational Fluid
+Dynamics (CFD) by Yasukawa and Yoshimura [4] and Duan
+et al. [38] quantify prediction errors using the formula
+100%×(1−pred/obs). These studies indicate that for steady
+turning tests, the errors in turning indices, such as Advance
+(AD) and Tactical Diameter (DT), are relatively small, typi-
+cally falling within the range of 2–6%. In contrast, for Zigzag
+tests involving transient responses, the errors in Overshoot
+Angles (OSA) are larger, often observed to be approximately
+20% (e.g., 19–20% in 20/20 Zigzag tests). These ﬁndings
+suggest that while the physical model is highly reliable for
+steady motions, its structural limitations in dynamic phases
+result in residuals averaging up to 20%. Consequently, we
+selected 20% as the threshold and deﬁned the penalty term
+as follows:
+
+[19] (306.2,450.7,330.3,470.7) LF =
+
+[20] (333.0,441.3,347.1,479.7) B
+
+
+[21] (333.8,465.2,346.3,479.2) i=1
+
+[22] (348.8,441.3,362.9,479.7) T
+
+
+[23] (349.6,452.0,544.3,479.2) t=1
+Fpenalty i,t
+(16)
+
+[24] (308.5,508.9,485.5,530.9) Fpenalty i,t = wT
+F(|FNN i,t| −0.2|FMMG i,t|)+
+
+[25] (319.6,527.7,343.9,537.7) where
+
+[26] (313.5,537.7,486.0,561.8) |F| = (|FX|, |FY |, |FN|), x+ = max(x, 0).
+
+[27] (527.7,527.5,544.3,537.4) (17)
+
+[28] (306.2,578.1,544.3,716.2) Here, wF ∈R3 is a parameter that scales for each com-
+ponent of FNN. The FNN is permitted to learn corrections
+freely within the 20% error margin of the MMG model but is
+suppressed beyond this threshold. Crucially, this 20% thresh-
+old is not a hyperparameter tuned to maximize prediction
+accuracy, but a quantitative bound determined by the known
+structural limitations of the standard MMG model. There-
+fore, we deﬁned this threshold as a physically valid range
+for correction. This ensures that the FNN compensates only
+for inherent model errors, rather than overﬁtting to noise or
+outliers.
+
+[29] (52.7,736.0,92.5,751.9) 123

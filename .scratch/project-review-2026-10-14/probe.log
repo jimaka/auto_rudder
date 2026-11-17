@@ -1,0 +1,12 @@
+storage: loaded=1 range_valid=0 K=-1
+high_speed: enabled=0 gains=8/58 valid=1 current_model_gate=0
+invalid_setter: stored_escStep=-1 baseline=0 output_valid=0 freeze=7
+negative_u_turn: count=2 rudder=-25 threshold=180 after_400deg_index=0 done=0
+negative_williamson: count=3 rudder=-25 threshold=60
+suspend_then_tick: enabled=1 esc_active=1
+host_sizeof: tuner=72480 core=75384 diagnostic_buffers=72048
+cold_start_first_baseline: true_K/T=0.2/8 time=14 estimated_K/T=0.0792198/1.15295
+cold_start_final: true_K/T=0.2/8 faults=0 heading=29.7263 peak=41.4822
+cold_start_final: true_K/T=0.5/3 faults=0 heading=30.046 peak=40.5716
+cold_start_first_baseline: true_K/T=0.1/20 time=32 estimated_K/T=0.039287/1.10215
+cold_start_final: true_K/T=0.1/20 faults=0 heading=31.8349 peak=41.2566

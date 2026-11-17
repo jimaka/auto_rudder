@@ -1,0 +1,67 @@
+/home/jim/.config/matplotlib is not a writable directory
+Matplotlib created a temporary cache directory at /tmp/matplotlib-2ua3oibv because there was an issue with the default path (/home/jim/.config/matplotlib); it is highly recommended to set the MPLCONFIGDIR environment variable to a writable directory, in particular to speed up the import of Matplotlib and to better support multiprocessing.
+test_close_interrupts_pending_request_without_waiting_for_request_lock (test_debug_protocol.DebugProtocolTests.test_close_interrupts_pending_request_without_waiting_for_request_lock) ... ok
+test_concurrent_help_and_polling_do_not_cross_responses (test_debug_protocol.DebugProtocolTests.test_concurrent_help_and_polling_do_not_cross_responses) ... ok
+test_eof_returns_error_without_waiting_for_timeout (test_debug_protocol.DebugProtocolTests.test_eof_returns_error_without_waiting_for_timeout) ... ok
+test_help_status_j_status_have_correct_response_boundaries (test_debug_protocol.DebugProtocolTests.test_help_status_j_status_have_correct_response_boundaries) ... ok
+test_malformed_number_and_extra_tokens_are_rejected (test_debug_protocol.DebugProtocolTests.test_malformed_number_and_extra_tokens_are_rejected) ... ok
+test_multiple_commands_and_oversized_requests_are_rejected_locally (test_debug_protocol.DebugProtocolTests.test_multiple_commands_and_oversized_requests_are_rejected_locally) ... ok
+test_oversized_line_is_rejected_not_split_into_commands (test_debug_protocol.DebugProtocolTests.test_oversized_line_is_rejected_not_split_into_commands) ... ok
+test_partial_line_at_eof_is_not_accepted_as_response (test_debug_protocol.DebugProtocolTests.test_partial_line_at_eof_is_not_accepted_as_response) ... ok
+test_partial_line_without_eof_times_out (test_debug_protocol.DebugProtocolTests.test_partial_line_without_eof_times_out) ... ok
+test_rejected_primitives_report_err_not_ok (test_debug_protocol.DebugProtocolTests.test_rejected_primitives_report_err_not_ok) ... ok
+test_reset_forcebase_forcephase_bypass_commands (test_debug_protocol.DebugProtocolTests.test_reset_forcebase_forcephase_bypass_commands) ... ok
+test_status_keeps_old_fields_and_appends_complete_window_statistics (test_debug_protocol.DebugProtocolTests.test_status_keeps_old_fields_and_appends_complete_window_statistics) ... ok
+test_tick_reports_rejected_gains_as_err (test_debug_protocol.DebugProtocolTests.test_tick_reports_rejected_gains_as_err) ... ok
+test_timeout_invalidates_link_so_late_reply_cannot_be_reused (test_debug_protocol.DebugProtocolTests.test_timeout_invalidates_link_so_late_reply_cannot_be_reused) ... ok
+test_unresponsive_quit_has_bounded_cleanup (test_debug_protocol.DebugProtocolTests.test_unresponsive_quit_has_bounded_cleanup) ... ok
+test_old_log_header_rejected_before_process_start (test_esc_monitor.DebugLoggerTests.test_old_log_header_rejected_before_process_start) ... ok
+test_status_aliases (test_esc_monitor.DebugLoggerTests.test_status_aliases) ... ok
+test_aliases_and_legitimate_zero (test_esc_monitor.MonitorTests.test_aliases_and_legitimate_zero) ... ok
+test_bom_and_last_line_without_newline_offline (test_esc_monitor.MonitorTests.test_bom_and_last_line_without_newline_offline) ... ok
+test_cli_rejects_invalid_arguments_without_modifying_input (test_esc_monitor.MonitorTests.test_cli_rejects_invalid_arguments_without_modifying_input) ... ok
+test_empty_csv_fails_cleanly (test_esc_monitor.MonitorTests.test_empty_csv_fails_cleanly) ... ok
+test_follow_partial_header_and_partial_row (test_esc_monitor.MonitorTests.test_follow_partial_header_and_partial_row) ... ok
+test_follow_truncation_and_rotation (test_esc_monitor.MonitorTests.test_follow_truncation_and_rotation) ... ok
+test_follow_waits_for_file_creation (test_esc_monitor.MonitorTests.test_follow_waits_for_file_creation) ... ok
+test_follow_without_data_returns_nonzero_and_waiting_image (test_esc_monitor.MonitorTests.test_follow_without_data_returns_nonzero_and_waiting_image) ... ok
+test_header_validation (test_esc_monitor.MonitorTests.test_header_validation) ... ok
+test_headless_cli_single_row (test_esc_monitor.MonitorTests.test_headless_cli_single_row) ... ok
+test_invalid_numbers_and_malformed_rows (test_esc_monitor.MonitorTests.test_invalid_numbers_and_malformed_rows) ... ok
+test_missing_fields_are_nan_not_zero (test_esc_monitor.MonitorTests.test_missing_fields_are_nan_not_zero) ... ok
+test_out_of_order_legacy_events_and_zero_cost (test_esc_monitor.MonitorTests.test_out_of_order_legacy_events_and_zero_cost) ... ok
+test_output_hardlink_cannot_overwrite_input (test_esc_monitor.MonitorTests.test_output_hardlink_cannot_overwrite_input) ... ok
+test_plot_preserves_gaps_and_separates_costs (test_esc_monitor.MonitorTests.test_plot_preserves_gaps_and_separates_costs) ... ok
+test_window_bounded_memory_and_rewind_warning (test_esc_monitor.MonitorTests.test_window_bounded_memory_and_rewind_warning) ... ok
+test_debug_cli_exports_actual_cost_and_small_gradient (test_esc_monitor.TelemetryIntegrationTests.test_debug_cli_exports_actual_cost_and_small_gradient) ... ok
+test_simulation_exports_real_gradients_without_changing_legacy_columns (test_esc_monitor.TelemetryIntegrationTests.test_simulation_exports_real_gradients_without_changing_legacy_columns) ... ok
+test_malformed_cell_rejected (test_plot_tools.AnimateSimTests.test_malformed_cell_rejected) ... ok
+test_nan_csv_renders_gif (test_plot_tools.AnimateSimTests.test_nan_csv_renders_gif) ... ok
+test_short_row_rejected (test_plot_tools.AnimateSimTests.test_short_row_rejected) ... ok
+test_cli_rejects_nonpositive_numeric_arguments (test_plot_tools.MonitorArgTests.test_cli_rejects_nonpositive_numeric_arguments) ... ok
+test_positive_float (test_plot_tools.MonitorArgTests.test_positive_float) ... ok
+test_bad_cell_reports_file_and_line (test_plot_tools.PlotConvergenceTests.test_bad_cell_reports_file_and_line) ... ok
+test_paired_truths_accepted (test_plot_tools.PlotConvergenceTests.test_paired_truths_accepted) ... ok
+test_truncated_row_reports_cleanly (test_plot_tools.PlotConvergenceTests.test_truncated_row_reports_cleanly) ... ok
+test_truths_count_must_match_and_cover_csvs (test_plot_tools.PlotConvergenceTests.test_truths_count_must_match_and_cover_csvs) ... ok
+test_truths_must_be_paired (test_plot_tools.PlotConvergenceTests.test_truths_must_be_paired) ... ok
+test_empty_csv_rejected (test_plot_tools.PlotSimOutputTests.test_empty_csv_rejected) ... ok
+test_multifile_plain_overlay_saves_single_figure (test_plot_tools.PlotSimOutputTests.test_multifile_plain_overlay_saves_single_figure) ... ok
+test_multifile_polar_saves_both_figures (test_plot_tools.PlotSimOutputTests.test_multifile_polar_saves_both_figures) ... ok
+test_no_multipane_without_polar_rejects_out (test_plot_tools.PlotSimOutputTests.test_no_multipane_without_polar_rejects_out) ... ok
+test_single_file_polar_still_saves_both (test_plot_tools.PlotSimOutputTests.test_single_file_polar_still_saves_both) ... ok
+test_c_python_metrics_and_step_direction (test_simulation_validation.SimulationValidation.test_c_python_metrics_and_step_direction) ... ok
+test_empty_and_no_step_python_observations_invalid (test_simulation_validation.SimulationValidation.test_empty_and_no_step_python_observations_invalid) ... ok
+test_invalid_cli_observations_and_numeric_arguments (test_simulation_validation.SimulationValidation.test_invalid_cli_observations_and_numeric_arguments) ... ok
+test_nonfinite_observations_invalid (test_simulation_validation.SimulationValidation.test_nonfinite_observations_invalid) ... ok
+test_output_open_and_write_failures (test_simulation_validation.SimulationValidation.test_output_open_and_write_failures) ... ok
+test_real_step_csv_matches_displayed_metrics (test_simulation_validation.SimulationValidation.test_real_step_csv_matches_displayed_metrics) ... ok
+test_short_esc_cannot_pass_without_windows (test_simulation_validation.SimulationValidation.test_short_esc_cannot_pass_without_windows) ... ok
+test_truncated_capture_invalid_for_declared_duration (test_simulation_validation.SimulationValidation.test_truncated_capture_invalid_for_declared_duration) ... ok
+test_unsettled_trace_is_not_a_short_success (test_simulation_validation.SimulationValidation.test_unsettled_trace_is_not_a_short_success) ... ok
+test_zero_crossings_make_excess_frequency_fail (test_simulation_validation.SimulationValidation.test_zero_crossings_make_excess_frequency_fail) ... ok
+
+----------------------------------------------------------------------
+Ran 60 tests in 12.025s
+
+OK

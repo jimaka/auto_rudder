@@ -26,7 +26,8 @@
 ## 同步规则
 
 - 算法修复/演进在 `control/include/` 进行，验证通过（`ctest --test-dir control/build`）后整目录覆盖拷贝到本目录，并更新本文件的提交哈希与日期。
-- 禁止在本目录内直接修改算法头文件；确需板级适配时改 `autopilot_task.c` / `autopilot_bridge.c`。
+- 禁止在本目录内直接修改上述 9 个算法头文件。
+- 禁止在 `autopilot/` 控制目录内添加寄存器访问、驱动代码、板级适配或第二层 BSP 转发接口；控制算法与板级实现必须保持分离。
 
 ## 移植要点（IAR EW RH850 / U2A16）
 
@@ -34,6 +35,8 @@
 - 全部使用 double（64 位）浮点：编译配置必须 `--64bit_doubles`（ewp `GenDoubleSize=1`）并使能 FPU（ewp `GFloatingPointUnit2=3`），Debug/Release 均已配置。
 - `autopilot_core_t` 实例 75,384 字节（x86-64/gcc 实测；主要为 auto_tuner 环形缓冲），必须放 RAM 静态区，禁止放任务栈——见 `autopilot_task.c`。
 
-## 附带 vendor
+## 板级接口
 
-- `../ship_platform.h`：板级契约头，原样拷贝自 `control/embedded/ship_platform.h`（该目录同步时未入库，无提交哈希；内容为工作区现状），其实现在 `../autopilot_bridge.c`。
+- `../ship_platform.h` 由控制模块拥有和维护，是控制模块与底软之间的唯一板级接缝。
+- 底软负责人在 `autopilot/` 目录外实现该头文件声明的全部函数，不得把实现或适配层放回控制目录。
+- 接口语义、实时要求和验收测试见 `../BSP_REQUIREMENTS.md`。
