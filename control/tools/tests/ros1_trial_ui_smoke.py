@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+"""Real ROS1 + Tkinter end-to-end smoke test; run in the Noetic container."""
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+
+HERE = Path(__file__).resolve().parents[1] / "ros1_trial_ui"
+sys.path.insert(0, str(HERE))
+
+from app import TrialApp
+from ros_backend import RecorderError
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def capture(root, path):
+    root.update_idletasks()
+    root.update()
+    root.lift()
+    time.sleep(0.2)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["import", "-display", os.environ.get("DISPLAY", ":0"),
+                    "-window", hex(root.winfo_id()), str(path)], check=True)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--images", type=Path, help="directory for actual UI screenshots")
+    args = parser.parse_args(argv)
+    import rosgraph
+    import rospy
+    import tkinter as tk
+    from tkinter import messagebox, simpledialog
+    from elane_msgs.msg import ControlCmd, FusionPoseStamped, ThrusterFeedback
+
+    port = free_port()
+    os.environ["ROS_MASTER_URI"] = "http://127.0.0.1:%d" % port
+    os.environ["ROS_HOSTNAME"] = "127.0.0.1"
+    with tempfile.TemporaryDirectory(prefix="ros1_trial_ui_smoke_") as temporary:
+        root_dir = Path(temporary)
+        master_log = (root_dir / "roscore.log").open("w")
+        master = subprocess.Popen(["roscore", "-p", str(port)], stdout=master_log,
+                                  stderr=subprocess.STDOUT, start_new_session=True)
+        app = None
+        timer = None
+        try:
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                try:
+                    rosgraph.Master("/smoke").getPid()
+                    break
+                except Exception:
+                    if master.poll() is not None:
+                        raise RuntimeError("roscore failed; see " + str(root_dir / "roscore.log"))
+                    time.sleep(0.1)
+            else:
+                raise RuntimeError("roscore startup timeout")
+            rospy.init_node("sea_trial_smoke_fixture", disable_signals=True)
+            pose_pub = rospy.Publisher("/localization/fusion_pose", FusionPoseStamped, queue_size=10)
+            feedback_pub = rospy.Publisher("/system/chassis_feedback", ThrusterFeedback, queue_size=10)
+            command_pub = rospy.Publisher("/control/control_cmd", ControlCmd, queue_size=10)
+            fixture_command = {"enabled": True}
+
+            def publish(_event):
+                now = time.monotonic() - fixture_started
+                stamp = rospy.Time.now()
+                pose = FusionPoseStamped()
+                pose.header.stamp = stamp
+                pose.header.frame_id = "enu"
+                pose.position.x = 10.0 + now * 0.1
+                pose.position.y = 20.0 + math.sin(now)
+                pose.rpy.yaw = 0.2 * math.sin(now / 4)
+                pose.velocity.x = 2.0 + 0.2 * math.sin(now)
+                pose.velocity.y = 0.15 * math.cos(now)
+                pose.angular_velocity.z = 0.03 * math.sin(now / 2)
+                pose_pub.publish(pose)
+                feedback = ThrusterFeedback()
+                feedback.header.stamp = stamp
+                feedback.thruster_system_type = 3
+                feedback.port_thruster_throttle = 35.0 + math.sin(now) * 3
+                feedback.starboard_thruster_throttle = 37.0 + math.cos(now) * 3
+                feedback.port_thruster_angle = 12.0 + math.sin(now / 2) * 4
+                feedback.starboard_thruster_angle = 14.0 + math.cos(now / 2) * 4
+                feedback.port_thruster_rpm = 620
+                feedback.starboard_thruster_rpm = 640
+                feedback.driving_mode = 5
+                feedback_pub.publish(feedback)
+                command = ControlCmd()
+                command.header.stamp = stamp
+                command.port_thruster_throttle = 35
+                command.starboard_thruster_throttle = 37
+                command.port_thruster_angle = 12
+                command.starboard_thruster_angle = 14
+                if fixture_command["enabled"]:
+                    command_pub.publish(command)
+
+            fixture_started = time.monotonic()
+            timer = rospy.Timer(rospy.Duration(0.05), publish)
+            time.sleep(0.4)
+            root = tk.Tk()
+            callback_errors = []
+            def report_callback_exception(exception, value, tb):
+                callback_errors.append("".join(traceback.format_exception(exception, value, tb)))
+            root.report_callback_exception = report_callback_exception
+            app = TrialApp(root, output_root=str(root_dir / "runs"))
+            app.vars["operator"].set("自动化冒烟测试")
+            app.vars["session_id"].set("SMOKE")
+            app.vars["plan_cell_id"].set("M01.01")
+            app.generate_run_id()
+            messagebox.askokcancel = lambda *args, **kwargs: True
+            messagebox.showerror = lambda *args, **kwargs: (_ for _ in ()).throw(
+                RecorderError("UI error dialog: " + str(args)))
+            messagebox.showwarning = lambda *args, **kwargs: print("UI warning:", args, flush=True)
+            simpledialog.askstring = lambda *args, **kwargs: "M01.02"
+            app.connect_ros()
+            print("SMOKE: ROS connected", flush=True)
+
+            def pump_until(predicate, timeout=20):
+                end = time.monotonic() + timeout
+                while time.monotonic() < end:
+                    root.update()
+                    if callback_errors:
+                        raise RuntimeError("Tk callback failed:\n" + "\n".join(callback_errors))
+                    if predicate():
+                        return
+                    time.sleep(0.02)
+                raise RuntimeError("UI condition timeout")
+
+            pump_until(lambda: app.backend.snapshot()["topics"]["/localization/fusion_pose"]["count"] >= 5)
+            print("SMOKE: live messages received", flush=True)
+            if args.images:
+                app.notebook.select(app.topics_tab)
+                root.update()
+                capture(root, args.images / "02_topics.png")
+                app.notebook.select(app.trial_tab)
+            app.start_recording()
+            pump_until(lambda: app.recorder is not None and not app.busy)
+            print("SMOKE: recording started", flush=True)
+            pump_until(lambda: app.backend.snapshot()["topics"]["/localization/fusion_pose"]["count"] >= 25)
+            app.mark_event("initial_state_start", "冒烟测试初态")
+            print("SMOKE: first event marked", flush=True)
+            app.event_note.set("自动化人工干预标记")
+            app.mark_event("manual_intervention")
+            app.new_segment()
+            print("SMOKE: second segment created", flush=True)
+            app.mark_event("zero_cross_water", "对水过零事件测试")
+
+            fixture_command["enabled"] = False
+            command_pub.unregister()
+            conflict_log = (root_dir / "conflict.log").open("w")
+            conflict = subprocess.Popen(["rostopic", "pub", "-r", "10", "/control/control_cmd",
+                                         "elane_msgs/ControlCmd", "{}"], stdout=conflict_log,
+                                        stderr=subprocess.STDOUT)
+            try:
+                pump_until(lambda: bool(app.backend.other_control_publishers()))
+                rejected = False
+                try:
+                    app.toggle_command_output()
+                except RecorderError:
+                    rejected = True
+                assert rejected, "existing control publisher was not rejected"
+            finally:
+                conflict.terminate()
+                conflict.wait(timeout=5)
+                conflict_log.close()
+            pump_until(lambda: not app.backend.other_control_publishers())
+            print("SMOKE: conflicting publisher rejected", flush=True)
+
+            received_commands = []
+            command_subscriber = rospy.Subscriber("/control/control_cmd", ControlCmd,
+                                                  received_commands.append, queue_size=200)
+            app.command_linked.set(True)
+            app.command_vars["port_throttle"].set("20")
+            app.command_vars["port_angle"].set("8")
+            app._command_link_changed()
+            app.send_command_once()
+            pump_until(lambda: any(message.port_thruster_throttle == 20
+                                   and message.starboard_thruster_throttle == 20
+                                   and message.port_thruster_angle == 8
+                                   and message.starboard_thruster_angle == 8
+                                   for message in received_commands))
+            single_count = len(received_commands)
+            settle_deadline = time.monotonic() + 0.35
+            while time.monotonic() < settle_deadline:
+                root.update()
+                time.sleep(0.02)
+            assert len(received_commands) == single_count, "single send became continuous"
+            assert not app.backend.command_publisher.active
+            print("SMOKE: exactly one command frame verified", flush=True)
+
+            app.command_vars["port_throttle"].set("25")
+            app.command_vars["port_angle"].set("12")
+            app._command_link_changed()
+            app.toggle_command_output()
+            pump_until(lambda: any(message.port_thruster_throttle == 25
+                                   and message.starboard_thruster_throttle == 25
+                                   and message.port_thruster_angle == 12
+                                   and message.starboard_thruster_angle == 12
+                                   for message in received_commands))
+            synchronized = received_commands[-1]
+            assert synchronized.header.frame_id == "RotateThruster"
+            assert synchronized.bow_thruster_throttle == 0
+            assert synchronized.port_rudder_angle == 0
+            assert synchronized.starboard_rudder_angle == 0
+            print("SMOKE: synchronized command verified", flush=True)
+
+            app.command_linked.set(False)
+            app._command_link_changed()
+            for key, value in (("port_throttle", "35"), ("port_angle", "-15"),
+                               ("starboard_throttle", "-25"), ("starboard_angle", "30")):
+                app.command_vars[key].set(value)
+                app._command_changed()
+            pump_until(lambda: any(message.port_thruster_throttle == 35
+                                   and message.starboard_thruster_throttle == -25
+                                   and message.port_thruster_angle == -15
+                                   and message.starboard_thruster_angle == 30
+                                   for message in received_commands))
+            print("SMOKE: independent command verified", flush=True)
+            app.stop_command_output()
+            if args.images:
+                app.notebook.select(app.command_tab)
+                capture(root, args.images / "03_control.png")
+                app.notebook.select(app.trial_tab)
+            assert not app.backend.command_publisher.active
+            assert len(received_commands) >= 5
+            for message in received_commands[-5:]:
+                assert message.port_thruster_throttle == 0
+                assert message.starboard_thruster_throttle == 0
+                assert message.port_thruster_angle == 0
+                assert message.starboard_thruster_angle == 0
+            command_subscriber.unregister()
+            print("SMOKE: final zero commands verified", flush=True)
+
+            pump_until(lambda: app.backend.snapshot()["topics"]["/system/chassis_feedback"]["count"] >= 100)
+            if args.images:
+                capture(root, args.images / "01_main.png")
+            run_dir = app.recorder.folder
+            run_id = app.recorder.archive.manifest["run"]["run_id"]
+            app.coverage_label.set("未达目标")
+            app.event_note.set("自动化测试：保留原始数据，不判为合格试验")
+            app.stop_recording()
+            pump_until(lambda: app.recorder is None and not app.busy, timeout=40)
+            print("SMOKE: recording closed; auditing", flush=True)
+            audited = subprocess.run([sys.executable, str(HERE / "audit.py"), str(run_dir)],
+                                     capture_output=True, text=True)
+            assert audited.returncode == 0, audited.stdout + audited.stderr
+            report = json.loads(audited.stdout)
+            assert not report["integrity_errors"], report["integrity_errors"]
+            assert report["run_id"] == run_id
+            assert report["coverage_status"] == "not_achieved"
+            for topic in ("/localization/fusion_pose", "/system/chassis_feedback", "/control/control_cmd"):
+                assert report["message_counts"][topic] > 0, topic
+            events = [json.loads(line) for line in (run_dir / "events.jsonl").read_text().splitlines()]
+            names = {event["event"] for event in events}
+            assert {"run_start", "initial_state_start", "manual_intervention", "segment_start",
+                    "segment_end", "zero_cross_water", "manual_control_single",
+                    "manual_control_enable", "manual_control_stop", "run_end"} <= names
+            assert all(event["run_id"] == run_id for event in events)
+            assert all(event["split"] == "train" for event in events)
+            if args.images:
+                report_path = args.images / "audit_result.json"
+                report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+            print(json.dumps({"result": "PASS", "run_id": run_id,
+                              "control_modes": ["synchronized", "independent"],
+                              "single_frame_verified": True,
+                              "conflicting_publisher_rejected": True, "final_zero_frames": 5,
+                              "message_counts": report["message_counts"],
+                              "event_count": len(events),
+                              "coverage_status": report["coverage_status"],
+                              "warnings": report["warnings"]}, ensure_ascii=False, indent=2))
+            app.on_close()
+            app = None
+            return 0
+        except Exception:
+            traceback.print_exc()
+            raise
+        finally:
+            if app is not None:
+                if app.recorder is not None:
+                    try:
+                        app.recorder.stop("interrupted", "smoke test failure cleanup")
+                    except Exception:
+                        traceback.print_exc()
+                app.backend.close()
+                app.root.destroy()
+            if timer is not None:
+                timer.shutdown()
+            if rospy.core.is_initialized():
+                rospy.signal_shutdown("smoke complete")
+            if master.poll() is None:
+                os.killpg(master.pid, signal.SIGINT)
+                try:
+                    master.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    os.killpg(master.pid, signal.SIGTERM)
+                    master.wait(timeout=5)
+            master_log.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

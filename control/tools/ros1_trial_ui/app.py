@@ -1,0 +1,976 @@
+#!/usr/bin/env python3
+"""Tkinter UI for ROS1 sea-trial acquisition and explicit dual-thruster control."""
+import argparse
+from datetime import datetime
+import os
+from pathlib import Path
+import queue
+import threading
+import time
+import tkinter as tk
+from tkinter import messagebox, simpledialog, ttk
+
+from command_control import ZERO_COMMAND, apply_link, normalize_command
+from ros_backend import RecorderError, RosBackend
+from trial_plan import (ACTIONS, CORE_TOPICS, RECOMMENDED_TOPICS, default_plan_cell,
+                        make_run_id, normalize_topics, normalize_trial)
+
+
+COLORS = {
+    "background": "#edf2f6", "panel": "#ffffff", "navy": "#15324a",
+    "teal": "#087f8c", "blue": "#2474b5", "green": "#16866b",
+    "orange": "#c56b17", "red": "#bd3f4b", "muted": "#64748b",
+}
+EVENTS = (
+    ("初态开始", "initial_state_start"), ("指令变化", "command_change"),
+    ("反向触发", "reverse_trigger"), ("对水过零", "zero_cross_water"),
+    ("对地过零", "zero_cross_ground"), ("稳定保持", "steady_state_start"),
+    ("恢复开始", "recovery_start"), ("人工干预", "manual_intervention"),
+    ("异常/终止", "abnormal_stop"), ("自定义标记", "custom"),
+)
+COVERAGE = {
+    "未评估（默认）": "not_assessed", "完成": "completed", "未达目标": "not_achieved",
+    "中断": "interrupted", "缺测不合格": "quality_invalid",
+}
+DRIVING_MODES = {0: "STANDBY", 1: "EMERGENCY", 2: "MANUAL", 3: "JOY_STICK",
+                 4: "REMOTE", 5: "AUTO"}
+
+
+class StripChart(ttk.Frame):
+    def __init__(self, parent, title, series, window_seconds=120):
+        super().__init__(parent, style="Panel.TFrame")
+        self.series = series
+        self.window_seconds = window_seconds
+        self.title = tk.StringVar(value=title)
+        self.canvas = tk.Canvas(self, background="#ffffff", highlightthickness=1,
+                                highlightbackground="#d6e0e8", height=148)
+        self.canvas.pack(fill="both", expand=True, padx=3, pady=3)
+        self.canvas.bind("<Configure>", lambda event: self.redraw([]))
+        self.data = []
+
+    def redraw(self, history):
+        self.data = history
+        canvas = self.canvas
+        canvas.delete("all")
+        width = max(300, canvas.winfo_width())
+        height = max(120, canvas.winfo_height())
+        left, right, top, bottom = 56, width - 18, 46, height - 22
+        canvas.create_text(left, 6, anchor="nw", text=self.title.get(),
+                           fill=COLORS["navy"], font=("TkDefaultFont", 10, "bold"))
+        now = history[-1][0] if history else time.monotonic()
+        start = now - self.window_seconds
+        selected = [(stamp, values) for stamp, values in history if stamp >= start]
+        numeric = [values[key] for _, values in selected for key, _, _ in self.series
+                   if key in values]
+        if numeric:
+            low, high = min(numeric), max(numeric)
+            margin = max(0.1, (high - low) * 0.15)
+            low, high = low - margin, high + margin
+        else:
+            low, high = -1.0, 1.0
+        if high - low < 0.2:
+            middle = (high + low) / 2
+            low, high = middle - 0.1, middle + 0.1
+        for index in range(5):
+            y = top + (bottom - top) * index / 4
+            value = high - (high - low) * index / 4
+            canvas.create_line(left, y, right, y, fill="#e5edf2")
+            canvas.create_text(left - 6, y, anchor="e", text="%.2f" % value,
+                               fill=COLORS["muted"], font=("TkDefaultFont", 8))
+        canvas.create_line(left, top, left, bottom, fill="#9fb2c1")
+        canvas.create_line(left, bottom, right, bottom, fill="#9fb2c1")
+        canvas.create_text(left, bottom + 4, anchor="nw", text="-%ds" % self.window_seconds,
+                           fill=COLORS["muted"], font=("TkDefaultFont", 8))
+        canvas.create_text(right, bottom + 4, anchor="ne", text="现在",
+                           fill=COLORS["muted"], font=("TkDefaultFont", 8))
+        x = left
+        for key, label, color in self.series:
+            canvas.create_line(x, 31, x + 18, 31, fill=color, width=2)
+            canvas.create_text(x + 22, 31, anchor="w", text=label, fill=color,
+                               font=("TkDefaultFont", 8))
+            x += 22 + max(74, len(label) * 12)
+        for key, _, color in self.series:
+            points = []
+            for stamp, values in selected:
+                if key not in values:
+                    continue
+                x = left + (right - left) * (stamp - start) / self.window_seconds
+                y = bottom - (bottom - top) * (values[key] - low) / (high - low)
+                points.extend((x, y))
+            if len(points) >= 4:
+                canvas.create_line(*points, fill=color, width=2)
+
+
+class TrialApp:
+    def __init__(self, root, backend=None, output_root=None):
+        self.root = root
+        self.backend = backend or RosBackend()
+        self.recorder = None
+        self.connected = False
+        self.busy = False
+        self.ui_queue = queue.Queue()
+        self.vars = {}
+        self.metadata_widgets = []
+        self.topic_enabled = {}
+        self.topic_types = {}
+        self.log_lines = []
+        default_output = output_root or os.environ.get("SEA_TRIAL_OUTPUT")
+        if not default_output:
+            container_data = Path("/home/elane/intelligent_shipping_ws/sea_trial_data")
+            default_output = str(container_data if container_data.parent.exists()
+                                 else Path.home() / "sea_trial_data")
+        self._build_variables(default_output)
+        self._configure_style()
+        self._build_ui()
+        self._action_changed()
+        self.root.protocol("WM_DELETE_WINDOW", self.on_close)
+        self.root.after(200, self._poll)
+        self.log("界面已就绪。采集订阅与手动控制默认分离；手动输出保持禁用。")
+
+    def _build_variables(self, output_root):
+        defaults = {
+            "vessel_id": "1800DWT_BULKER_01", "action_id": "A01", "split": "train",
+            "day_id": datetime.now().strftime("%Y%m%d"), "session_id": "S01",
+            "repeat": "1", "run_id": "", "plan_cell_id": "M01.01",
+            "parameter_card_version": "P00_V1", "load_id": "LOAD_01",
+            "environment_id": "ENV_01", "operator": "", "reviewer": "",
+            "control_mode": "UNKNOWN", "initial_speed_reference": "UNKNOWN",
+            "displacement_kg": "", "draft_forward_m": "", "draft_aft_m": "",
+            "cargo_ballast": "", "water_depth_m": "", "wind_speed_mps": "",
+            "wind_direction_deg": "", "current_speed_mps": "", "current_direction_deg": "",
+            "wave_condition": "", "location": "", "clock_sync_evidence": "",
+            "notes": "", "output_root": output_root,
+        }
+        for key, value in defaults.items():
+            self.vars[key] = tk.StringVar(value=value)
+        self.ros_status = tk.StringVar(value="ROS 未连接")
+        self.record_status = tk.StringVar(value="未采集")
+        self.current_run = tk.StringVar(value="—")
+        self.current_segment = tk.StringVar(value="seg001 / M01.01")
+        self.event_note = tk.StringVar()
+        self.coverage_label = tk.StringVar(value="未评估（默认）")
+        self.final_note = tk.StringVar()
+        self.new_topic = tk.StringVar()
+        self.command_vars = {key: tk.StringVar(value="0") for key in (
+            "port_throttle", "port_angle", "starboard_throttle", "starboard_angle")}
+        self.command_limits = {"throttle": tk.StringVar(value="100"),
+                               "angle": tk.StringVar(value="90")}
+        self.command_linked = tk.BooleanVar(value=True)
+        self.command_status = tk.StringVar(value="手动输出禁用")
+        self.command_summary = tk.StringVar(value="左：0% / 0°    右：0% / 0°")
+        self.command_widgets = []
+        self.starboard_command_widgets = []
+        self._command_update_guard = False
+        self.telemetry = {key: tk.StringVar(value="—") for key in (
+            "x_m", "y_m", "yaw_deg", "u_mps", "v_mps", "r_degps",
+            "port_thruster_throttle", "starboard_thruster_throttle",
+            "port_thruster_angle", "starboard_thruster_angle",
+            "port_thruster_rpm", "starboard_thruster_rpm", "driving_mode", "bag_size")}
+
+    def _configure_style(self):
+        style = ttk.Style()
+        if "clam" in style.theme_names():
+            style.theme_use("clam")
+        style.configure(".", font=("TkDefaultFont", 10))
+        style.configure("TFrame", background=COLORS["background"])
+        style.configure("Panel.TFrame", background=COLORS["panel"])
+        style.configure("TLabel", background=COLORS["background"], foreground=COLORS["navy"])
+        style.configure("Panel.TLabel", background=COLORS["panel"], foreground=COLORS["navy"])
+        style.configure("Muted.Panel.TLabel", background=COLORS["panel"], foreground=COLORS["muted"])
+        style.configure("Title.TLabel", background=COLORS["navy"], foreground="#ffffff",
+                        font=("TkDefaultFont", 18, "bold"))
+        style.configure("Subtitle.TLabel", background=COLORS["navy"], foreground="#c8e4eb")
+        style.configure("TNotebook.Tab", padding=(12, 7))
+        style.configure("TButton", padding=(8, 5))
+        style.configure("Accent.TButton", foreground="#ffffff", background=COLORS["teal"])
+        style.map("Accent.TButton", background=[("active", "#05636d"), ("disabled", "#91a8ad")])
+        style.configure("Stop.TButton", foreground="#ffffff", background=COLORS["red"])
+        style.map("Stop.TButton", background=[("active", "#95313b"), ("disabled", "#c5a3a7")])
+        style.configure("Card.TFrame", background="#e8f2f4", relief="flat")
+        style.configure("CardName.TLabel", background="#e8f2f4", foreground=COLORS["muted"])
+        style.configure("CardValue.TLabel", background="#e8f2f4", foreground=COLORS["navy"],
+                        font=("TkDefaultFont", 13, "bold"))
+        style.configure("Treeview", rowheight=26, background="#ffffff", fieldbackground="#ffffff")
+        style.configure("Treeview.Heading", font=("TkDefaultFont", 9, "bold"))
+
+    def _build_ui(self):
+        self.root.title("1800 吨散货船｜ROS1 试航数据采集")
+        self.root.geometry("1540x940")
+        self.root.minsize(1180, 760)
+        header = ttk.Frame(self.root, style="Panel.TFrame")
+        header.pack(fill="x")
+        header.configure(style="TFrame")
+        title = tk.Frame(header, bg=COLORS["navy"], height=70)
+        title.pack(fill="x")
+        title.pack_propagate(False)
+        tk.Label(title, text="试航数据采集台", bg=COLORS["navy"], fg="#ffffff",
+                 font=("TkDefaultFont", 18, "bold")).pack(side="left", padx=(20, 12), pady=18)
+        tk.Label(title, text="1800 吨散货船 · 双全回转推进器 · V2.1 / ROS Noetic",
+                 bg=COLORS["navy"], fg="#c8e4eb").pack(side="left", pady=22)
+        tk.Label(title, textvariable=self.ros_status, bg=COLORS["navy"], fg="#a7f3d0",
+                 font=("TkDefaultFont", 10, "bold")).pack(side="right", padx=20)
+        self._build_footer()
+
+        body = ttk.Panedwindow(self.root, orient="horizontal")
+        body.pack(fill="both", expand=True, padx=10, pady=8)
+        left = ttk.Frame(body, style="Panel.TFrame", width=570)
+        right = ttk.Frame(body)
+        body.add(left, weight=0)
+        body.add(right, weight=1)
+        self.notebook = ttk.Notebook(left)
+        self.notebook.pack(fill="both", expand=True, padx=6, pady=6)
+        self.trial_tab = ttk.Frame(self.notebook, style="Panel.TFrame", padding=10)
+        self.environment_tab = ttk.Frame(self.notebook, style="Panel.TFrame", padding=10)
+        self.topics_tab = ttk.Frame(self.notebook, style="Panel.TFrame", padding=8)
+        self.command_tab = ttk.Frame(self.notebook, style="Panel.TFrame", padding=10)
+        self.notebook.add(self.trial_tab, text=" 试验信息 ")
+        self.notebook.add(self.environment_tab, text=" 载况与环境 ")
+        self.notebook.add(self.topics_tab, text=" ROS 话题 ")
+        self.notebook.add(self.command_tab, text=" 控制输出 ")
+        self._build_trial_tab()
+        self._build_environment_tab()
+        self._build_topics_tab()
+        self._build_command_tab()
+        self._build_right(right)
+
+    def _field(self, parent, row, key, label, required=False, width=28, values=None, readonly=False):
+        ttk.Label(parent, text=label + (" *" if required else ""), style="Panel.TLabel").grid(
+            row=row, column=0, sticky="w", padx=(0, 8), pady=4)
+        if values is not None:
+            widget = ttk.Combobox(parent, textvariable=self.vars[key], values=values,
+                                  width=width, state="readonly" if readonly else "normal")
+        else:
+            widget = ttk.Entry(parent, textvariable=self.vars[key], width=width + 3)
+            if readonly:
+                widget.configure(state="readonly")
+        widget.grid(row=row, column=1, sticky="ew", pady=4)
+        self.metadata_widgets.append(widget)
+        return widget
+
+    def _build_trial_tab(self):
+        tab = self.trial_tab
+        tab.columnconfigure(1, weight=1)
+        ttk.Label(tab, text="每次完整执行生成独立 run；split 随动作编号锁定",
+                  style="Muted.Panel.TLabel").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 7))
+        self._field(tab, 1, "vessel_id", "船舶标识", True)
+        action = self._field(tab, 2, "action_id", "动作编号", True,
+                             values=list(ACTIONS.keys()), readonly=True)
+        action.bind("<<ComboboxSelected>>", lambda event: self._action_changed())
+        self._field(tab, 3, "split", "数据集 split", readonly=True)
+        self.action_description = tk.Text(tab, height=3, wrap="word", relief="flat",
+                                         bg="#e8f2f4", fg=COLORS["navy"], padx=8, pady=6)
+        self.action_description.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(2, 7))
+        self._field(tab, 5, "day_id", "日期 YYYYMMDD", True)
+        session = self._field(tab, 6, "session_id", "会话 session_id", True)
+        session.bind("<FocusOut>", lambda event: self.generate_run_id())
+        repeat = self._field(tab, 7, "repeat", "重复序号", True)
+        repeat.bind("<FocusOut>", lambda event: self.generate_run_id())
+        run_row = 8
+        ttk.Label(tab, text="run_id *", style="Panel.TLabel").grid(row=run_row, column=0, sticky="w", pady=4)
+        run_frame = ttk.Frame(tab, style="Panel.TFrame")
+        run_frame.grid(row=run_row, column=1, sticky="ew")
+        run_entry = ttk.Entry(run_frame, textvariable=self.vars["run_id"])
+        run_entry.pack(side="left", fill="x", expand=True)
+        self.metadata_widgets.append(run_entry)
+        self.generate_button = ttk.Button(run_frame, text="生成", command=self.generate_run_id)
+        self.generate_button.pack(side="left", padx=(5, 0))
+        self._field(tab, 9, "plan_cell_id", "首个 plan_cell_id", True)
+        self._field(tab, 10, "parameter_card_version", "参数卡版本", True)
+        self._field(tab, 11, "load_id", "载况 load_id", True)
+        self._field(tab, 12, "environment_id", "环境 environment_id", True)
+        self._field(tab, 13, "operator", "记录人", True)
+        self._field(tab, 14, "reviewer", "复核人（可后补）")
+        self._field(tab, 15, "control_mode", "控制方式",
+                    values=("UNKNOWN", "MANUAL", "AUTO", "JOY_STICK", "REMOTE", "LINKED", "INDEPENDENT"))
+        self._field(tab, 16, "initial_speed_reference", "初态速度参考",
+                    values=("UNKNOWN", "GROUND", "WATER", "BOTH"))
+        self._field(tab, 17, "output_root", "数据根目录", True, width=24)
+        ttk.Label(tab, text="带 * 为开始采集前必填。未知环境数值请留空，不要填 0。",
+                  style="Muted.Panel.TLabel", wraplength=480).grid(
+                      row=18, column=0, columnspan=2, sticky="w", pady=(8, 0))
+
+    def _build_environment_tab(self):
+        tab = self.environment_tab
+        tab.columnconfigure(1, weight=1)
+        ttk.Label(tab, text="环境与载况随每个 run 保存；此处仅登记，不替代原始传感器话题",
+                  style="Muted.Panel.TLabel", wraplength=490).grid(
+                      row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        rows = [
+            ("displacement_kg", "实际排水质量 kg"), ("cargo_ballast", "载货 / 压载情况"),
+            ("draft_forward_m", "艏吃水 m"), ("draft_aft_m", "艉吃水 m"),
+            ("water_depth_m", "水深 m"), ("wind_speed_mps", "风速 m/s"),
+            ("wind_direction_deg", "风向 deg"), ("current_speed_mps", "流速 m/s"),
+            ("current_direction_deg", "流向 deg"), ("wave_condition", "浪况"),
+            ("location", "试验水域 / 位置"), ("clock_sync_evidence", "时钟同步依据 / 偏差"),
+        ]
+        for index, (key, label) in enumerate(rows, 1):
+            self._field(tab, index, key, label)
+        ttk.Label(tab, text="试验边界、干预与其他说明", style="Panel.TLabel").grid(
+            row=len(rows) + 1, column=0, sticky="nw", pady=5)
+        self.notes_text = tk.Text(tab, height=6, wrap="word", width=34)
+        self.notes_text.grid(row=len(rows) + 1, column=1, sticky="ew", pady=5)
+        self.metadata_widgets.append(self.notes_text)
+        ttk.Label(tab, text="对水速度、风浪流等连续量请在“ROS 话题”页选择实际话题；本工具不估计水流。",
+                  style="Muted.Panel.TLabel", wraplength=490).grid(
+                      row=len(rows) + 2, column=0, columnspan=2, sticky="w", pady=8)
+
+    def _build_topics_tab(self):
+        tab = self.topics_tab
+        tab.columnconfigure(0, weight=1)
+        tab.rowconfigure(2, weight=1)
+        ttk.Label(tab, text="双击可切换可选话题；三条核心话题强制记录。未发布的话题会在审计中提示。",
+                  style="Muted.Panel.TLabel", wraplength=500).grid(row=0, column=0, sticky="w")
+        self.refresh_button = ttk.Button(tab, text="连接 ROS / 刷新话题", command=self.connect_ros)
+        self.refresh_button.grid(row=1, column=0, sticky="ew", pady=7)
+        columns = ("record", "type", "hz", "count", "age")
+        self.topic_tree = ttk.Treeview(tab, columns=columns, show="tree headings", selectmode="browse")
+        self.topic_tree.heading("#0", text="话题")
+        self.topic_tree.column("#0", width=255, stretch=True)
+        for column, text, width in (("record", "记录", 46), ("type", "消息类型", 160),
+                                    ("hz", "Hz", 52), ("count", "帧数", 62), ("age", "距今s", 62)):
+            self.topic_tree.heading(column, text=text)
+            self.topic_tree.column(column, width=width, anchor="center", stretch=False)
+        self.topic_tree.grid(row=2, column=0, sticky="nsew")
+        self.topic_tree.bind("<Double-1>", self._toggle_topic)
+        for topic in CORE_TOPICS:
+            self.topic_enabled[topic] = True
+            self.topic_tree.insert("", "end", iid=topic, text=topic,
+                                   values=("必需", "待刷新", "—", "0", "—"))
+        for topic, description in RECOMMENDED_TOPICS:
+            self.topic_enabled[topic] = True
+            self.topic_tree.insert("", "end", iid=topic, text=topic,
+                                   values=("是", "待刷新", "—", "0", "—"))
+        add_frame = ttk.Frame(tab, style="Panel.TFrame")
+        add_frame.grid(row=3, column=0, sticky="ew", pady=(7, 0))
+        entry = ttk.Entry(add_frame, textvariable=self.new_topic)
+        entry.pack(side="left", fill="x", expand=True)
+        self.metadata_widgets.append(entry)
+        self.add_topic_button = ttk.Button(add_frame, text="添加", command=self.add_topic)
+        self.add_topic_button.pack(side="left", padx=4)
+        self.remove_topic_button = ttk.Button(add_frame, text="移除可选", command=self.remove_topic)
+        self.remove_topic_button.pack(side="left")
+
+    def _build_command_tab(self):
+        tab = self.command_tab
+        tab.columnconfigure(0, weight=1)
+        warning = ("危险：本页会直接发布 /control/control_cmd。仅在安全水域、已接管控制权、"
+                   "完成 P00 限幅标定且有现场应急停车措施时使用。")
+        tk.Label(tab, text=warning, bg="#fff0f0", fg=COLORS["red"], wraplength=500,
+                 justify="left", padx=8, pady=8).grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        ttk.Label(tab, text="elane_msgs/ControlCmd · 10 Hz · 默认禁用",
+                  style="Panel.TLabel", font=("TkDefaultFont", 10, "bold")).grid(
+                      row=1, column=0, sticky="w")
+        ttk.Checkbutton(tab, text="同步控制（左机主控，右机跟随）", variable=self.command_linked,
+                        command=self._command_link_changed).grid(row=2, column=0, sticky="w", pady=8)
+        limits = ttk.LabelFrame(tab, text=" 本次软件限幅（不替代实船安全限幅） ", padding=6)
+        limits.grid(row=3, column=0, sticky="ew", pady=(0, 8))
+        ttk.Label(limits, text="油门 ≤ %", style="Panel.TLabel").pack(side="left")
+        throttle_limit = ttk.Spinbox(limits, from_=0, to=100, width=5,
+                                     textvariable=self.command_limits["throttle"],
+                                     command=self._command_limits_changed)
+        throttle_limit.pack(side="left", padx=(2, 14))
+        ttk.Label(limits, text="方位角 ≤ °", style="Panel.TLabel").pack(side="left")
+        angle_limit = ttk.Spinbox(limits, from_=0, to=180, width=5,
+                                  textvariable=self.command_limits["angle"],
+                                  command=self._command_limits_changed)
+        angle_limit.pack(side="left", padx=2)
+        for widget in (throttle_limit, angle_limit):
+            widget.bind("<Return>", self._command_limits_changed)
+            widget.bind("<FocusOut>", self._command_limits_changed)
+        self.command_scales = {"throttle": [], "angle": []}
+        self._command_group(tab, 4, "port", "左推进器（同步时为主控）")
+        self._command_group(tab, 5, "starboard", "右推进器（同步时跟随）")
+        ttk.Label(tab, textvariable=self.command_summary, style="Panel.TLabel",
+                  font=("TkDefaultFont", 11, "bold")).grid(row=6, column=0, sticky="w", pady=9)
+        ttk.Label(tab, textvariable=self.command_status, style="Panel.TLabel").grid(
+            row=7, column=0, sticky="w", pady=3)
+        self.command_toggle_button = ttk.Button(tab, text="启用手动输出", style="Accent.TButton",
+                                                command=self.toggle_command_output)
+        self.command_toggle_button.grid(row=8, column=0, sticky="ew", pady=(8, 4))
+        self.command_single_button = ttk.Button(tab, text="发送一次控制命令（单帧，不自动归零）",
+                                                command=self.send_command_once)
+        self.command_single_button.grid(row=9, column=0, sticky="ew", pady=4)
+        self.command_zero_button = ttk.Button(tab, text="停止并发送零指令", style="Stop.TButton",
+                                              command=self.stop_command_output, state="disabled")
+        self.command_zero_button.grid(row=10, column=0, sticky="ew", pady=4)
+        ttk.Label(tab, text="未使用的 bow_thruster_throttle、port_rudder_angle、"
+                            "starboard_rudder_angle 固定为 0。角度与正负号须按本船标定核对。",
+                  style="Muted.Panel.TLabel", wraplength=500).grid(
+                      row=11, column=0, sticky="w", pady=(10, 0))
+        self._command_link_changed()
+
+    def _command_group(self, parent, row, prefix, title):
+        group = ttk.LabelFrame(parent, text=" " + title + " ", padding=7)
+        group.grid(row=row, column=0, sticky="ew", pady=4)
+        for index, (suffix, name, unit) in enumerate((("throttle", "油门", "%"),
+                                                     ("angle", "方位角", "°"))):
+            key = prefix + "_" + suffix
+            limit = int(self.command_limits[suffix].get())
+            ttk.Label(group, text=name, style="Panel.TLabel", width=7).grid(
+                row=index, column=0, sticky="w")
+            scale = ttk.Scale(group, from_=-limit, to=limit, variable=self.command_vars[key],
+                              command=lambda _value: self._command_changed())
+            scale.grid(row=index, column=1, sticky="ew", padx=5)
+            group.columnconfigure(1, weight=1)
+            spin = ttk.Spinbox(group, from_=-limit, to=limit, increment=1, width=7,
+                               textvariable=self.command_vars[key], command=self._command_changed)
+            spin.grid(row=index, column=2, padx=(3, 2))
+            spin.bind("<Return>", lambda _event: self._command_changed())
+            spin.bind("<FocusOut>", lambda _event: self._command_changed())
+            ttk.Label(group, text=unit, style="Panel.TLabel").grid(row=index, column=3)
+            self.command_scales[suffix].append((scale, spin))
+            self.command_widgets.extend((scale, spin))
+            if prefix == "starboard":
+                self.starboard_command_widgets.extend((scale, spin))
+
+    def _command_link_changed(self):
+        linked = self.command_linked.get()
+        for widget in self.starboard_command_widgets:
+            widget.state(["disabled"] if linked else ["!disabled"])
+        self._command_changed()
+
+    def _command_limits_changed(self, _event=None):
+        try:
+            throttle_limit = int(self.command_limits["throttle"].get())
+            angle_limit = int(self.command_limits["angle"].get())
+            normalize_command(ZERO_COMMAND, throttle_limit, angle_limit)
+        except (ValueError, NameError) as exc:
+            self.command_status.set("限幅无效")
+            if self.backend.command_publisher and self.backend.command_publisher.active:
+                self.stop_command_output()
+            self.log("控制限幅无效：" + str(exc), warning=True)
+            return
+        for suffix, limit in (("throttle", throttle_limit), ("angle", angle_limit)):
+            for scale, spin in self.command_scales[suffix]:
+                scale.configure(from_=-limit, to=limit)
+                spin.configure(from_=-limit, to=limit)
+        self._command_changed()
+
+    def _current_command(self):
+        values = {key: variable.get() for key, variable in self.command_vars.items()}
+        linked_values = apply_link(values, self.command_linked.get())
+        return normalize_command(linked_values, self.command_limits["throttle"].get(),
+                                 self.command_limits["angle"].get())
+
+    def _command_changed(self):
+        if self._command_update_guard:
+            return
+        self._command_update_guard = True
+        try:
+            if self.command_linked.get():
+                self.command_vars["starboard_throttle"].set(self.command_vars["port_throttle"].get())
+                self.command_vars["starboard_angle"].set(self.command_vars["port_angle"].get())
+            command = self._current_command()
+            self.command_summary.set("左：%d%% / %d°    右：%d%% / %d°" % (
+                command["port_throttle"], command["port_angle"],
+                command["starboard_throttle"], command["starboard_angle"]))
+            if self.backend.command_publisher and self.backend.command_publisher.active:
+                self.backend.update_command(command)
+                self.command_status.set("手动输出中 · 10 Hz")
+        except (ValueError, RecorderError) as exc:
+            self.command_status.set("输入无效 · 已停止")
+            if self.backend.command_publisher and self.backend.command_publisher.active:
+                self.stop_command_output()
+            self.log("控制值未接受：" + str(exc), warning=True)
+        finally:
+            self._command_update_guard = False
+
+    def toggle_command_output(self):
+        if self.backend.command_publisher and self.backend.command_publisher.active:
+            self.stop_command_output()
+            return
+        if not self.connected:
+            self.connect_ros()
+            if not self.connected:
+                return
+        try:
+            command = self._current_command()
+        except ValueError as exc:
+            messagebox.showerror("控制值无效", str(exc), parent=self.root)
+            return
+        text = ("确认已接管控制权且现场具备应急停车条件？\n\n"
+                "左机油门 %d%%，方位 %d°\n右机油门 %d%%，方位 %d°\n\n"
+                "将以 10 Hz 持续发布 /control/control_cmd。其他发布节点存在时会拒绝启动。") % (
+                    command["port_throttle"], command["port_angle"],
+                    command["starboard_throttle"], command["starboard_angle"])
+        if not messagebox.askokcancel("确认启用手动推进控制", text, parent=self.root):
+            return
+        try:
+            self.backend.start_command(
+                command, on_error=lambda message: self.ui_queue.put(("command_error", message)))
+        except RecorderError as exc:
+            self.log(str(exc), warning=True)
+            messagebox.showerror("手动输出启动失败", str(exc), parent=self.root)
+            return
+        self.command_status.set("手动输出中 · 10 Hz")
+        self.command_toggle_button.configure(text="停用手动输出并归零")
+        self.command_single_button.configure(state="disabled")
+        self.command_zero_button.configure(state="normal")
+        self.log("手动输出已启用：" + self.command_summary.get(), warning=True)
+        self._mark_control_event("manual_control_enable")
+
+    def send_command_once(self):
+        if self.backend.command_publisher and self.backend.command_publisher.active:
+            self.log("连续输出中不能发送单帧命令。", warning=True)
+            return
+        if not self.connected:
+            self.connect_ros()
+            if not self.connected:
+                return
+        try:
+            command = self._current_command()
+        except ValueError as exc:
+            messagebox.showerror("控制值无效", str(exc), parent=self.root)
+            return
+        text = ("确认只发送一帧控制命令？\n\n左机油门 %d%%，方位 %d°\n"
+                "右机油门 %d%%，方位 %d°\n\n不启动连续输出，也不会自动归零。") % (
+                    command["port_throttle"], command["port_angle"],
+                    command["starboard_throttle"], command["starboard_angle"])
+        if not messagebox.askokcancel("确认单帧控制命令", text, parent=self.root):
+            return
+        try:
+            self.backend.send_command_once(command)
+        except RecorderError as exc:
+            self.log(str(exc), warning=True)
+            messagebox.showerror("单帧命令发送失败", str(exc), parent=self.root)
+            return
+        self.command_status.set("单帧命令已发送 · 未启动连续输出 · 不自动归零")
+        self.command_zero_button.configure(state="normal")
+        self.log("单帧控制命令已发送：" + self.command_summary.get(), warning=True)
+        self._mark_control_event("manual_control_single")
+
+    def stop_command_output(self):
+        was_active = bool(self.backend.command_publisher and self.backend.command_publisher.active)
+        had_publisher = self.backend.command_publisher is not None
+        try:
+            self.backend.stop_command()
+        except RecorderError as exc:
+            self.log(str(exc), warning=True)
+            self.command_status.set("停止异常 · 请使用现场应急停车")
+            return False
+        self.command_status.set("手动输出禁用 · 已发送 5 帧零指令"
+                                if self.backend.command_publisher else "手动输出禁用")
+        self.command_toggle_button.configure(text="启用手动输出")
+        self.command_single_button.configure(state="normal")
+        if self.backend.command_publisher:
+            self.command_zero_button.configure(state="normal")
+        self.log("手动输出已停止，零指令已发送。" if had_publisher else "手动输出尚未启用。")
+        if was_active:
+            self._mark_control_event("manual_control_stop")
+        return True
+
+    def _mark_control_event(self, event_type, note=None):
+        if self.recorder and not self.busy:
+            try:
+                self.recorder.mark(event_type, note or self.command_summary.get())
+            except RecorderError as exc:
+                self.log("控制事件记录失败：" + str(exc), warning=True)
+
+    def _card(self, parent, row, column, label, key):
+        card = ttk.Frame(parent, style="Card.TFrame", padding=(8, 4))
+        card.grid(row=row, column=column, sticky="nsew", padx=3, pady=3)
+        ttk.Label(card, text=label, style="CardName.TLabel").pack(anchor="w")
+        ttk.Label(card, textvariable=self.telemetry[key], style="CardValue.TLabel").pack(anchor="w")
+
+    def _build_right(self, parent):
+        status = ttk.Frame(parent, style="Panel.TFrame", padding=7)
+        status.pack(fill="x")
+        for column in range(7):
+            status.columnconfigure(column, weight=1)
+        cards = [
+            ("x (m)", "x_m"), ("y (m)", "y_m"), ("艏向 (deg)", "yaw_deg"),
+            ("u (m/s)", "u_mps"), ("v (m/s)", "v_mps"), ("r (deg/s)", "r_degps"),
+            ("驾驶模式", "driving_mode"),
+            ("左油门实际 %", "port_thruster_throttle"), ("右油门实际 %", "starboard_thruster_throttle"),
+            ("左方位 deg", "port_thruster_angle"), ("右方位 deg", "starboard_thruster_angle"),
+            ("左转速 rpm", "port_thruster_rpm"), ("右转速 rpm", "starboard_thruster_rpm"),
+            ("bag 文件", "bag_size"),
+        ]
+        for index, (label, key) in enumerate(cards):
+            self._card(status, index // 7, index % 7, label, key)
+        self.motion_chart = StripChart(parent, "船体运动（u/v: m/s，r: deg/s）", (
+            ("u_mps", "u 纵荡", "#2474b5"), ("v_mps", "v 横荡", "#087f8c"),
+            ("r_degps", "r 艏摇", "#c56b17")))
+        self.motion_chart.pack(fill="both", expand=True, pady=(7, 0))
+        self.angle_chart = StripChart(parent, "推进器实际方位角（deg）", (
+            ("port_thruster_angle", "左机", "#2474b5"),
+            ("starboard_thruster_angle", "右机", "#bd3f4b")))
+        self.angle_chart.pack(fill="both", expand=True, pady=(7, 0))
+        self.throttle_chart = StripChart(parent, "左右机油门：实际 vs 指令（%）", (
+            ("port_thruster_throttle", "左实际", "#2474b5"),
+            ("cmd_port_thruster_throttle", "左指令", "#8fb9d8"),
+            ("starboard_thruster_throttle", "右实际", "#bd3f4b"),
+            ("cmd_starboard_thruster_throttle", "右指令", "#e5a0a7")))
+        self.throttle_chart.pack(fill="both", expand=True, pady=7)
+        event_panel = ttk.LabelFrame(parent, text=" 关键事件（写入 bag 与 events.jsonl） ", padding=5)
+        event_panel.pack(fill="x")
+        self.event_buttons = []
+        for index, (label, event_type) in enumerate(EVENTS):
+            button = ttk.Button(event_panel, text=label,
+                                command=lambda value=event_type: self.mark_event(value))
+            button.grid(row=index // 5, column=index % 5, sticky="ew", padx=3, pady=3)
+            event_panel.columnconfigure(index % 5, weight=1)
+            self.event_buttons.append(button)
+        ttk.Entry(event_panel, textvariable=self.event_note).grid(
+            row=2, column=0, columnspan=4, sticky="ew", padx=3, pady=4)
+        ttk.Label(event_panel, text="← 事件备注", style="Panel.TLabel").grid(row=2, column=4, sticky="w")
+        self.log_text = tk.Text(parent, height=5, wrap="word", state="disabled",
+                                bg="#102636", fg="#d7e8ef", relief="flat", padx=8, pady=6)
+        self.log_text.pack(fill="x", pady=(7, 0))
+
+    def _build_footer(self):
+        footer = ttk.Frame(self.root, style="Panel.TFrame", padding=9)
+        footer.pack(fill="x", padx=10, pady=(0, 9), side="bottom")
+        self.start_button = ttk.Button(footer, text="● 开始采集", style="Accent.TButton",
+                                       command=self.start_recording)
+        self.start_button.pack(side="left", padx=(0, 5))
+        self.stop_button = ttk.Button(footer, text="■ 结束并保存", style="Stop.TButton",
+                                      command=self.stop_recording, state="disabled")
+        self.stop_button.pack(side="left", padx=5)
+        self.segment_button = ttk.Button(footer, text="＋ 新建子段", command=self.new_segment,
+                                         state="disabled")
+        self.segment_button.pack(side="left", padx=5)
+        ttk.Label(footer, text="完成状态", style="Panel.TLabel").pack(side="left", padx=(12, 3))
+        self.coverage_box = ttk.Combobox(footer, textvariable=self.coverage_label,
+                                        values=list(COVERAGE.keys()), state="disabled", width=15)
+        self.coverage_box.pack(side="left")
+        ttk.Label(footer, textvariable=self.current_run, style="Panel.TLabel",
+                  font=("TkDefaultFont", 10, "bold")).pack(side="left", padx=16)
+        ttk.Label(footer, textvariable=self.current_segment, style="Panel.TLabel").pack(side="right")
+
+    def _action_changed(self):
+        action = self.vars["action_id"].get()
+        info = ACTIONS[action]
+        self.vars["split"].set(info["split"])
+        self.vars["plan_cell_id"].set(default_plan_cell(action))
+        self.action_description.configure(state="normal")
+        self.action_description.delete("1.0", "end")
+        self.action_description.insert("1.0", info["description"])
+        self.action_description.configure(state="disabled")
+        self.generate_run_id()
+
+    def generate_run_id(self):
+        try:
+            self.vars["run_id"].set(make_run_id(
+                self.vars["day_id"].get(), self.vars["session_id"].get(),
+                self.vars["action_id"].get(), self.vars["repeat"].get()))
+        except (ValueError, TypeError) as exc:
+            self.log(str(exc), warning=True)
+
+    def log(self, message, warning=False):
+        stamp = datetime.now().strftime("%H:%M:%S")
+        line = "%s  %s%s" % (stamp, "[注意] " if warning else "", message)
+        self.log_text.configure(state="normal")
+        self.log_text.insert("end", line + "\n")
+        self.log_text.see("end")
+        self.log_text.configure(state="disabled")
+        self.log_lines.append(line)
+
+    def _selected_topics(self):
+        return normalize_topics([topic for topic, enabled in self.topic_enabled.items() if enabled])
+
+    def connect_ros(self):
+        if self.recorder or self.busy:
+            return
+        try:
+            published = self.backend.connect()
+            self.connected = True
+            self.topic_types = published
+            self.backend.subscribe(self._selected_topics())
+            self.ros_status.set("ROS 已连接 · %d 个已发布话题" % len(published))
+            for topic in self.topic_tree.get_children():
+                self.topic_tree.set(topic, "type", published.get(topic, "未发布"))
+            self.log("ROS 采集订阅已连接；手动控制输出仍保持禁用。")
+        except (RecorderError, ValueError) as exc:
+            self.connected = False
+            self.ros_status.set("ROS 连接失败")
+            self.log(str(exc), warning=True)
+            messagebox.showerror("ROS 连接失败", str(exc), parent=self.root)
+
+    def _toggle_topic(self, event=None):
+        if self.recorder or self.busy:
+            return
+        selected = self.topic_tree.focus()
+        if not selected:
+            return
+        if selected in CORE_TOPICS:
+            self.log("核心话题不可取消。", warning=True)
+            return
+        self.topic_enabled[selected] = not self.topic_enabled.get(selected, False)
+        self.topic_tree.set(selected, "record", "是" if self.topic_enabled[selected] else "否")
+        if self.connected:
+            self.backend.subscribe(self._selected_topics())
+
+    def add_topic(self):
+        topic = self.new_topic.get().strip()
+        try:
+            normalize_topics([topic])
+            if topic in CORE_TOPICS:
+                raise ValueError("核心话题已固定记录")
+            if topic not in self.topic_enabled:
+                self.topic_enabled[topic] = True
+                self.topic_tree.insert("", "end", iid=topic, text=topic,
+                                       values=("是", self.topic_types.get(topic, "未发布"), "—", "0", "—"))
+            else:
+                self.topic_enabled[topic] = True
+                self.topic_tree.set(topic, "record", "是")
+            self.new_topic.set("")
+            if self.connected:
+                self.backend.subscribe(self._selected_topics())
+        except ValueError as exc:
+            messagebox.showerror("话题无效", str(exc), parent=self.root)
+
+    def remove_topic(self):
+        if self.recorder:
+            return
+        topic = self.topic_tree.focus()
+        if not topic or topic in CORE_TOPICS:
+            self.log("只能移除用户添加的可选话题。", warning=True)
+            return
+        self.topic_enabled[topic] = False
+        self.topic_tree.set(topic, "record", "否")
+        if self.connected:
+            self.backend.subscribe(self._selected_topics())
+
+    def _collect_config(self):
+        values = {key: variable.get() for key, variable in self.vars.items()}
+        values["notes"] = self.notes_text.get("1.0", "end").strip()
+        return normalize_trial(values)
+
+    def _set_metadata_state(self, recording):
+        if recording:
+            self._widget_states = {}
+            for widget in self.metadata_widgets + [self.generate_button, self.add_topic_button,
+                                                   self.remove_topic_button]:
+                self._widget_states[widget] = str(widget.cget("state"))
+                widget.configure(state="disabled")
+        else:
+            for widget, state in getattr(self, "_widget_states", {}).items():
+                widget.configure(state=state)
+            self._widget_states = {}
+
+    def start_recording(self):
+        if self.recorder or self.busy:
+            return
+        try:
+            config = self._collect_config()
+            topics = self._selected_topics()
+            if not config["output_root"]:
+                raise ValueError("数据根目录不能为空")
+            if config["split"] == "test":
+                if not messagebox.askokcancel("测试集冻结确认",
+                        "该动作属于 test。确认模型、参数、输入序列和指标均已冻结，且不会用本 run 回调参数？",
+                        parent=self.root):
+                    return
+            if not self.connected:
+                self.backend.connect()
+                self.connected = True
+            self.backend.subscribe(topics)
+        except (RecorderError, ValueError) as exc:
+            messagebox.showerror("无法开始采集", str(exc), parent=self.root)
+            return
+        self.busy = True
+        self.start_button.configure(state="disabled")
+        self.record_status.set("正在启动")
+        self.ros_status.set("正在启动 rosbag…")
+        self.log("准备创建 %s；不会覆盖已有目录。" % config["run_id"])
+        def worker():
+            try:
+                recorder = self.backend.start_recording(config["output_root"], config, topics)
+                self.ui_queue.put(("started", recorder))
+            except Exception as exc:
+                self.ui_queue.put(("start_error", str(exc)))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def stop_recording(self):
+        if not self.recorder or self.busy:
+            return
+        if not messagebox.askokcancel("结束本次采集", "将写入 run_end、正常关闭 rosbag 并计算校验值。确认结束？",
+                                      parent=self.root):
+            return
+        if not self.stop_command_output():
+            return
+        recorder = self.recorder
+        coverage = COVERAGE[self.coverage_label.get()]
+        note = self.final_note.get() or self.event_note.get()
+        self.busy = True
+        self.stop_button.configure(state="disabled")
+        self.segment_button.configure(state="disabled")
+        for button in self.event_buttons:
+            button.configure(state="disabled")
+        self.ros_status.set("正在收尾并校验 bag，请勿断电…")
+        def worker():
+            try:
+                manifest = recorder.stop(coverage, note)
+                self.ui_queue.put(("stopped", manifest))
+            except Exception as exc:
+                self.ui_queue.put(("stop_error", str(exc)))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def mark_event(self, event_type, note=None):
+        if not self.recorder or self.busy:
+            self.log("请先开始采集，再标记事件。", warning=True)
+            return
+        if note is None:
+            note = self.event_note.get().strip()
+        if event_type in ("manual_intervention", "abnormal_stop") and not note:
+            messagebox.showwarning("需要备注", "人工干预或异常终止必须先在事件备注中说明原因。", parent=self.root)
+            return
+        if event_type == "custom" and not note:
+            note = simpledialog.askstring("自定义事件", "事件名称与说明：", parent=self.root)
+            if not note:
+                return
+        try:
+            self.recorder.mark(event_type, note)
+            self.log("事件已标记：%s%s" % (event_type, " / " + note if note else ""))
+            self.event_note.set("")
+        except RecorderError as exc:
+            self.log(str(exc), warning=True)
+
+    def new_segment(self):
+        if not self.recorder or self.busy:
+            return
+        current = self.recorder.archive.manifest["run"]["plan_cell_id"]
+        plan_cell = simpledialog.askstring("新建连续子段", "新子段 plan_cell_id：",
+                                           initialvalue=current, parent=self.root)
+        if not plan_cell:
+            return
+        try:
+            segment = self.recorder.new_segment(plan_cell)
+            self.current_segment.set(segment + " / " + plan_cell)
+            self.log("已进入 %s / %s；run_id 与 split 保持不变。" % (segment, plan_cell))
+        except (RecorderError, ValueError) as exc:
+            messagebox.showerror("无法新建子段", str(exc), parent=self.root)
+
+    def _poll(self):
+        try:
+            while True:
+                kind, payload = self.ui_queue.get_nowait()
+                if kind == "started":
+                    self.busy = False
+                    self.recorder = payload
+                    self.current_run.set(payload.archive.manifest["run"]["run_id"])
+                    run = payload.archive.manifest["run"]
+                    self.current_segment.set(run["segment_id"] + " / " + run["plan_cell_id"])
+                    self._set_metadata_state(True)
+                    self.stop_button.configure(state="normal")
+                    self.segment_button.configure(state="normal")
+                    self.coverage_box.configure(state="readonly")
+                    self.refresh_button.configure(state="disabled")
+                    self.ros_status.set("● 正在采集 · " + str(payload.folder))
+                    self.log("采集开始：" + str(payload.folder))
+                elif kind == "start_error":
+                    self.busy = False
+                    self._set_metadata_state(False)
+                    self.start_button.configure(state="normal")
+                    self.ros_status.set("启动失败")
+                    self.log(payload, warning=True)
+                    messagebox.showerror("采集启动失败", payload, parent=self.root)
+                elif kind == "stopped":
+                    self.busy = False
+                    self.recorder = None
+                    self._set_metadata_state(False)
+                    self.start_button.configure(state="normal")
+                    self.stop_button.configure(state="disabled")
+                    self.segment_button.configure(state="disabled")
+                    self.coverage_box.configure(state="disabled")
+                    self.refresh_button.configure(state="normal")
+                    self.ros_status.set("采集已关闭 · " + payload["status"])
+                    self.log("已保存 %s 个 bag；覆盖状态=%s。请运行 audit.py 复核。" %
+                             (len(payload["bag_files"]), payload["coverage_status"]))
+                    self.vars["repeat"].set(str(int(self.vars["repeat"].get()) + 1))
+                    self.generate_run_id()
+                elif kind == "stop_error":
+                    self.busy = False
+                    self.stop_button.configure(state="normal")
+                    self.segment_button.configure(state="normal")
+                    for button in self.event_buttons:
+                        button.configure(state="normal")
+                    self.ros_status.set("收尾失败 · 请检查日志")
+                    self.log(payload, warning=True)
+                    messagebox.showerror("收尾失败", payload, parent=self.root)
+                elif kind == "command_error":
+                    self.stop_command_output()
+                    self._mark_control_event("manual_control_error", payload)
+                    self.command_status.set("发布异常 · 请使用现场应急停车")
+                    self.log(payload, warning=True)
+                    messagebox.showerror("控制发布异常", payload, parent=self.root)
+        except queue.Empty:
+            pass
+        if self.recorder and not self.busy and self.recorder.process.poll() is not None:
+            if not getattr(self, "recorder_exit_notified", False):
+                self.recorder_exit_notified = True
+                self.coverage_label.set("中断")
+                self.ros_status.set("rosbag 意外退出 · 请结束并保留异常记录")
+                self.log("rosbag 已意外退出；请检查 rosbag_record.log，并点击“结束并保存”完成异常收尾。", warning=True)
+        elif self.recorder and self.recorder.process.poll() is None:
+            self.recorder_exit_notified = False
+        if self.connected:
+            snapshot = self.backend.snapshot()
+            self._update_telemetry(snapshot)
+        self.root.after(250, self._poll)
+
+    def _update_telemetry(self, snapshot):
+        latest = dict(snapshot["latest"])
+        if "yaw_rad" in latest:
+            latest["yaw_deg"] = latest["yaw_rad"] * 180.0 / 3.141592653589793
+        if "r_radps" in latest:
+            latest["r_degps"] = latest["r_radps"] * 180.0 / 3.141592653589793
+        history = []
+        for stamp, values in snapshot["history"]:
+            item = dict(values)
+            if "r_radps" in item:
+                item["r_degps"] = item["r_radps"] * 180.0 / 3.141592653589793
+            history.append((stamp, item))
+        for key, variable in self.telemetry.items():
+            if key == "bag_size":
+                if self.recorder:
+                    files = list(self.recorder.folder.glob("raw_*.bag*"))
+                    size = sum(path.stat().st_size for path in files) / (1024 * 1024)
+                    variable.set("%d / %.1f MiB" % (len(files), size))
+                continue
+            if key == "driving_mode" and key in latest:
+                variable.set(DRIVING_MODES.get(int(latest[key]), str(int(latest[key]))))
+            elif key in latest:
+                variable.set("%.3f" % latest[key] if isinstance(latest[key], float) else str(latest[key]))
+        stats = snapshot["topics"]
+        for topic in self.topic_tree.get_children():
+            if topic not in stats:
+                continue
+            stat = stats[topic]
+            self.topic_tree.set(topic, "type", stat["type"])
+            self.topic_tree.set(topic, "hz", "%.1f" % stat["hz"] if stat["count"] else "0.0")
+            self.topic_tree.set(topic, "count", str(stat["count"]))
+            self.topic_tree.set(topic, "age", "%.1f" % stat["age_s"] if stat["age_s"] is not None else "—")
+        self.motion_chart.redraw(history)
+        self.angle_chart.redraw(history)
+        self.throttle_chart.redraw(history)
+
+    def on_close(self):
+        if self.backend.command_publisher and not self.stop_command_output():
+            messagebox.showwarning("控制停止异常", "控制发布线程未能正常停止，请使用现场应急停车并检查 ROS 连接。",
+                                   parent=self.root)
+            return
+        if self.recorder or self.busy:
+            messagebox.showwarning("采集尚未结束", "请先点击“结束并保存”，等待 rosbag 正常收尾后再退出。",
+                                   parent=self.root)
+            return
+        self.backend.close()
+        self.root.destroy()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", help="default run output root")
+    parser.add_argument("--ros-master", help="set ROS_MASTER_URI, e.g. http://127.0.0.1:11311")
+    args = parser.parse_args(argv)
+    if args.ros_master:
+        os.environ["ROS_MASTER_URI"] = args.ros_master
+    root = tk.Tk()
+    app = TrialApp(root, output_root=args.output)
+    root.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

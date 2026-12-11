@@ -11,6 +11,10 @@ ESC 增益/J 收敛与全链路概览三张效果图（见 `docs/auto_tuning/自
 
 [sea_trial 工具](sea_trial/README.md) 提供只读 UDP JSON 采集、JSONL 回放、模拟数据、航段标记和质量审计，供 MMG 参数辨识与残差学习准备数据。它仅使用 Python 标准库，保留原始报文、采样/接收时间和质量标记；具体传感器及 ECU 驱动待接口确定后适配。
 
+## ROS1 试航数据采集台
+
+[ros1_trial_ui 工具](ros1_trial_ui/README.md) 面向 1800 吨散货船 V2.1 试航动作表，提供 Ubuntu 20.04 / ROS Noetic 图形采集界面。固定记录 `/localization/fusion_pose`、`/system/chassis_feedback`、`/control/control_cmd`，支持可选话题、66 个正式动作、run/子段/事件追溯、载况环境登记、rosbag 分卷与完整性审计。采集默认只读；另提供默认禁用的双推进器独立/同步手动输出，启用前检查其他控制源，停止时连续发送零指令。Docker 启动、控制接口、安全边界、图文操作和测试方法见其 README。
+
 ## 依赖
 
 系统已安装：`python3-matplotlib`、`python3-numpy`、`ffmpeg`。
