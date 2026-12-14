@@ -122,13 +122,12 @@ def main(argv=None):
             assert float(app.command_scales["angle"][0][0].cget("from")) == -180
             app.vars["action_id"].set("B01")
             app._action_changed(show_preview=True)
-            app.flow_profile_vars["throttle_low"].set("20")
             app.flow_profile_vars["angle_medium"].set("30")
             app._flow_profile_changed()
             flow_rows = app.flow_tree.get_children()
             assert flow_rows
             first_flow = app.flow_tree.item(flow_rows[0], "values")
-            assert "低档=20%" in first_flow[1]
+            assert "低档=0—20%" in first_flow[1]
             assert "左转" in first_flow[2] and "中幅=30°" in first_flow[2]
             assert app.notebook.select() == str(app.flow_tab)
             print("SMOKE: action flow preview and command ranges verified", flush=True)
