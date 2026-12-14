@@ -11,6 +11,7 @@ import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
 from command_control import CONTROL_TOPIC, ZERO_COMMAND, apply_link, normalize_command
+from flow_preview import PROFILE_FIELDS, build_action_flow
 from ros_backend import RecorderError, RosBackend
 from trial_plan import (ACTIONS, CORE_TOPICS, RECOMMENDED_TOPICS, default_plan_cell,
                         make_run_id, normalize_topics, normalize_trial)
@@ -154,7 +155,10 @@ class TrialApp:
         self.command_vars = {key: tk.StringVar(value="0") for key in (
             "port_throttle", "port_angle", "starboard_throttle", "starboard_angle")}
         self.command_limits = {"throttle": tk.StringVar(value="100"),
-                               "angle": tk.StringVar(value="90")}
+                               "angle": tk.StringVar(value="180")}
+        self.flow_profile_vars = {key: tk.StringVar() for key, _label, _min, _max in PROFILE_FIELDS}
+        self.flow_title = tk.StringVar()
+        self.flow_status = tk.StringVar(value="数值留空时显示 P00 占位；流程预览不会发令。")
         self.command_linked = tk.BooleanVar(value=True)
         self.command_on_record = tk.BooleanVar(value=False)
         self.command_output_automatic = False
@@ -224,14 +228,17 @@ class TrialApp:
         self.trial_tab = ttk.Frame(self.notebook, style="Panel.TFrame", padding=10)
         self.environment_tab = ttk.Frame(self.notebook, style="Panel.TFrame", padding=10)
         self.topics_tab = ttk.Frame(self.notebook, style="Panel.TFrame", padding=8)
+        self.flow_tab = ttk.Frame(self.notebook, style="Panel.TFrame", padding=8)
         self.command_tab = ttk.Frame(self.notebook, style="Panel.TFrame", padding=10)
         self.notebook.add(self.trial_tab, text=" 试验信息 ")
         self.notebook.add(self.environment_tab, text=" 载况与环境 ")
         self.notebook.add(self.topics_tab, text=" ROS 话题 ")
+        self.notebook.add(self.flow_tab, text=" 流程预览 ")
         self.notebook.add(self.command_tab, text=" 控制输出 ")
         self._build_trial_tab()
         self._build_environment_tab()
         self._build_topics_tab()
+        self._build_flow_tab()
         self._build_command_tab()
         self._build_right(right)
 
@@ -257,7 +264,7 @@ class TrialApp:
         self._field(tab, 1, "vessel_id", "船舶标识", True)
         action = self._field(tab, 2, "action_id", "动作编号", True,
                              values=list(ACTIONS.keys()), readonly=True)
-        action.bind("<<ComboboxSelected>>", lambda event: self._action_changed())
+        action.bind("<<ComboboxSelected>>", lambda event: self._action_changed(show_preview=True))
         self._field(tab, 3, "split", "数据集 split", readonly=True)
         self.action_description = tk.Text(tab, height=3, wrap="word", relief="flat",
                                          bg="#e8f2f4", fg=COLORS["navy"], padx=8, pady=6)
@@ -352,6 +359,49 @@ class TrialApp:
         self.remove_topic_button = ttk.Button(add_frame, text="移除可选", command=self.remove_topic)
         self.remove_topic_button.pack(side="left")
 
+    def _build_flow_tab(self):
+        tab = self.flow_tab
+        tab.columnconfigure(0, weight=1)
+        tab.rowconfigure(4, weight=1)
+        ttk.Label(tab, textvariable=self.flow_title, style="Panel.TLabel",
+                  font=("TkDefaultFont", 12, "bold")).grid(row=0, column=0, sticky="w")
+        self.flow_description = tk.Text(tab, height=3, wrap="word", relief="flat",
+                                       bg="#e8f2f4", fg=COLORS["navy"], padx=8, pady=6)
+        self.flow_description.grid(row=1, column=0, sticky="ew", pady=(5, 7))
+        profile = ttk.LabelFrame(tab, text=" P00 数值映射（可选，仅用于预览） ", padding=6)
+        profile.grid(row=2, column=0, sticky="ew", pady=(0, 6))
+        for index, (key, label, _minimum, _maximum) in enumerate(PROFILE_FIELDS):
+            row, column = divmod(index, 4)
+            ttk.Label(profile, text=label, style="Panel.TLabel").grid(
+                row=row, column=column * 2, sticky="w", padx=(0, 3), pady=3)
+            entry = ttk.Entry(profile, textvariable=self.flow_profile_vars[key], width=7)
+            entry.grid(row=row, column=column * 2 + 1, sticky="ew", padx=(0, 7), pady=3)
+            entry.bind("<Return>", self._flow_profile_changed)
+            entry.bind("<FocusOut>", self._flow_profile_changed)
+        ttk.Label(tab, textvariable=self.flow_status, style="Muted.Panel.TLabel",
+                  wraplength=510).grid(row=3, column=0, sticky="w", pady=3)
+        flow_table = ttk.Frame(tab, style="Panel.TFrame")
+        flow_table.grid(row=4, column=0, sticky="nsew", pady=4)
+        flow_table.columnconfigure(0, weight=1)
+        flow_table.rowconfigure(0, weight=1)
+        columns = ("step", "throttle", "angle", "stage")
+        self.flow_tree = ttk.Treeview(flow_table, columns=columns, show="headings", selectmode="browse")
+        for column, text, width in (("step", "步", 36), ("throttle", "油门 / 推进变化", 220),
+                                    ("angle", "舵角 / 方位变化", 220), ("stage", "原动作阶段", 220)):
+            self.flow_tree.heading(column, text=text)
+            self.flow_tree.column(column, width=width, anchor="w", stretch=False)
+        scroll = ttk.Scrollbar(flow_table, orient="horizontal", command=self.flow_tree.xview)
+        self.flow_tree.configure(xscrollcommand=scroll.set)
+        self.flow_tree.grid(row=0, column=0, sticky="nsew")
+        scroll.grid(row=1, column=0, sticky="ew")
+        ttk.Label(tab, text="流程来自动作目录；复合动作、保持时间、变化率和左右符号以冻结的 P00/试验方案为准。"
+                            "预览不会写入控制页或发布命令。",
+                  style="Muted.Panel.TLabel", wraplength=510, justify="left").grid(
+                      row=5, column=0, sticky="w", pady=(5, 3))
+        ttk.Button(tab, text="返回试验信息",
+                   command=lambda: self.notebook.select(self.trial_tab)).grid(
+                       row=6, column=0, sticky="ew", pady=(5, 0))
+
     def _build_command_tab(self):
         tab = self.command_tab
         tab.columnconfigure(0, weight=1)
@@ -359,7 +409,7 @@ class TrialApp:
                    "完成 P00 限幅标定且有现场应急停车措施时使用。")
         tk.Label(tab, text=warning, bg="#fff0f0", fg=COLORS["red"], wraplength=500,
                  justify="left", padx=8, pady=8).grid(row=0, column=0, sticky="ew", pady=(0, 8))
-        ttk.Label(tab, text="elane_msgs/ControlCmd · 10 Hz · 默认禁用",
+        ttk.Label(tab, text="ControlCmd · 油门 0—100% · 方位角 ±180° · 10 Hz · 默认禁用",
                   style="Panel.TLabel", font=("TkDefaultFont", 10, "bold")).grid(
                       row=1, column=0, sticky="w")
         self.command_link_checkbox = ttk.Checkbutton(
@@ -425,13 +475,14 @@ class TrialApp:
                                                      ("angle", "方位角", "°"))):
             key = prefix + "_" + suffix
             limit = int(self.command_limits[suffix].get())
+            minimum = 0 if suffix == "throttle" else -limit
             ttk.Label(group, text=name, style="Panel.TLabel", width=7).grid(
                 row=index, column=0, sticky="w")
-            scale = ttk.Scale(group, from_=-limit, to=limit, variable=self.command_vars[key],
+            scale = ttk.Scale(group, from_=minimum, to=limit, variable=self.command_vars[key],
                               command=lambda _value: self._command_changed())
             scale.grid(row=index, column=1, sticky="ew", padx=5)
             group.columnconfigure(1, weight=1)
-            spin = ttk.Spinbox(group, from_=-limit, to=limit, increment=1, width=7,
+            spin = ttk.Spinbox(group, from_=minimum, to=limit, increment=1, width=7,
                                textvariable=self.command_vars[key], command=self._command_changed)
             spin.grid(row=index, column=2, padx=(3, 2))
             spin.bind("<Return>", lambda _event: self._command_changed())
@@ -460,9 +511,10 @@ class TrialApp:
             self.log("控制限幅无效：" + str(exc), warning=True)
             return
         for suffix, limit in (("throttle", throttle_limit), ("angle", angle_limit)):
+            minimum = 0 if suffix == "throttle" else -limit
             for scale, spin in self.command_scales[suffix]:
-                scale.configure(from_=-limit, to=limit)
-                spin.configure(from_=-limit, to=limit)
+                scale.configure(from_=minimum, to=limit)
+                spin.configure(from_=minimum, to=limit)
         self._command_changed()
 
     def _current_command(self):
@@ -684,7 +736,30 @@ class TrialApp:
                   font=("TkDefaultFont", 10, "bold")).pack(side="left", padx=16)
         ttk.Label(footer, textvariable=self.current_segment, style="Panel.TLabel").pack(side="right")
 
-    def _action_changed(self):
+    def _flow_profile_changed(self, _event=None):
+        self._update_flow_preview()
+
+    def _update_flow_preview(self):
+        action = self.vars["action_id"].get()
+        info = ACTIONS[action]
+        profile = {key: variable.get() for key, variable in self.flow_profile_vars.items()}
+        try:
+            rows = build_action_flow(action, profile)
+        except ValueError as exc:
+            rows = build_action_flow(action)
+            self.flow_status.set("P00 数值未应用：" + str(exc))
+        else:
+            self.flow_status.set("P00 数值仅用于预览；留空项保留 P00 占位，不会发布命令。")
+        self.flow_title.set("%s · %s · 油门与舵角变化流程" % (action, info["split"]))
+        self.flow_description.configure(state="normal")
+        self.flow_description.delete("1.0", "end")
+        self.flow_description.insert("1.0", info["description"])
+        self.flow_description.configure(state="disabled")
+        self.flow_tree.delete(*self.flow_tree.get_children())
+        for step, throttle, angle, stage in rows:
+            self.flow_tree.insert("", "end", values=(step, throttle, angle, stage))
+
+    def _action_changed(self, show_preview=False):
         action = self.vars["action_id"].get()
         info = ACTIONS[action]
         self.vars["split"].set(info["split"])
@@ -693,6 +768,9 @@ class TrialApp:
         self.action_description.delete("1.0", "end")
         self.action_description.insert("1.0", info["description"])
         self.action_description.configure(state="disabled")
+        self._update_flow_preview()
+        if show_preview:
+            self.notebook.select(self.flow_tab)
         self.generate_run_id()
 
     def generate_run_id(self):

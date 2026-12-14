@@ -117,6 +117,26 @@ def main(argv=None):
                 callback_errors.append("".join(traceback.format_exception(exception, value, tb)))
             root.report_callback_exception = report_callback_exception
             app = TrialApp(root, output_root=str(root_dir / "runs"))
+            assert app.command_limits["angle"].get() == "180"
+            assert float(app.command_scales["throttle"][0][0].cget("from")) == 0
+            assert float(app.command_scales["angle"][0][0].cget("from")) == -180
+            app.vars["action_id"].set("B01")
+            app._action_changed(show_preview=True)
+            app.flow_profile_vars["throttle_low"].set("20")
+            app.flow_profile_vars["angle_medium"].set("30")
+            app._flow_profile_changed()
+            flow_rows = app.flow_tree.get_children()
+            assert flow_rows
+            first_flow = app.flow_tree.item(flow_rows[0], "values")
+            assert "低档=20%" in first_flow[1]
+            assert "左转" in first_flow[2] and "中幅=30°" in first_flow[2]
+            assert app.notebook.select() == str(app.flow_tab)
+            print("SMOKE: action flow preview and command ranges verified", flush=True)
+            if args.images:
+                capture(root, args.images / "04_flow.png")
+            app.vars["action_id"].set("A01")
+            app._action_changed()
+            app.notebook.select(app.trial_tab)
             app.vars["operator"].set("自动化冒烟测试")
             app.vars["session_id"].set("SMOKE")
             app.vars["plan_cell_id"].set("M01.01")
@@ -221,11 +241,11 @@ def main(argv=None):
             app.command_linked.set(False)
             app._command_link_changed()
             for key, value in (("port_throttle", "35"), ("port_angle", "-15"),
-                               ("starboard_throttle", "-25"), ("starboard_angle", "30")):
+                               ("starboard_throttle", "25"), ("starboard_angle", "30")):
                 app.command_vars[key].set(value)
                 app._command_changed()
             pump_until(lambda: any(message.port_thruster_throttle == 35
-                                   and message.starboard_thruster_throttle == -25
+                                   and message.starboard_thruster_throttle == 25
                                    and message.port_thruster_angle == -15
                                    and message.starboard_thruster_angle == 30
                                    for message in received_commands))

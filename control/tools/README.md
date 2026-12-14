@@ -13,7 +13,7 @@ ESC 增益/J 收敛与全链路概览三张效果图（见 `docs/auto_tuning/自
 
 ## ROS1 试航数据采集台
 
-[ros1_trial_ui 工具](ros1_trial_ui/README.md) 面向 1800 吨散货船 V2.1 试航动作表，提供 Ubuntu 20.04 / ROS Noetic 图形采集界面。固定记录 `/localization/fusion_pose`、`/system/chassis_feedback`，`/control/control_cmd` 默认勾选但可取消，另支持其他可选话题、66 个正式动作、run/子段/事件追溯、载况环境登记、rosbag 分卷与完整性审计。采集默认只读；另提供默认禁用的双推进器独立/同步手动输出，以及默认关闭的“开始采集后自动输出当前命令”选项，启用前检查其他控制源，停止时连续发送零指令。Docker 启动、控制接口、安全边界、图文操作和测试方法见其 README。
+[ros1_trial_ui 工具](ros1_trial_ui/README.md) 面向 1800 吨散货船 V2.1 试航动作表，提供 Ubuntu 20.04 / ROS Noetic 图形采集界面。固定记录 `/localization/fusion_pose`、`/system/chassis_feedback`，`/control/control_cmd` 默认勾选但可取消，另支持其他可选话题、66 个正式动作、run/子段/事件追溯、载况环境登记、rosbag 分卷与完整性审计。选择动作编号可预览油门/推进与舵角/方位变化流程，并用可选 P00 映射显示数值；预览不发令。采集默认只读；另提供默认禁用的双推进器独立/同步手动输出，以及默认关闭的“开始采集后自动输出当前命令”选项。油门范围 0—100%，方位角范围 ±180°，启用前检查其他控制源，停止时连续发送零指令。Docker 启动、控制接口、安全边界、图文操作和测试方法见其 README。
 
 ## 依赖
 

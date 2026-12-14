@@ -29,9 +29,11 @@ def normalize_command(values, throttle_limit=100, angle_limit=180):
             raise ValueError("控制值必须为数值：" + key)
         if not math.isfinite(number) or not number.is_integer():
             raise ValueError("ControlCmd 为 int32，控制值必须为有限整数：" + key)
-        limit = throttle_limit if key.endswith("throttle") else angle_limit
-        if abs(number) > limit:
-            raise ValueError("控制值超出本次软件限幅：%s=%g，限幅=%d" % (key, number, limit))
+        if key.endswith("throttle"):
+            if not 0 <= number <= throttle_limit:
+                raise ValueError("油门须在 0—%d%% 内：%s=%g" % (throttle_limit, key, number))
+        elif abs(number) > angle_limit:
+            raise ValueError("方位角须在 ±%d° 内：%s=%g" % (angle_limit, key, number))
         result[key] = int(number)
     return result
 

@@ -16,6 +16,7 @@ sys.path.insert(0, str(HERE))
 from archive import RunArchive
 from command_control import (COMMAND_KEYS, ZERO_COMMAND, CommandPublisher, apply_link,
                              normalize_command)
+from flow_preview import build_action_flow, normalize_profile
 from ros_backend import RecorderError, RosBackend, RosRunRecorder, extract_telemetry
 from trial_plan import (ACTIONS, CORE_TOPICS, default_plan_cell, make_run_id,
                         normalize_topics, normalize_trial)
@@ -107,6 +108,12 @@ class CommandControlTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             normalize_command({"port_throttle": 101})
         with self.assertRaises(ValueError):
+            normalize_command({"port_throttle": -1})
+        self.assertEqual(normalize_command({"port_throttle": 0})["port_throttle"], 0)
+        self.assertEqual(normalize_command({"port_angle": -180})["port_angle"], -180)
+        with self.assertRaises(ValueError):
+            normalize_command({"port_angle": 181})
+        with self.assertRaises(ValueError):
             normalize_command({"port_angle": 91}, angle_limit=90)
         with self.assertRaises(ValueError):
             normalize_command({}, throttle_limit=101)
@@ -137,13 +144,13 @@ class CommandControlTest(unittest.TestCase):
             publisher.publish_once(ZERO_COMMAND)
         time.sleep(0.05)
         publisher.update({"port_throttle": 35, "port_angle": -15,
-                          "starboard_throttle": -25, "starboard_angle": 30})
+                          "starboard_throttle": 25, "starboard_angle": 30})
         time.sleep(0.05)
         publisher.stop()
         independent = [message for message in messages
                        if message.port_thruster_throttle == 35]
         self.assertTrue(independent)
-        self.assertEqual(independent[-1].starboard_thruster_throttle, -25)
+        self.assertEqual(independent[-1].starboard_thruster_throttle, 25)
         self.assertEqual(independent[-1].port_thruster_angle, -15)
         self.assertEqual(independent[-1].starboard_thruster_angle, 30)
         self.assertEqual(independent[-1].header.frame_id, "RotateThruster")
@@ -158,6 +165,39 @@ class CommandControlTest(unittest.TestCase):
                              [0, 0, 0, 0])
         self.assertEqual([message.header.seq for message in messages],
                          list(range(len(messages))))
+
+
+class FlowPreviewTest(unittest.TestCase):
+    def test_every_action_has_ordered_flow_steps(self):
+        for action_id in ACTIONS:
+            with self.subTest(action_id=action_id):
+                rows = build_action_flow(action_id)
+                self.assertTrue(rows)
+                self.assertEqual([row[0] for row in rows], list(range(1, len(rows) + 1)))
+                self.assertTrue(all(row[3] for row in rows))
+
+    def test_numeric_profile_and_command_ranges_in_preview(self):
+        values = {
+            "throttle_low": "20", "throttle_mid": "50", "throttle_high": "80",
+            "throttle_reverse": "15", "angle_small": "10",
+            "angle_medium": "30", "angle_large": "60",
+        }
+        profile = normalize_profile(values)
+        self.assertEqual(profile["angle_medium"], 30)
+        rows = build_action_flow("A03", values)
+        self.assertIn("低档=20%", rows[0][1])
+        self.assertIn("中档=50%", rows[1][1])
+        self.assertIn("低档=20%", rows[2][1])
+        turning = build_action_flow("B01", values)
+        self.assertIn("左转", turning[0][2])
+        self.assertIn("中幅=30°", turning[0][2])
+        self.assertIn("不固定为0°", turning[1][2])
+        self.assertIn("低档=20% → 中档=50%", build_action_flow("C03", values)[0][1])
+        self.assertIn("倒航档=15%", build_action_flow("D01", values)[1][1])
+        for key, value in (("throttle_low", "-1"), ("throttle_mid", "101"),
+                           ("angle_small", "181"), ("angle_medium", "1.5")):
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                normalize_profile(dict(values, **{key: value}))
 
 
 class LinkedCommandTest(unittest.TestCase):
