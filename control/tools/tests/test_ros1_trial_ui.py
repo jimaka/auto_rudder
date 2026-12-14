@@ -16,6 +16,7 @@ sys.path.insert(0, str(HERE))
 from archive import RunArchive
 from command_control import (COMMAND_KEYS, ZERO_COMMAND, CommandPublisher, apply_link,
                              normalize_command)
+from emergency_stop import EmergencyStopSequence, emergency_command
 from flow_preview import build_action_flow, normalize_profile
 from ros_backend import RecorderError, RosBackend, RosRunRecorder, extract_telemetry
 from trial_plan import (ACTIONS, CORE_TOPICS, default_plan_cell, make_run_id,
@@ -203,6 +204,46 @@ class FlowPreviewTest(unittest.TestCase):
                            ("angle_small", "181"), ("angle_medium", "1.5")):
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                 normalize_profile(dict(values, **{key: value}))
+
+
+class EmergencyStopTest(unittest.TestCase):
+    def test_sequence_waits_for_zero_frames_and_both_actual_angles(self):
+        sequence = EmergencyStopSequence(initial_sequence=10)
+        self.assertIsNone(sequence.advance(14, 0, 0, 0.1, 0.0))
+        kind, command, _note = sequence.advance(15, 0, 0, 0.1, 0.0)
+        self.assertEqual(kind, "rotate")
+        self.assertEqual(command, emergency_command(0, 180))
+        self.assertIsNone(sequence.advance(16, 150, -151, 0.1, 0.1))
+        self.assertIsNone(sequence.advance(17, 151, 149, 0.1, 0.2))
+        kind, command, _note = sequence.advance(18, 151, -151, 0.1, 0.3)
+        self.assertEqual(kind, "thrust")
+        self.assertEqual(command, emergency_command(70, 180))
+        kind, command, _note = sequence.advance(19, 151, -151, None, 0.4)
+        self.assertEqual(kind, "aborted")
+        self.assertEqual(command, emergency_command(0, 180))
+
+    def test_rotate_timeout_and_stale_feedback_abort_without_thrust(self):
+        sequence = EmergencyStopSequence(initial_sequence=0, rotate_timeout=10.0)
+        sequence.advance(5, 0, 0, 0.1, 1.0)
+        self.assertIsNone(sequence.advance(6, 175, 100, 0.1, 2.0))
+        kind, command, note = sequence.advance(7, 175, 175, None, 11.1)
+        self.assertEqual(kind, "aborted")
+        self.assertIn("超时", note)
+        self.assertEqual(command, emergency_command(0, 180))
+        stale = EmergencyStopSequence(initial_sequence=0)
+        stale.advance(5, 0, 0, 0.1, 1.0)
+        kind, command, note = stale.advance(6, 175, 175, 0.6, 1.1)
+        self.assertEqual(kind, "aborted")
+        self.assertIn("超龄", note)
+        self.assertEqual(command, emergency_command(0, 180))
+
+    def test_manual_commands_are_rejected_during_emergency(self):
+        backend = RosBackend()
+        backend.emergency_controller = SimpleNamespace(active=True)
+        with self.assertRaises(RecorderError):
+            backend.update_command(emergency_command(20, 0))
+        with self.assertRaises(RecorderError):
+            backend.send_command_once(emergency_command(20, 0))
 
 
 class LinkedCommandTest(unittest.TestCase):

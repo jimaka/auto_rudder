@@ -74,6 +74,7 @@ def main(argv=None):
             feedback_pub = rospy.Publisher("/system/chassis_feedback", ThrusterFeedback, queue_size=10)
             command_pub = rospy.Publisher("/control/control_cmd", ControlCmd, queue_size=10)
             fixture_command = {"enabled": True}
+            fixture_angles = {"values": None}
 
             def publish(_event):
                 now = time.monotonic() - fixture_started
@@ -93,8 +94,12 @@ def main(argv=None):
                 feedback.thruster_system_type = 3
                 feedback.port_thruster_throttle = 35.0 + math.sin(now) * 3
                 feedback.starboard_thruster_throttle = 37.0 + math.cos(now) * 3
-                feedback.port_thruster_angle = 12.0 + math.sin(now / 2) * 4
-                feedback.starboard_thruster_angle = 14.0 + math.cos(now / 2) * 4
+                if fixture_angles["values"] is None:
+                    feedback.port_thruster_angle = 12.0 + math.sin(now / 2) * 4
+                    feedback.starboard_thruster_angle = 14.0 + math.cos(now / 2) * 4
+                else:
+                    feedback.port_thruster_angle, feedback.starboard_thruster_angle = \
+                        fixture_angles["values"]
                 feedback.port_thruster_rpm = 620
                 feedback.starboard_thruster_rpm = 640
                 feedback.driving_mode = 5
@@ -381,6 +386,81 @@ def main(argv=None):
                 assert message.starboard_thruster_angle == 0
             print("SMOKE: linked command bag, events and final zero frames verified", flush=True)
 
+            emergency_commands = []
+            emergency_subscriber = rospy.Subscriber("/control/control_cmd", ControlCmd,
+                                                    emergency_commands.append, queue_size=300)
+            app.command_on_record.set(False)
+            app.start_recording()
+            pump_until(lambda: app.recorder is not None and not app.busy)
+            fourth_run_dir = app.recorder.folder
+            fourth_run_id = app.recorder.archive.manifest["run"]["run_id"]
+            app.start_emergency_stop()
+            assert app.emergency_active
+            pump_until(lambda: any(message.port_thruster_throttle == 0
+                                   and message.starboard_thruster_throttle == 0
+                                   and message.port_thruster_angle == 6
+                                   and message.starboard_thruster_angle == 6
+                                   for message in emergency_commands))
+            pump_until(lambda: any(message.port_thruster_throttle == 0
+                                   and message.starboard_thruster_throttle == 0
+                                   and message.port_thruster_angle == 180
+                                   and message.starboard_thruster_angle == 180
+                                   for message in emergency_commands))
+            fixture_angles["values"] = (151.0, -160.0)
+            pump_until(lambda: any(message.port_thruster_throttle == 70
+                                   and message.starboard_thruster_throttle == 70
+                                   and message.port_thruster_angle == 180
+                                   and message.starboard_thruster_angle == 180
+                                   for message in emergency_commands))
+            pump_until(lambda: "70%" in app.command_status.get())
+            if args.images:
+                app.notebook.select(app.command_tab)
+                capture(root, args.images / "05_emergency.png")
+            print("SMOKE: active emergency 0/180/70 sequence verified", flush=True)
+            app.stop_recording()
+            pump_until(lambda: app.recorder is None and not app.busy, timeout=40)
+            assert not app.emergency_active
+            for message in emergency_commands[-5:]:
+                assert message.port_thruster_throttle == 0
+                assert message.starboard_thruster_throttle == 0
+                assert message.port_thruster_angle == 0
+                assert message.starboard_thruster_angle == 0
+            emergency_subscriber.unregister()
+            fixture_angles["values"] = None
+            audited_fourth = subprocess.run([sys.executable, str(HERE / "audit.py"), str(fourth_run_dir)],
+                                            capture_output=True, text=True)
+            assert audited_fourth.returncode == 0, audited_fourth.stdout + audited_fourth.stderr
+            fourth_report = json.loads(audited_fourth.stdout)
+            assert not fourth_report["integrity_errors"], fourth_report["integrity_errors"]
+            fourth_events = [json.loads(line) for line in
+                             (fourth_run_dir / "events.jsonl").read_text().splitlines()]
+            emergency_event_names = {event["event"] for event in fourth_events}
+            assert {"emergency_stop_start", "emergency_stop_rotate",
+                    "emergency_stop_thrust", "emergency_stop_cancel",
+                    "manual_control_stop"} <= emergency_event_names
+            bag_emergency_commands = []
+            for bag_path in sorted(fourth_run_dir.glob("raw_*.bag")):
+                with rosbag.Bag(str(bag_path), "r") as bag:
+                    for topic, message, _stamp in bag.read_messages(topics=["/control/control_cmd"]):
+                        bag_emergency_commands.append(message)
+            def is_command(message, throttle, angle):
+                return (message.port_thruster_throttle == throttle
+                        and message.starboard_thruster_throttle == throttle
+                        and message.port_thruster_angle == angle
+                        and message.starboard_thruster_angle == angle)
+            initial_index = next(i for i, message in enumerate(bag_emergency_commands)
+                                 if is_command(message, 0, 6))
+            rotate_index = next(i for i, message in enumerate(bag_emergency_commands)
+                                if is_command(message, 0, 180))
+            thrust_index = next(i for i, message in enumerate(bag_emergency_commands)
+                                if is_command(message, 70, 180))
+            assert initial_index < rotate_index < thrust_index
+            assert sum(is_command(message, 0, 6)
+                       for message in bag_emergency_commands[initial_index:rotate_index]) >= 5
+            for message in bag_emergency_commands[-5:]:
+                assert is_command(message, 0, 0)
+            print("SMOKE: emergency bag order, events and final zero frames verified", flush=True)
+
             print(json.dumps({"result": "PASS", "run_id": run_id,
                               "control_modes": ["synchronized", "independent"],
                               "single_frame_verified": True,
@@ -395,6 +475,11 @@ def main(argv=None):
                                   "run_id": third_run_id, "audit": "PASS",
                                   "command": [22, 6, 22, 6], "final_zero_frames": 5,
                                   "message_counts": third_report["message_counts"]},
+                              "active_emergency_run": {
+                                  "run_id": fourth_run_id, "audit": "PASS",
+                                  "sequence": [[0, 6], [0, 180], [70, 180], [0, 0]],
+                                  "minimum_initial_zero_frames": 5, "final_zero_frames": 5,
+                                  "message_counts": fourth_report["message_counts"]},
                               "warnings": report["warnings"]}, ensure_ascii=False, indent=2))
             app.on_close()
             app = None

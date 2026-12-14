@@ -11,6 +11,7 @@ import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
 from command_control import CONTROL_TOPIC, ZERO_COMMAND, apply_link, normalize_command
+from emergency_stop import emergency_command
 from flow_preview import PROFILE_FIELDS, build_action_flow
 from ros_backend import RecorderError, RosBackend
 from trial_plan import (ACTIONS, CORE_TOPICS, RECOMMENDED_TOPICS, default_plan_cell,
@@ -162,6 +163,7 @@ class TrialApp:
         self.command_linked = tk.BooleanVar(value=True)
         self.command_on_record = tk.BooleanVar(value=False)
         self.command_output_automatic = False
+        self.emergency_active = False
         self.command_status = tk.StringVar(value="手动输出禁用")
         self.command_summary = tk.StringVar(value="左：0% / 0°    右：0% / 0°")
         self.command_widgets = []
@@ -453,10 +455,13 @@ class TrialApp:
         self.command_zero_button = ttk.Button(tab, text="停止并发送零指令", style="Stop.TButton",
                                               command=self.stop_command_output, state="disabled")
         self.command_zero_button.grid(row=11, column=0, sticky="ew", pady=4)
+        self.emergency_button = ttk.Button(tab, text="主动急停：0% → +180° → 70%",
+                                           style="Stop.TButton", command=self.start_emergency_stop)
+        self.emergency_button.grid(row=12, column=0, sticky="ew", pady=(6, 4))
         ttk.Label(tab, text="未使用的 bow_thruster_throttle、port_rudder_angle、"
                             "starboard_rudder_angle 固定为 0。角度与正负号须按本船标定核对。",
                   style="Muted.Panel.TLabel", wraplength=500).grid(
-                      row=12, column=0, sticky="w", pady=(10, 0))
+                      row=13, column=0, sticky="w", pady=(10, 0))
         self._command_link_changed()
 
     def _command_on_record_changed(self):
@@ -524,7 +529,7 @@ class TrialApp:
                                  self.command_limits["angle"].get())
 
     def _command_changed(self):
-        if self._command_update_guard:
+        if self._command_update_guard or self.emergency_active:
             return
         self._command_update_guard = True
         try:
@@ -569,9 +574,89 @@ class TrialApp:
         self.command_single_button.configure(state="disabled")
         self.command_zero_button.configure(state="normal")
 
+    def _set_command_display(self, command):
+        for key, value in command.items():
+            self.command_vars[key].set(str(value))
+        self.command_summary.set("左：%d%% / %d°    右：%d%% / %d°" % (
+            command["port_throttle"], command["port_angle"],
+            command["starboard_throttle"], command["starboard_angle"]))
+
+    def start_emergency_stop(self):
+        if self.emergency_active or self.busy:
+            return
+        if not self.connected:
+            self.connect_ros()
+            if not self.connected:
+                return
+        try:
+            current = self._current_command()
+            limits = (self.command_limits["throttle"].get(), self.command_limits["angle"].get())
+            initial = normalize_command(
+                emergency_command(0, current["port_angle"], current["starboard_angle"]), *limits)
+            normalize_command(emergency_command(70, 180), *limits)
+        except ValueError as exc:
+            messagebox.showerror("主动急停参数无效", str(exc), parent=self.root)
+            return
+        text = ("确认已取得唯一控制权，现场具备独立应急停车，且本船批准以下主动制动序列？\n\n"
+                "1. 双机油门 0%，保持原方位，连续 5 帧；\n"
+                "2. 双机方位指令 +180°，油门保持 0%；\n"
+                "3. 左右实际 |方位角| 均 >150° 后，双机油门持续输出 70%。\n\n"
+                "等待到位最多 10 秒；反馈异常时保持 0% / +180°。"
+                "70% 不会自动停止，停止按钮将发送 5 帧全零指令。")
+        if not messagebox.askokcancel("确认主动急停与 70% 制动推力", text, parent=self.root):
+            return
+        try:
+            self.backend.start_emergency(
+                initial,
+                on_error=lambda message: self.ui_queue.put(("command_error", message)),
+                on_event=lambda kind, note: self.ui_queue.put((kind, note)))
+        except RecorderError as exc:
+            self.log(str(exc), warning=True)
+            messagebox.showerror("主动急停启动失败", str(exc), parent=self.root)
+            return
+        self.emergency_active = True
+        self.command_output_automatic = False
+        self._set_command_input_state(True)
+        self._set_command_display(initial)
+        self.command_record_checkbox.configure(state="disabled")
+        self.emergency_button.configure(state="disabled")
+        self.command_toggle_button.configure(state="disabled")
+        self.command_single_button.configure(state="disabled")
+        self.command_zero_button.configure(state="normal")
+        self.command_status.set("主动急停 · 双机 0% 保持原方位 · 等待 5 帧")
+        self.log("主动急停已启动：0% → +180° → 双机 |角度| >150° → 70%。", warning=True)
+        self._mark_control_event("emergency_stop_start", "双机0%五帧→双机+180°→双机实际|角度|>150°→70%")
+
+    def _handle_emergency_event(self, kind, note):
+        if not self.emergency_active:
+            return
+        if kind == "rotate":
+            self._set_command_display(emergency_command(0, 180))
+            self.command_status.set("主动急停 · 双机 0% / +180° · 等待实际角度到位")
+        elif kind == "thrust":
+            self._set_command_display(emergency_command(70, 180))
+            self.command_status.set("主动急停 · 双机 70% / +180° · 持续制动")
+        else:
+            self._set_command_display(emergency_command(0, 180))
+            self.emergency_active = False
+            self._set_command_input_state(False)
+            self.emergency_button.configure(state="normal")
+            self.command_record_checkbox.configure(state="disabled" if self.recorder else "normal")
+            active = bool(self.backend.command_publisher and self.backend.command_publisher.active)
+            self.command_toggle_button.configure(
+                text="停用手动输出并归零" if active else "启用手动输出", state="normal")
+            self.command_single_button.configure(state="disabled" if active else "normal")
+            self.command_zero_button.configure(state="normal")
+            self.command_status.set("主动急停中止 · 双机 0% / +180°")
+        self.log(note, warning=True)
+        self._mark_control_event("emergency_stop_" + kind, note)
+
     def toggle_command_output(self):
         if self.busy:
             self.log("采集正在启动或收尾，请等待当前操作完成。", warning=True)
+            return
+        if self.emergency_active:
+            self.log("主动急停进行中，请使用停止并发送零指令。", warning=True)
             return
         if self.backend.command_publisher and self.backend.command_publisher.active:
             self.stop_command_output()
@@ -607,6 +692,9 @@ class TrialApp:
         if self.busy:
             self.log("采集正在启动或收尾，请等待当前操作完成。", warning=True)
             return
+        if self.emergency_active:
+            self.log("主动急停进行中，不能发送单帧命令。", warning=True)
+            return
         if self.backend.command_publisher and self.backend.command_publisher.active:
             self.log("连续输出中不能发送单帧命令。", warning=True)
             return
@@ -638,6 +726,7 @@ class TrialApp:
 
     def stop_command_output(self):
         was_active = bool(self.backend.command_publisher and self.backend.command_publisher.active)
+        was_emergency = self.emergency_active
         had_publisher = self.backend.command_publisher is not None
         try:
             self.backend.stop_command()
@@ -645,14 +734,20 @@ class TrialApp:
             self.log(str(exc), warning=True)
             self.command_status.set("停止异常 · 请使用现场应急停车")
             return False
+        self.emergency_active = False
         self.command_output_automatic = False
+        self._set_command_input_state(False)
+        self.emergency_button.configure(state="normal")
+        self.command_record_checkbox.configure(state="disabled" if self.recorder else "normal")
         self.command_status.set("连续输出禁用 · 已发送 5 帧零指令"
                                 if self.backend.command_publisher else "连续输出禁用")
-        self.command_toggle_button.configure(text="启用手动输出")
+        self.command_toggle_button.configure(text="启用手动输出", state="normal")
         self.command_single_button.configure(state="normal")
         if self.backend.command_publisher:
             self.command_zero_button.configure(state="normal")
         self.log("连续输出已停止，零指令已发送。" if had_publisher else "连续输出尚未启用。")
+        if was_emergency:
+            self._mark_control_event("emergency_stop_cancel", "人工停止主动急停并发送5帧全零指令")
         if was_active:
             self._mark_control_event("manual_control_stop")
         return True
@@ -1109,6 +1204,8 @@ class TrialApp:
                     self.ros_status.set("收尾失败 · 请检查日志")
                     self.log(payload, warning=True)
                     messagebox.showerror("收尾失败", payload, parent=self.root)
+                elif kind in ("rotate", "thrust", "aborted", "error"):
+                    self._handle_emergency_event(kind, payload)
                 elif kind == "command_error":
                     self.stop_command_output()
                     self._mark_control_event("manual_control_error", payload)

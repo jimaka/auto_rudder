@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "audited_utc": "2026-12-14T09:59:30.438012+00:00",
+  "audited_utc": "2026-12-14T10:16:21.024196+00:00",
   "run_id": "20261214_SMOKE_A01_r001",
   "split": "train",
   "coverage_status": "not_achieved",
@@ -18,20 +18,20 @@
   ],
   "message_counts": {
     "/sea_trial/run_metadata": 3,
-    "/control/control_cmd": 15,
     "/system/chassis_feedback": 97,
-    "/localization/fusion_pose": 98,
+    "/control/control_cmd": 14,
+    "/localization/fusion_pose": 96,
     "/sea_trial/event": 10
   },
   "message_types": {
     "/sea_trial/run_metadata": "std_msgs/String",
-    "/control/control_cmd": "elane_msgs/ControlCmd",
     "/system/chassis_feedback": "elane_msgs/ThrusterFeedback",
+    "/control/control_cmd": "elane_msgs/ControlCmd",
     "/localization/fusion_pose": "elane_msgs/FusionPoseStamped",
     "/sea_trial/event": "std_msgs/String"
   },
   "bag_files": [
-    "raw_2026-12-14-17-59-24_0.bag"
+    "raw_2026-12-14-18-16-15_0.bag"
   ],
   "note": "通过仅表示文件与 run_id 可追溯；不表示动作达标、时钟同步或参数可辨识。"
 }

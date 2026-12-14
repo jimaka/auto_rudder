@@ -12,6 +12,7 @@ import time
 
 from archive import RunArchive, host_time_ns, utc_now
 from command_control import CONTROL_TOPIC, CommandPublisher
+from emergency_stop import EmergencyStopController
 from trial_plan import CORE_TOPICS, EVENT_TOPIC, METADATA_TOPIC
 
 
@@ -81,6 +82,7 @@ class RosBackend:
         self._lock = threading.Lock()
         self.recorder = None
         self.command_publisher = None
+        self.emergency_controller = None
 
     def connect(self):
         if self.rospy is None:
@@ -220,7 +222,12 @@ class RosBackend:
         except Exception as exc:
             raise RecorderError("无法核对 /control/control_cmd 的现有订阅节点：" + str(exc))
 
+    def _require_no_emergency(self):
+        if self.emergency_controller and self.emergency_controller.active:
+            raise RecorderError("主动急停序列进行中，请先停止并发送零指令")
+
     def start_command(self, command, on_error=None, wait_for_subscribers=False):
+        self._require_no_emergency()
         if self.rospy is None:
             raise RecorderError("尚未连接 ROS")
         if self.command_publisher and self.command_publisher.active:
@@ -245,6 +252,7 @@ class RosBackend:
             raise RecorderError(str(exc))
 
     def send_command_once(self, command):
+        self._require_no_emergency()
         if self.rospy is None:
             raise RecorderError("尚未连接 ROS")
         if self.command_publisher and self.command_publisher.active:
@@ -265,6 +273,7 @@ class RosBackend:
             raise RecorderError(str(exc))
 
     def update_command(self, command):
+        self._require_no_emergency()
         if not self.command_publisher or not self.command_publisher.active:
             raise RecorderError("手动输出未启用")
         try:
@@ -272,7 +281,43 @@ class RosBackend:
         except Exception as exc:
             raise RecorderError(str(exc))
 
+    def start_emergency(self, command, on_error, on_event):
+        self._require_no_emergency()
+        if self.rospy is None:
+            raise RecorderError("尚未连接 ROS")
+        others = self.other_control_publishers()
+        if others:
+            raise RecorderError(
+                "检测到其他节点正在发布 /control/control_cmd：%s。为避免多源争抢，已拒绝急停；"
+                "请先按现场规程停止其他控制源并确认接管。" % "、".join(others))
+        started = False
+        try:
+            if self.command_publisher and self.command_publisher.active:
+                self.command_publisher.on_error = on_error
+                self.command_publisher.update(command)
+            else:
+                self.start_command(
+                    command, on_error=on_error, wait_for_subscribers=self.recorder is not None)
+            started = True
+            controller = EmergencyStopController(self.command_publisher, self.snapshot, on_event)
+            self.emergency_controller = controller
+            controller.start()
+        except Exception as exc:
+            self.emergency_controller = None
+            if started and self.command_publisher:
+                self.command_publisher.stop()
+            raise RecorderError(str(exc))
+
+    def _stop_emergency(self):
+        if self.emergency_controller:
+            try:
+                self.emergency_controller.stop()
+            except Exception as exc:
+                raise RecorderError(str(exc))
+            self.emergency_controller = None
+
     def stop_command(self):
+        self._stop_emergency()
         if self.command_publisher:
             try:
                 self.command_publisher.stop()
@@ -280,6 +325,7 @@ class RosBackend:
                 raise RecorderError(str(exc))
 
     def close(self):
+        self._stop_emergency()
         if self.command_publisher:
             self.command_publisher.close()
         for subscriber in self.subscribers:
