@@ -151,7 +151,7 @@ class RosBackend:
                     self.last_history_stamp = received
             elif topic == CORE_TOPICS[1]:
                 self.latest.update({key: value for key, value in values.items() if key != "header_time_ns"})
-            elif topic == CORE_TOPICS[2]:
+            elif topic == CONTROL_TOPIC:
                 self.latest.update({"cmd_" + key: value for key, value in values.items()
                                     if key != "header_time_ns"})
 
@@ -183,7 +183,7 @@ class RosBackend:
                    if topic not in published
                    or self.roslib_message.get_message_class(published[topic]) is None]
         if missing:
-            raise RecorderError("三条必需话题必须已发布且可识别消息类型；缺失：" + "、".join(missing))
+            raise RecorderError("必需话题必须已发布且可识别消息类型；缺失：" + "、".join(missing))
         topic_types = {topic: published.get(topic) for topic in topics}
         archive = RunArchive(output_root, config, topics, topic_types)
         archive.create()
@@ -209,7 +209,18 @@ class RosBackend:
         except Exception as exc:
             raise RecorderError("无法核对 /control/control_cmd 的现有发布节点：" + str(exc))
 
-    def start_command(self, command, on_error=None):
+    def control_subscriber_count(self):
+        if self.rospy is None:
+            raise RecorderError("尚未连接 ROS")
+        try:
+            master = self.rosgraph.Master(self.rospy.get_name())
+            subscribers = master.getSystemState()[1]
+            return len({node for topic, nodes in subscribers if topic == CONTROL_TOPIC
+                        for node in nodes})
+        except Exception as exc:
+            raise RecorderError("无法核对 /control/control_cmd 的现有订阅节点：" + str(exc))
+
+    def start_command(self, command, on_error=None, wait_for_subscribers=False):
         if self.rospy is None:
             raise RecorderError("尚未连接 ROS")
         if self.command_publisher and self.command_publisher.active:
@@ -225,8 +236,11 @@ class RosBackend:
         if self.command_publisher is None:
             self.command_publisher = CommandPublisher(self.rospy, message_class, on_error=on_error)
         self.command_publisher.on_error = on_error
+        required_subscribers = max(1, self.control_subscriber_count()) if wait_for_subscribers else 1
         try:
-            self.command_publisher.start(command)
+            self.command_publisher.start(
+                command, wait_for_subscribers=wait_for_subscribers,
+                required_subscribers=required_subscribers)
         except Exception as exc:
             raise RecorderError(str(exc))
 
@@ -335,7 +349,7 @@ class RosRunRecorder:
             else:
                 raise RecorderError("等待 rosbag 就绪超时；原始目录已保留，请检查日志")
             self.archive.set_recording(self.backend.rospy.Time.now().to_nsec())
-            self._event("run_start", "三条必需话题已发布；实际消息计数须由收尾审计确认")
+            self._event("run_start", "必需话题已发布；实际消息计数须由收尾审计确认")
             self._publish(self.backend.metadata_publisher, self._metadata_payload())
         except Exception as exc:
             self._abort_start()
@@ -369,6 +383,37 @@ class RosRunRecorder:
         self._event("segment_start", "开始 " + segment_id + " / " + plan_cell_id)
         self._publish(self.backend.metadata_publisher, self._metadata_payload())
         return segment_id
+
+    def start_linked_command(self, command, on_error, summary):
+        note = "录后自动输出 · " + summary
+        started = False
+        try:
+            self.backend.start_command(
+                command, on_error=on_error, wait_for_subscribers=True)
+            started = True
+            self.mark("manual_control_enable", note)
+        except Exception as exc:
+            reason = "录后自动输出启动失败：" + str(exc)
+            cleanup_errors = []
+            if started:
+                try:
+                    self.backend.stop_command()
+                except Exception as cleanup_exc:
+                    cleanup_errors.append("控制停止异常：" + str(cleanup_exc))
+            try:
+                self.mark("manual_control_error", reason)
+            except Exception as cleanup_exc:
+                cleanup_errors.append("异常事件写入失败：" + str(cleanup_exc))
+            try:
+                self.stop("interrupted", reason)
+            except Exception as cleanup_exc:
+                cleanup_errors.append("采集中断收尾失败：" + str(cleanup_exc))
+            finalized = self.archive.manifest.get("status") in ("closed", "recorder_error")
+            outcome = "本次 run 已按中断收尾" if finalized else "本次 run 仍需结束并保存"
+            if cleanup_errors:
+                outcome += "；" + "；".join(cleanup_errors)
+            raise RecorderError(reason + "；" + outcome) from exc
+        return note
 
     def stop(self, coverage_status, note=""):
         if self.stopping:

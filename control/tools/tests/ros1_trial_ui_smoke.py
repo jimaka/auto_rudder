@@ -40,6 +40,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--images", type=Path, help="directory for actual UI screenshots")
     args = parser.parse_args(argv)
+    import rosbag
     import rosgraph
     import rospy
     import tkinter as tk
@@ -273,6 +274,94 @@ def main(argv=None):
             if args.images:
                 report_path = args.images / "audit_result.json"
                 report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+
+            app.backend.command_publisher.close()
+            app.backend.command_publisher = None
+            app.topic_enabled["/control/control_cmd"] = False
+            app.topic_tree.set("/control/control_cmd", "record", "否")
+            app.backend.subscribe(app._selected_topics())
+            app.event_note.set("无 control_cmd 可选采集测试")
+            app.start_recording()
+            pump_until(lambda: app.recorder is not None and not app.busy)
+            second_run_dir = app.recorder.folder
+            second_run_id = app.recorder.archive.manifest["run"]["run_id"]
+            pump_until(lambda: app.backend.snapshot()["topics"]["/localization/fusion_pose"]["count"] >= 8)
+            app.stop_recording()
+            pump_until(lambda: app.recorder is None and not app.busy, timeout=40)
+            audited_second = subprocess.run([sys.executable, str(HERE / "audit.py"), str(second_run_dir)],
+                                            capture_output=True, text=True)
+            assert audited_second.returncode == 0, audited_second.stdout + audited_second.stderr
+            second_report = json.loads(audited_second.stdout)
+            assert not second_report["integrity_errors"], second_report["integrity_errors"]
+            assert second_report["message_counts"].get("/control/control_cmd", 0) == 0
+            assert not any("/control/control_cmd" in warning
+                           for warning in second_report["warnings"])
+            second_manifest = json.loads((second_run_dir / "manifest.json").read_text(encoding="utf-8"))
+            assert "/control/control_cmd" not in second_manifest["topics"]
+            print("SMOKE: recording without control_cmd verified", flush=True)
+
+            linked_commands = []
+            linked_subscriber = rospy.Subscriber("/control/control_cmd", ControlCmd,
+                                                 linked_commands.append, queue_size=200)
+            app.command_linked.set(True)
+            app.command_vars["port_throttle"].set("22")
+            app.command_vars["port_angle"].set("6")
+            app._command_link_changed()
+            app.command_on_record.set(True)
+            app._command_on_record_changed()
+            assert app.topic_enabled["/control/control_cmd"]
+            app.start_recording()
+            pump_until(lambda: app.recorder is not None and not app.busy
+                       and app.backend.command_publisher is not None
+                       and app.backend.command_publisher.active)
+            third_run_dir = app.recorder.folder
+            third_run_id = app.recorder.archive.manifest["run"]["run_id"]
+            assert app.command_output_automatic
+            assert "/control/control_cmd" in app.recorder.archive.manifest["topics"]
+            pump_until(lambda: any(message.port_thruster_throttle == 22
+                                   and message.starboard_thruster_throttle == 22
+                                   and message.port_thruster_angle == 6
+                                   and message.starboard_thruster_angle == 6
+                                   for message in linked_commands))
+            print("SMOKE: recording-triggered continuous command verified", flush=True)
+            app.stop_recording()
+            pump_until(lambda: app.recorder is None and not app.busy, timeout=40)
+            assert not app.backend.command_publisher.active
+            for message in linked_commands[-5:]:
+                assert message.port_thruster_throttle == 0
+                assert message.starboard_thruster_throttle == 0
+                assert message.port_thruster_angle == 0
+                assert message.starboard_thruster_angle == 0
+            linked_subscriber.unregister()
+            audited_third = subprocess.run([sys.executable, str(HERE / "audit.py"), str(third_run_dir)],
+                                           capture_output=True, text=True)
+            assert audited_third.returncode == 0, audited_third.stdout + audited_third.stderr
+            third_report = json.loads(audited_third.stdout)
+            assert not third_report["integrity_errors"], third_report["integrity_errors"]
+            assert third_report["message_counts"]["/control/control_cmd"] > 0
+            third_events = [json.loads(line) for line in
+                            (third_run_dir / "events.jsonl").read_text().splitlines()]
+            assert any(event["event"] == "manual_control_enable"
+                       and "录后自动输出" in event["note"] for event in third_events)
+            assert any(event["event"] == "manual_control_stop" for event in third_events)
+            recorded_commands = []
+            for bag_path in sorted(third_run_dir.glob("raw_*.bag")):
+                with rosbag.Bag(str(bag_path), "r") as bag:
+                    for topic, message, _stamp in bag.read_messages(topics=["/control/control_cmd"]):
+                        recorded_commands.append(message)
+            assert len(recorded_commands) >= 6
+            assert any(message.port_thruster_throttle == 22
+                       and message.starboard_thruster_throttle == 22
+                       and message.port_thruster_angle == 6
+                       and message.starboard_thruster_angle == 6
+                       for message in recorded_commands)
+            for message in recorded_commands[-5:]:
+                assert message.port_thruster_throttle == 0
+                assert message.starboard_thruster_throttle == 0
+                assert message.port_thruster_angle == 0
+                assert message.starboard_thruster_angle == 0
+            print("SMOKE: linked command bag, events and final zero frames verified", flush=True)
+
             print(json.dumps({"result": "PASS", "run_id": run_id,
                               "control_modes": ["synchronized", "independent"],
                               "single_frame_verified": True,
@@ -280,6 +369,13 @@ def main(argv=None):
                               "message_counts": report["message_counts"],
                               "event_count": len(events),
                               "coverage_status": report["coverage_status"],
+                              "optional_control_disabled_run": {
+                                  "run_id": second_run_id, "audit": "PASS",
+                                  "message_counts": second_report["message_counts"]},
+                              "record_linked_command_run": {
+                                  "run_id": third_run_id, "audit": "PASS",
+                                  "command": [22, 6, 22, 6], "final_zero_frames": 5,
+                                  "message_counts": third_report["message_counts"]},
                               "warnings": report["warnings"]}, ensure_ascii=False, indent=2))
             app.on_close()
             app = None

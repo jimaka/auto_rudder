@@ -10,7 +10,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
-from command_control import ZERO_COMMAND, apply_link, normalize_command
+from command_control import CONTROL_TOPIC, ZERO_COMMAND, apply_link, normalize_command
 from ros_backend import RecorderError, RosBackend
 from trial_plan import (ACTIONS, CORE_TOPICS, RECOMMENDED_TOPICS, default_plan_cell,
                         make_run_id, normalize_topics, normalize_trial)
@@ -156,6 +156,8 @@ class TrialApp:
         self.command_limits = {"throttle": tk.StringVar(value="100"),
                                "angle": tk.StringVar(value="90")}
         self.command_linked = tk.BooleanVar(value=True)
+        self.command_on_record = tk.BooleanVar(value=False)
+        self.command_output_automatic = False
         self.command_status = tk.StringVar(value="手动输出禁用")
         self.command_summary = tk.StringVar(value="左：0% / 0°    右：0% / 0°")
         self.command_widgets = []
@@ -318,7 +320,7 @@ class TrialApp:
         tab = self.topics_tab
         tab.columnconfigure(0, weight=1)
         tab.rowconfigure(2, weight=1)
-        ttk.Label(tab, text="双击可切换可选话题；三条核心话题强制记录。未发布的话题会在审计中提示。",
+        ttk.Label(tab, text="双击可切换可选话题；两条核心话题强制记录，control_cmd 可取消。未发布的可选项会在审计中提示。",
                   style="Muted.Panel.TLabel", wraplength=500).grid(row=0, column=0, sticky="w")
         self.refresh_button = ttk.Button(tab, text="连接 ROS / 刷新话题", command=self.connect_ros)
         self.refresh_button.grid(row=1, column=0, sticky="ew", pady=7)
@@ -360,8 +362,10 @@ class TrialApp:
         ttk.Label(tab, text="elane_msgs/ControlCmd · 10 Hz · 默认禁用",
                   style="Panel.TLabel", font=("TkDefaultFont", 10, "bold")).grid(
                       row=1, column=0, sticky="w")
-        ttk.Checkbutton(tab, text="同步控制（左机主控，右机跟随）", variable=self.command_linked,
-                        command=self._command_link_changed).grid(row=2, column=0, sticky="w", pady=8)
+        self.command_link_checkbox = ttk.Checkbutton(
+            tab, text="同步控制（左机主控，右机跟随）", variable=self.command_linked,
+            command=self._command_link_changed)
+        self.command_link_checkbox.grid(row=2, column=0, sticky="w", pady=8)
         limits = ttk.LabelFrame(tab, text=" 本次软件限幅（不替代实船安全限幅） ", padding=6)
         limits.grid(row=3, column=0, sticky="ew", pady=(0, 8))
         ttk.Label(limits, text="油门 ≤ %", style="Panel.TLabel").pack(side="left")
@@ -377,6 +381,7 @@ class TrialApp:
         for widget in (throttle_limit, angle_limit):
             widget.bind("<Return>", self._command_limits_changed)
             widget.bind("<FocusOut>", self._command_limits_changed)
+        self.command_limit_widgets = (throttle_limit, angle_limit)
         self.command_scales = {"throttle": [], "angle": []}
         self._command_group(tab, 4, "port", "左推进器（同步时为主控）")
         self._command_group(tab, 5, "starboard", "右推进器（同步时跟随）")
@@ -384,20 +389,34 @@ class TrialApp:
                   font=("TkDefaultFont", 11, "bold")).grid(row=6, column=0, sticky="w", pady=9)
         ttk.Label(tab, textvariable=self.command_status, style="Panel.TLabel").grid(
             row=7, column=0, sticky="w", pady=3)
+        self.command_record_checkbox = ttk.Checkbutton(
+            tab, text="开始采集后自动输出当前命令（10 Hz，强制记录 control_cmd）",
+            variable=self.command_on_record, command=self._command_on_record_changed)
+        self.command_record_checkbox.grid(row=8, column=0, sticky="w", pady=(8, 2))
+        self.metadata_widgets.append(self.command_record_checkbox)
         self.command_toggle_button = ttk.Button(tab, text="启用手动输出", style="Accent.TButton",
                                                 command=self.toggle_command_output)
-        self.command_toggle_button.grid(row=8, column=0, sticky="ew", pady=(8, 4))
+        self.command_toggle_button.grid(row=9, column=0, sticky="ew", pady=(8, 4))
         self.command_single_button = ttk.Button(tab, text="发送一次控制命令（单帧，不自动归零）",
                                                 command=self.send_command_once)
-        self.command_single_button.grid(row=9, column=0, sticky="ew", pady=4)
+        self.command_single_button.grid(row=10, column=0, sticky="ew", pady=4)
         self.command_zero_button = ttk.Button(tab, text="停止并发送零指令", style="Stop.TButton",
                                               command=self.stop_command_output, state="disabled")
-        self.command_zero_button.grid(row=10, column=0, sticky="ew", pady=4)
+        self.command_zero_button.grid(row=11, column=0, sticky="ew", pady=4)
         ttk.Label(tab, text="未使用的 bow_thruster_throttle、port_rudder_angle、"
                             "starboard_rudder_angle 固定为 0。角度与正负号须按本船标定核对。",
                   style="Muted.Panel.TLabel", wraplength=500).grid(
-                      row=11, column=0, sticky="w", pady=(10, 0))
+                      row=12, column=0, sticky="w", pady=(10, 0))
         self._command_link_changed()
+
+    def _command_on_record_changed(self):
+        if not self.command_on_record.get():
+            return
+        self.topic_enabled[CONTROL_TOPIC] = True
+        self.topic_tree.set(CONTROL_TOPIC, "record", "是")
+        if self.connected:
+            self.backend.subscribe(self._selected_topics())
+        self.log("已预约录后自动输出；开始采集时将要求核对当前控制命令。", warning=True)
 
     def _command_group(self, parent, row, prefix, title):
         group = ttk.LabelFrame(parent, text=" " + title + " ", padding=7)
@@ -466,7 +485,8 @@ class TrialApp:
                 command["starboard_throttle"], command["starboard_angle"]))
             if self.backend.command_publisher and self.backend.command_publisher.active:
                 self.backend.update_command(command)
-                self.command_status.set("手动输出中 · 10 Hz")
+                self.command_status.set(
+                    "录后自动输出中 · 10 Hz" if self.command_output_automatic else "手动输出中 · 10 Hz")
         except (ValueError, RecorderError) as exc:
             self.command_status.set("输入无效 · 已停止")
             if self.backend.command_publisher and self.backend.command_publisher.active:
@@ -475,7 +495,32 @@ class TrialApp:
         finally:
             self._command_update_guard = False
 
+    def _set_command_input_state(self, disabled):
+        if disabled:
+            if getattr(self, "_command_widget_states", {}):
+                return
+            self._command_widget_states = {}
+            widgets = list(self.command_widgets) + list(self.command_limit_widgets) + [
+                self.command_link_checkbox]
+            for widget in widgets:
+                self._command_widget_states[widget] = str(widget.cget("state"))
+                widget.configure(state="disabled")
+        else:
+            for widget, state in getattr(self, "_command_widget_states", {}).items():
+                widget.configure(state=state)
+            self._command_widget_states = {}
+
+    def _command_output_started(self, automatic=False):
+        self.command_output_automatic = automatic
+        self.command_status.set("录后自动输出中 · 10 Hz" if automatic else "手动输出中 · 10 Hz")
+        self.command_toggle_button.configure(text="停用手动输出并归零")
+        self.command_single_button.configure(state="disabled")
+        self.command_zero_button.configure(state="normal")
+
     def toggle_command_output(self):
+        if self.busy:
+            self.log("采集正在启动或收尾，请等待当前操作完成。", warning=True)
+            return
         if self.backend.command_publisher and self.backend.command_publisher.active:
             self.stop_command_output()
             return
@@ -502,14 +547,14 @@ class TrialApp:
             self.log(str(exc), warning=True)
             messagebox.showerror("手动输出启动失败", str(exc), parent=self.root)
             return
-        self.command_status.set("手动输出中 · 10 Hz")
-        self.command_toggle_button.configure(text="停用手动输出并归零")
-        self.command_single_button.configure(state="disabled")
-        self.command_zero_button.configure(state="normal")
+        self._command_output_started()
         self.log("手动输出已启用：" + self.command_summary.get(), warning=True)
         self._mark_control_event("manual_control_enable")
 
     def send_command_once(self):
+        if self.busy:
+            self.log("采集正在启动或收尾，请等待当前操作完成。", warning=True)
+            return
         if self.backend.command_publisher and self.backend.command_publisher.active:
             self.log("连续输出中不能发送单帧命令。", warning=True)
             return
@@ -548,13 +593,14 @@ class TrialApp:
             self.log(str(exc), warning=True)
             self.command_status.set("停止异常 · 请使用现场应急停车")
             return False
-        self.command_status.set("手动输出禁用 · 已发送 5 帧零指令"
-                                if self.backend.command_publisher else "手动输出禁用")
+        self.command_output_automatic = False
+        self.command_status.set("连续输出禁用 · 已发送 5 帧零指令"
+                                if self.backend.command_publisher else "连续输出禁用")
         self.command_toggle_button.configure(text="启用手动输出")
         self.command_single_button.configure(state="normal")
         if self.backend.command_publisher:
             self.command_zero_button.configure(state="normal")
-        self.log("手动输出已停止，零指令已发送。" if had_publisher else "手动输出尚未启用。")
+        self.log("连续输出已停止，零指令已发送。" if had_publisher else "连续输出尚未启用。")
         if was_active:
             self._mark_control_event("manual_control_stop")
         return True
@@ -696,6 +742,9 @@ class TrialApp:
         if selected in CORE_TOPICS:
             self.log("核心话题不可取消。", warning=True)
             return
+        if selected == CONTROL_TOPIC and self.command_on_record.get():
+            self.log("录后自动输出已预约，控制指令话题必须保持记录。", warning=True)
+            return
         self.topic_enabled[selected] = not self.topic_enabled.get(selected, False)
         self.topic_tree.set(selected, "record", "是" if self.topic_enabled[selected] else "否")
         if self.connected:
@@ -727,6 +776,9 @@ class TrialApp:
         if not topic or topic in CORE_TOPICS:
             self.log("只能移除用户添加的可选话题。", warning=True)
             return
+        if topic == CONTROL_TOPIC and self.command_on_record.get():
+            self.log("录后自动输出已预约，控制指令话题必须保持记录。", warning=True)
+            return
         self.topic_enabled[topic] = False
         self.topic_tree.set(topic, "record", "否")
         if self.connected:
@@ -752,6 +804,8 @@ class TrialApp:
     def start_recording(self):
         if self.recorder or self.busy:
             return
+        auto_command = None
+        auto_summary = ""
         try:
             config = self._collect_config()
             topics = self._selected_topics()
@@ -765,11 +819,33 @@ class TrialApp:
             if not self.connected:
                 self.backend.connect()
                 self.connected = True
+            if self.command_on_record.get():
+                if self.backend.command_publisher and self.backend.command_publisher.active:
+                    raise RecorderError("连续输出已启用；请先停止输出，或取消录后自动输出选项")
+                auto_command = self._current_command()
+                self.topic_enabled[CONTROL_TOPIC] = True
+                self.topic_tree.set(CONTROL_TOPIC, "record", "是")
+                topics = normalize_topics(topics + [CONTROL_TOPIC])
+                others = self.backend.other_control_publishers()
+                if others:
+                    raise RecorderError(
+                        "检测到其他节点正在发布 /control/control_cmd：%s。为避免多源争抢，已拒绝启动；"
+                        "请先按现场规程停止其他控制源并确认接管。" % "、".join(others))
+                auto_summary = "左：%d%% / %d°    右：%d%% / %d°" % (
+                    auto_command["port_throttle"], auto_command["port_angle"],
+                    auto_command["starboard_throttle"], auto_command["starboard_angle"])
+                text = ("确认已接管控制权且现场具备应急停车条件？\n\n%s\n\n"
+                        "rosbag 就绪后将立即以 10 Hz 持续发布 /control/control_cmd，"
+                        "并将该话题记入同一 run。若控制启动失败，本次 run 将按中断收尾。") % auto_summary
+                if not messagebox.askokcancel("确认录后自动推进控制", text, parent=self.root):
+                    return
             self.backend.subscribe(topics)
         except (RecorderError, ValueError) as exc:
             messagebox.showerror("无法开始采集", str(exc), parent=self.root)
             return
         self.busy = True
+        if auto_command is not None:
+            self._set_command_input_state(True)
         self.start_button.configure(state="disabled")
         self.record_status.set("正在启动")
         self.ros_status.set("正在启动 rosbag…")
@@ -777,9 +853,22 @@ class TrialApp:
         def worker():
             try:
                 recorder = self.backend.start_recording(config["output_root"], config, topics)
-                self.ui_queue.put(("started", recorder))
             except Exception as exc:
                 self.ui_queue.put(("start_error", str(exc)))
+                return
+            if auto_command is not None:
+                try:
+                    note = recorder.start_linked_command(
+                        auto_command,
+                        on_error=lambda message: self.ui_queue.put(("command_error", message)),
+                        summary=auto_summary)
+                except Exception as exc:
+                    self.ui_queue.put(("auto_command_error", (recorder, str(exc))))
+                    return
+                self.ui_queue.put(("started", recorder))
+                self.ui_queue.put(("auto_command_started", note))
+            else:
+                self.ui_queue.put(("started", recorder))
         threading.Thread(target=worker, daemon=True).start()
 
     def stop_recording(self):
@@ -859,8 +948,61 @@ class TrialApp:
                     self.refresh_button.configure(state="disabled")
                     self.ros_status.set("● 正在采集 · " + str(payload.folder))
                     self.log("采集开始：" + str(payload.folder))
+                elif kind == "auto_command_started":
+                    self._set_command_input_state(False)
+                    self._command_output_started(automatic=True)
+                    try:
+                        self.backend.subscribe(self._selected_topics())
+                    except RecorderError as exc:
+                        self.log("控制话题界面订阅刷新失败：" + str(exc), warning=True)
+                    self.log("录后自动输出已启用：" + payload, warning=True)
+                elif kind == "auto_command_error":
+                    recorder, message = payload
+                    self.busy = False
+                    self._set_command_input_state(False)
+                    self.command_output_automatic = False
+                    active = bool(self.backend.command_publisher
+                                  and self.backend.command_publisher.active)
+                    self.command_status.set(
+                        "自动输出停止异常 · 请使用现场应急停车" if active else "录后自动输出启动失败 · 已停止")
+                    if active:
+                        self.command_toggle_button.configure(text="停用手动输出并归零")
+                        self.command_single_button.configure(state="disabled")
+                    else:
+                        self.command_toggle_button.configure(text="启用手动输出")
+                        self.command_single_button.configure(state="normal")
+                    if self.backend.command_publisher:
+                        self.command_zero_button.configure(state="normal")
+                    finalized = recorder.archive.manifest.get("status") in ("closed", "recorder_error")
+                    if finalized:
+                        self.recorder = None
+                        self.current_run.set(recorder.archive.manifest["run"]["run_id"])
+                        self._set_metadata_state(False)
+                        self.start_button.configure(state="normal")
+                        self.stop_button.configure(state="disabled")
+                        self.segment_button.configure(state="disabled")
+                        self.coverage_box.configure(state="disabled")
+                        self.refresh_button.configure(state="normal")
+                        self.ros_status.set("录后控制启动失败 · run 已中断保存")
+                        self.vars["repeat"].set(str(int(self.vars["repeat"].get()) + 1))
+                        self.generate_run_id()
+                    else:
+                        self.recorder = recorder
+                        run = recorder.archive.manifest["run"]
+                        self.current_run.set(run["run_id"])
+                        self.current_segment.set(run["segment_id"] + " / " + run["plan_cell_id"])
+                        self._set_metadata_state(True)
+                        self.stop_button.configure(state="normal")
+                        self.segment_button.configure(state="normal")
+                        self.coverage_label.set("中断")
+                        self.coverage_box.configure(state="disabled")
+                        self.refresh_button.configure(state="disabled")
+                        self.ros_status.set("录后控制启动失败 · 请结束并保存异常 run")
+                    self.log(message, warning=True)
+                    messagebox.showerror("录后自动输出失败", message, parent=self.root)
                 elif kind == "start_error":
                     self.busy = False
+                    self._set_command_input_state(False)
                     self._set_metadata_state(False)
                     self.start_button.configure(state="normal")
                     self.ros_status.set("启动失败")

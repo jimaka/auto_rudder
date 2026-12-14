@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 HERE = Path(__file__).resolve().parents[1] / "ros1_trial_ui"
 sys.path.insert(0, str(HERE))
@@ -15,7 +16,7 @@ sys.path.insert(0, str(HERE))
 from archive import RunArchive
 from command_control import (COMMAND_KEYS, ZERO_COMMAND, CommandPublisher, apply_link,
                              normalize_command)
-from ros_backend import extract_telemetry
+from ros_backend import RecorderError, RosBackend, RosRunRecorder, extract_telemetry
 from trial_plan import (ACTIONS, CORE_TOPICS, default_plan_cell, make_run_id,
                         normalize_topics, normalize_trial)
 
@@ -55,7 +56,10 @@ class TrialPlanTest(unittest.TestCase):
             trial_config(run_id="../escape")
         with self.assertRaises(ValueError):
             trial_config(day_id="2026-02-30")
+        self.assertEqual(list(CORE_TOPICS), ["/localization/fusion_pose", "/system/chassis_feedback"])
         self.assertEqual(normalize_topics([]), list(CORE_TOPICS))
+        self.assertNotIn("/control/control_cmd", normalize_topics([]))
+        self.assertIn("/control/control_cmd", normalize_topics(["/control/control_cmd"]))
         self.assertEqual(normalize_topics(["/control/debug_msg", "/control/debug_msg"]),
                          list(CORE_TOPICS) + ["/control/debug_msg"])
         for topic in ("relative/topic", "/bad//topic", "/bad topic"):
@@ -154,6 +158,63 @@ class CommandControlTest(unittest.TestCase):
                              [0, 0, 0, 0])
         self.assertEqual([message.header.seq for message in messages],
                          list(range(len(messages))))
+
+
+class LinkedCommandTest(unittest.TestCase):
+    def test_control_subscriber_count_uses_master_subscriber_list(self):
+        backend = RosBackend()
+        backend.rospy = SimpleNamespace(get_name=lambda: "/sea_trial_test")
+        master = Mock()
+        master.getSystemState.return_value = [
+            [("/control/control_cmd", ["/controller"])],
+            [("/control/control_cmd", ["/rosbag", "/controller"]),
+             ("/other_topic", ["/other_node"])],
+            [],
+        ]
+        backend.rosgraph = SimpleNamespace(Master=lambda _name: master)
+        self.assertEqual(backend.control_subscriber_count(), 2)
+
+    def test_linked_command_waits_for_recorder_subscription(self):
+        backend = SimpleNamespace(start_command=Mock(), stop_command=Mock())
+        archive = SimpleNamespace(manifest={"status": "recording"})
+        recorder = RosRunRecorder(backend, archive)
+        recorder.mark = Mock()
+        command = dict(ZERO_COMMAND, port_throttle=20, starboard_throttle=20)
+        note = recorder.start_linked_command(command, "on-error", "左：20% / 0°")
+        backend.start_command.assert_called_once_with(
+            command, on_error="on-error", wait_for_subscribers=True)
+        recorder.mark.assert_called_once_with("manual_control_enable", note)
+        backend.stop_command.assert_not_called()
+
+    def test_linked_command_failure_closes_interrupted_run(self):
+        backend = SimpleNamespace(
+            start_command=Mock(side_effect=RecorderError("conflicting publisher")),
+            stop_command=Mock())
+        archive = SimpleNamespace(manifest={"status": "recording"})
+        recorder = RosRunRecorder(backend, archive)
+        recorder.mark = Mock()
+        def stop(coverage, note):
+            archive.manifest.update(status="closed", coverage_status=coverage)
+        recorder.stop = Mock(side_effect=stop)
+        with self.assertRaises(RecorderError) as caught:
+            recorder.start_linked_command(dict(ZERO_COMMAND), None, "zero")
+        self.assertIn("本次 run 已按中断收尾", str(caught.exception))
+        backend.stop_command.assert_not_called()
+        self.assertEqual(recorder.mark.call_args.args[0], "manual_control_error")
+        self.assertEqual(recorder.stop.call_args.args[0], "interrupted")
+
+    def test_linked_command_stops_output_if_event_marking_fails(self):
+        backend = SimpleNamespace(start_command=Mock(), stop_command=Mock())
+        archive = SimpleNamespace(manifest={"status": "recording"})
+        recorder = RosRunRecorder(backend, archive)
+        recorder.mark = Mock(side_effect=RecorderError("rosbag exited"))
+        def stop(coverage, note):
+            archive.manifest.update(status="closed", coverage_status=coverage)
+        recorder.stop = Mock(side_effect=stop)
+        with self.assertRaises(RecorderError):
+            recorder.start_linked_command(dict(ZERO_COMMAND), None, "zero")
+        backend.stop_command.assert_called_once_with()
+        self.assertEqual(recorder.stop.call_args.args[0], "interrupted")
 
 
 class ArchiveTest(unittest.TestCase):

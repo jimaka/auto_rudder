@@ -8,9 +8,9 @@ SOURCE_DOCUMENT = "1800吨散货船_航行数据采集动作表_建模补全版_
 CORE_TOPICS = (
     "/localization/fusion_pose",
     "/system/chassis_feedback",
-    "/control/control_cmd",
 )
 RECOMMENDED_TOPICS = (
+    ("/control/control_cmd", "左右推进器指令；默认勾选，可取消"),
     ("/control/debug_msg", "控制器参考、输出与跟踪误差"),
     ("/state/controller_state", "执行状态与控制方式追溯"),
     ("/system/joy_stick_control", "手柄指令与人工干预"),

@@ -66,27 +66,33 @@ class CommandPublisher:
         if self.publisher is None:
             self.publisher = self.rospy.Publisher(CONTROL_TOPIC, self.message_class, queue_size=10)
 
-    def start(self, command):
+    def start(self, command, wait_for_subscribers=False, required_subscribers=1):
         if self.active:
             raise RuntimeError("手动控制已经启用")
         self.command = normalize_command(command)
         self._ensure_publisher()
+        if wait_for_subscribers:
+            self._wait_for_subscriber("连续输出未启动", required_subscribers)
         self._stop_event.clear()
         self._active = True
         self._thread = threading.Thread(target=self._run, name="control_cmd_publisher", daemon=True)
         self._thread.start()
+
+    def _wait_for_subscriber(self, failure_message, required_subscribers=1):
+        if hasattr(self.publisher, "get_num_connections"):
+            deadline = time.monotonic() + 2.0
+            while self.publisher.get_num_connections() < required_subscribers \
+                    and time.monotonic() < deadline:
+                time.sleep(0.01)
+            if self.publisher.get_num_connections() < required_subscribers:
+                raise RuntimeError("等待控制话题订阅者连接超时，" + failure_message)
 
     def publish_once(self, command):
         if self.active:
             raise RuntimeError("连续输出中不能发送单帧命令")
         command = normalize_command(command)
         self._ensure_publisher()
-        if hasattr(self.publisher, "get_num_connections"):
-            deadline = time.monotonic() + 2.0
-            while self.publisher.get_num_connections() == 0 and time.monotonic() < deadline:
-                time.sleep(0.01)
-            if self.publisher.get_num_connections() == 0:
-                raise RuntimeError("等待控制话题订阅者连接超时，单帧命令未发送")
+        self._wait_for_subscriber("单帧命令未发送")
         self._publish(command)
 
     def update(self, command):
