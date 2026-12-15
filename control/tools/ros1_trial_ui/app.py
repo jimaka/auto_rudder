@@ -16,6 +16,8 @@ from flow_preview import PROFILE_FIELDS, build_action_flow
 from ros_backend import RecorderError, RosBackend
 from trial_plan import (ACTIONS, CORE_TOPICS, RECOMMENDED_TOPICS, default_plan_cell,
                         make_run_id, normalize_topics, normalize_trial)
+from trial_sequence import (SUPPORTED_SEQUENCE_ACTIONS, build_trial_sequence,
+                            load_sequence_config, sequence_summary)
 
 
 COLORS = {
@@ -122,6 +124,12 @@ class TrialApp:
             default_output = str(container_data if container_data.parent.exists()
                                  else Path.home() / "sea_trial_data")
         self._build_variables(default_output)
+        try:
+            self.sequence_config = load_sequence_config()
+            self.sequence_config_error = ""
+        except ValueError as exc:
+            self.sequence_config = None
+            self.sequence_config_error = str(exc)
         self._configure_style()
         self._build_ui()
         self._action_changed()
@@ -162,6 +170,7 @@ class TrialApp:
         self.flow_status = tk.StringVar(value="档位留空显示范围，其他项显示 P00；流程预览不会发令。")
         self.command_linked = tk.BooleanVar(value=True)
         self.command_on_record = tk.BooleanVar(value=False)
+        self.sequence_on_record = tk.BooleanVar(value=False)
         self.command_output_automatic = False
         self.emergency_active = False
         self.command_status = tk.StringVar(value="手动输出禁用")
@@ -446,32 +455,65 @@ class TrialApp:
             variable=self.command_on_record, command=self._command_on_record_changed)
         self.command_record_checkbox.grid(row=8, column=0, sticky="w", pady=(8, 2))
         self.metadata_widgets.append(self.command_record_checkbox)
+        self.sequence_record_checkbox = ttk.Checkbutton(
+            tab, text="开始采集后执行所选航次序列（仅 A01—A03，强制记录 control_cmd）",
+            variable=self.sequence_on_record, command=self._sequence_on_record_changed)
+        self.sequence_record_checkbox.grid(row=9, column=0, sticky="w", pady=(2, 2))
+        self.metadata_widgets.append(self.sequence_record_checkbox)
         self.command_toggle_button = ttk.Button(tab, text="启用手动输出", style="Accent.TButton",
                                                 command=self.toggle_command_output)
-        self.command_toggle_button.grid(row=9, column=0, sticky="ew", pady=(8, 4))
+        self.command_toggle_button.grid(row=10, column=0, sticky="ew", pady=(8, 4))
         self.command_single_button = ttk.Button(tab, text="发送一次控制命令（单帧，不自动归零）",
                                                 command=self.send_command_once)
-        self.command_single_button.grid(row=10, column=0, sticky="ew", pady=4)
+        self.command_single_button.grid(row=11, column=0, sticky="ew", pady=4)
         self.command_zero_button = ttk.Button(tab, text="停止并发送零指令", style="Stop.TButton",
                                               command=self.stop_command_output, state="disabled")
-        self.command_zero_button.grid(row=11, column=0, sticky="ew", pady=4)
+        self.command_zero_button.grid(row=12, column=0, sticky="ew", pady=4)
         self.emergency_button = ttk.Button(tab, text="主动急停：0% → +180° → 70%",
                                            style="Stop.TButton", command=self.start_emergency_stop)
-        self.emergency_button.grid(row=12, column=0, sticky="ew", pady=(6, 4))
+        self.emergency_button.grid(row=13, column=0, sticky="ew", pady=(6, 4))
         ttk.Label(tab, text="未使用的 bow_thruster_throttle、port_rudder_angle、"
                             "starboard_rudder_angle 固定为 0。角度与正负号须按本船标定核对。",
                   style="Muted.Panel.TLabel", wraplength=500).grid(
-                      row=13, column=0, sticky="w", pady=(10, 0))
+                      row=14, column=0, sticky="w", pady=(10, 0))
         self._command_link_changed()
 
     def _command_on_record_changed(self):
         if not self.command_on_record.get():
             return
+        self.sequence_on_record.set(False)
         self.topic_enabled[CONTROL_TOPIC] = True
         self.topic_tree.set(CONTROL_TOPIC, "record", "是")
         if self.connected:
             self.backend.subscribe(self._selected_topics())
         self.log("已预约录后自动输出；开始采集时将要求核对当前控制命令。", warning=True)
+
+    def _sequence_on_record_changed(self):
+        if not self.sequence_on_record.get():
+            return
+        action = self.vars["action_id"].get()
+        try:
+            if self.sequence_config is None:
+                raise ValueError(self.sequence_config_error)
+            if action not in SUPPORTED_SEQUENCE_ACTIONS:
+                raise ValueError("当前仅开放 A01—A03，其他动作请先完成标定和执行验证")
+            if self.vars["parameter_card_version"].get() \
+                    != self.sequence_config["parameter_card_version"]:
+                raise ValueError("试验信息参数卡版本与 sequence_params.json 不一致")
+            sequence = build_trial_sequence(action, self.sequence_config)
+            for stage in sequence.stages:
+                normalize_command(stage["command"], self.command_limits["throttle"].get(),
+                                  self.command_limits["angle"].get())
+        except ValueError as exc:
+            self.sequence_on_record.set(False)
+            messagebox.showerror("航次序列不可用", str(exc), parent=self.root)
+            return
+        self.command_on_record.set(False)
+        self.topic_enabled[CONTROL_TOPIC] = True
+        self.topic_tree.set(CONTROL_TOPIC, "record", "是")
+        if self.connected:
+            self.backend.subscribe(self._selected_topics())
+        self.log("已预约航次序列：" + sequence_summary(sequence), warning=True)
 
     def _command_group(self, parent, row, prefix, title):
         group = ttk.LabelFrame(parent, text=" " + title + " ", padding=7)
@@ -619,6 +661,7 @@ class TrialApp:
         self._set_command_input_state(True)
         self._set_command_display(initial)
         self.command_record_checkbox.configure(state="disabled")
+        self.sequence_record_checkbox.configure(state="disabled")
         self.emergency_button.configure(state="disabled")
         self.command_toggle_button.configure(state="disabled")
         self.command_single_button.configure(state="disabled")
@@ -642,6 +685,7 @@ class TrialApp:
             self._set_command_input_state(False)
             self.emergency_button.configure(state="normal")
             self.command_record_checkbox.configure(state="disabled" if self.recorder else "normal")
+            self.sequence_record_checkbox.configure(state="disabled" if self.recorder else "normal")
             active = bool(self.backend.command_publisher and self.backend.command_publisher.active)
             self.command_toggle_button.configure(
                 text="停用手动输出并归零" if active else "启用手动输出", state="normal")
@@ -739,6 +783,7 @@ class TrialApp:
         self._set_command_input_state(False)
         self.emergency_button.configure(state="normal")
         self.command_record_checkbox.configure(state="disabled" if self.recorder else "normal")
+        self.sequence_record_checkbox.configure(state="disabled" if self.recorder else "normal")
         self.command_status.set("连续输出禁用 · 已发送 5 帧零指令"
                                 if self.backend.command_publisher else "连续输出禁用")
         self.command_toggle_button.configure(text="启用手动输出", state="normal")
@@ -857,6 +902,9 @@ class TrialApp:
     def _action_changed(self, show_preview=False):
         action = self.vars["action_id"].get()
         info = ACTIONS[action]
+        if self.sequence_on_record.get() and action not in SUPPORTED_SEQUENCE_ACTIONS:
+            self.sequence_on_record.set(False)
+            self.log("该动作尚未开放自动序列，已取消录后航次执行。", warning=True)
         self.vars["split"].set(info["split"])
         self.vars["plan_cell_id"].set(default_plan_cell(action))
         self.action_description.configure(state="normal")
@@ -915,8 +963,8 @@ class TrialApp:
         if selected in CORE_TOPICS:
             self.log("核心话题不可取消。", warning=True)
             return
-        if selected == CONTROL_TOPIC and self.command_on_record.get():
-            self.log("录后自动输出已预约，控制指令话题必须保持记录。", warning=True)
+        if selected == CONTROL_TOPIC and (self.command_on_record.get() or self.sequence_on_record.get()):
+            self.log("录后控制已预约，控制指令话题必须保持记录。", warning=True)
             return
         self.topic_enabled[selected] = not self.topic_enabled.get(selected, False)
         self.topic_tree.set(selected, "record", "是" if self.topic_enabled[selected] else "否")
@@ -949,8 +997,8 @@ class TrialApp:
         if not topic or topic in CORE_TOPICS:
             self.log("只能移除用户添加的可选话题。", warning=True)
             return
-        if topic == CONTROL_TOPIC and self.command_on_record.get():
-            self.log("录后自动输出已预约，控制指令话题必须保持记录。", warning=True)
+        if topic == CONTROL_TOPIC and (self.command_on_record.get() or self.sequence_on_record.get()):
+            self.log("录后控制已预约，控制指令话题必须保持记录。", warning=True)
             return
         self.topic_enabled[topic] = False
         self.topic_tree.set(topic, "record", "否")
@@ -979,6 +1027,8 @@ class TrialApp:
             return
         auto_command = None
         auto_summary = ""
+        sequence = None
+        sequence_note = ""
         try:
             config = self._collect_config()
             topics = self._selected_topics()
@@ -992,6 +1042,8 @@ class TrialApp:
             if not self.connected:
                 self.backend.connect()
                 self.connected = True
+            if self.command_on_record.get() and self.sequence_on_record.get():
+                raise RecorderError("录后固定命令与航次序列不能同时启用")
             if self.command_on_record.get():
                 if self.backend.command_publisher and self.backend.command_publisher.active:
                     raise RecorderError("连续输出已启用；请先停止输出，或取消录后自动输出选项")
@@ -1012,12 +1064,43 @@ class TrialApp:
                         "并将该话题记入同一 run。若控制启动失败，本次 run 将按中断收尾。") % auto_summary
                 if not messagebox.askokcancel("确认录后自动推进控制", text, parent=self.root):
                     return
+            if self.sequence_on_record.get():
+                if self.backend.command_publisher and self.backend.command_publisher.active:
+                    raise RecorderError("连续输出已启用；请先停止输出，或取消航次序列选项")
+                if self.sequence_config is None:
+                    raise ValueError(self.sequence_config_error)
+                if config["parameter_card_version"] != self.sequence_config["parameter_card_version"]:
+                    raise ValueError("试验信息参数卡版本与 sequence_params.json 不一致")
+                sequence = build_trial_sequence(config["action_id"], self.sequence_config)
+                for stage in sequence.stages:
+                    normalize_command(stage["command"], self.command_limits["throttle"].get(),
+                                      self.command_limits["angle"].get())
+                self.topic_enabled[CONTROL_TOPIC] = True
+                self.topic_tree.set(CONTROL_TOPIC, "record", "是")
+                topics = normalize_topics(topics + [CONTROL_TOPIC])
+                others = self.backend.other_control_publishers()
+                if others:
+                    raise RecorderError(
+                        "检测到其他节点正在发布 /control/control_cmd：%s。为避免多源争抢，已拒绝启动；"
+                        "请先按现场规程停止其他控制源并确认接管。" % "、".join(others))
+                sequence_note = sequence_summary(sequence)
+                details = "\n".join(
+                    "%s：双机 %d%% / %d°，最短 %.0f s，超时 %.0f s" % (
+                        stage["name"], stage["command"]["port_throttle"],
+                        stage["command"]["port_angle"], stage["min_duration_s"],
+                        stage["timeout_s"]) for stage in sequence.stages)
+                text = ("确认已接管控制权、现场具备应急停车条件，且参数卡已完成 P00 审批？\n\n"
+                        "%s\n\n%s\n\nrosbag 就绪后按实际反馈和稳定窗口逐段执行；"
+                        "完成、中止或人工停止时发送 5 帧全零。序列完成后请复核并结束保存。") % (
+                            sequence_note, details)
+                if not messagebox.askokcancel("确认执行航次控制序列", text, parent=self.root):
+                    return
             self.backend.subscribe(topics)
         except (RecorderError, ValueError) as exc:
             messagebox.showerror("无法开始采集", str(exc), parent=self.root)
             return
         self.busy = True
-        if auto_command is not None:
+        if auto_command is not None or sequence is not None:
             self._set_command_input_state(True)
         self.start_button.configure(state="disabled")
         self.record_status.set("正在启动")
@@ -1029,7 +1112,19 @@ class TrialApp:
             except Exception as exc:
                 self.ui_queue.put(("start_error", str(exc)))
                 return
-            if auto_command is not None:
+            if sequence is not None:
+                try:
+                    note = recorder.start_trial_sequence(
+                        sequence,
+                        on_error=lambda message: self.ui_queue.put(("command_error", message)),
+                        on_event=lambda kind, event_note: self.ui_queue.put(
+                            ("sequence_event", (kind, event_note))))
+                except Exception as exc:
+                    self.ui_queue.put(("auto_command_error", (recorder, str(exc))))
+                    return
+                self.ui_queue.put(("started", recorder))
+                self.ui_queue.put(("sequence_started", note))
+            elif auto_command is not None:
                 try:
                     note = recorder.start_linked_command(
                         auto_command,
@@ -1121,6 +1216,35 @@ class TrialApp:
                     self.refresh_button.configure(state="disabled")
                     self.ros_status.set("● 正在采集 · " + str(payload.folder))
                     self.log("采集开始：" + str(payload.folder))
+                elif kind == "sequence_started":
+                    self._command_output_started(automatic=True)
+                    self.command_status.set("航次序列执行中 · 等待首段稳定")
+                    controller = self.backend.sequence_controller
+                    if controller:
+                        self._set_command_display(controller.sequence.command)
+                    self.log("航次序列已启动：" + payload, warning=True)
+                elif kind == "sequence_event":
+                    event_kind, note = payload
+                    if event_kind == "cancel" and self.emergency_active:
+                        self.log(note, warning=True)
+                        continue
+                    controller = self.backend.sequence_controller
+                    if event_kind == "stage_start":
+                        if controller:
+                            self._set_command_display(controller.sequence.command)
+                        self.command_status.set(note)
+                    else:
+                        self.command_output_automatic = False
+                        self._set_command_display(ZERO_COMMAND)
+                        self._set_command_input_state(False)
+                        self.command_toggle_button.configure(text="启用手动输出", state="normal")
+                        self.command_single_button.configure(state="normal")
+                        self.command_zero_button.configure(state="normal")
+                        self.command_status.set(note)
+                        if event_kind == "abort":
+                            self.coverage_label.set("中断")
+                            messagebox.showerror("航次序列已中止", note, parent=self.root)
+                    self.log(note, warning=event_kind in ("abort", "cancel"))
                 elif kind == "auto_command_started":
                     self._set_command_input_state(False)
                     self._command_output_started(automatic=True)

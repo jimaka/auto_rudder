@@ -14,6 +14,7 @@ from archive import RunArchive, host_time_ns, utc_now
 from command_control import CONTROL_TOPIC, CommandPublisher
 from emergency_stop import EmergencyStopController
 from trial_plan import CORE_TOPICS, EVENT_TOPIC, METADATA_TOPIC
+from trial_sequence import TrialSequenceController, sequence_summary
 
 
 class RecorderError(RuntimeError):
@@ -83,6 +84,7 @@ class RosBackend:
         self.recorder = None
         self.command_publisher = None
         self.emergency_controller = None
+        self.sequence_controller = None
 
     def connect(self):
         if self.rospy is None:
@@ -226,8 +228,23 @@ class RosBackend:
         if self.emergency_controller and self.emergency_controller.active:
             raise RecorderError("主动急停序列进行中，请先停止并发送零指令")
 
+    def _require_no_sequence(self):
+        if self.sequence_controller and self.sequence_controller.active:
+            raise RecorderError("航次序列执行中，请先停止序列并发送零指令")
+
+    def _stop_sequence(self, reason):
+        controller = self.sequence_controller
+        if controller and controller.active:
+            try:
+                controller.cancel(reason)
+            except Exception as exc:
+                raise RecorderError(str(exc))
+        if self.sequence_controller is controller:
+            self.sequence_controller = None
+
     def start_command(self, command, on_error=None, wait_for_subscribers=False):
         self._require_no_emergency()
+        self._require_no_sequence()
         if self.rospy is None:
             raise RecorderError("尚未连接 ROS")
         if self.command_publisher and self.command_publisher.active:
@@ -253,6 +270,7 @@ class RosBackend:
 
     def send_command_once(self, command):
         self._require_no_emergency()
+        self._require_no_sequence()
         if self.rospy is None:
             raise RecorderError("尚未连接 ROS")
         if self.command_publisher and self.command_publisher.active:
@@ -274,6 +292,7 @@ class RosBackend:
 
     def update_command(self, command):
         self._require_no_emergency()
+        self._require_no_sequence()
         if not self.command_publisher or not self.command_publisher.active:
             raise RecorderError("手动输出未启用")
         try:
@@ -292,6 +311,7 @@ class RosBackend:
                 "请先按现场规程停止其他控制源并确认接管。" % "、".join(others))
         started = False
         try:
+            self._stop_sequence("主动急停接管航次序列")
             if self.command_publisher and self.command_publisher.active:
                 self.command_publisher.on_error = on_error
                 self.command_publisher.update(command)
@@ -317,6 +337,7 @@ class RosBackend:
             self.emergency_controller = None
 
     def stop_command(self):
+        self._stop_sequence("人工停止航次序列并发送零指令")
         self._stop_emergency()
         if self.command_publisher:
             try:
@@ -325,6 +346,7 @@ class RosBackend:
                 raise RecorderError(str(exc))
 
     def close(self):
+        self._stop_sequence("关闭采集程序并取消航次序列")
         self._stop_emergency()
         if self.command_publisher:
             self.command_publisher.close()
@@ -448,6 +470,51 @@ class RosRunRecorder:
                     cleanup_errors.append("控制停止异常：" + str(cleanup_exc))
             try:
                 self.mark("manual_control_error", reason)
+            except Exception as cleanup_exc:
+                cleanup_errors.append("异常事件写入失败：" + str(cleanup_exc))
+            try:
+                self.stop("interrupted", reason)
+            except Exception as cleanup_exc:
+                cleanup_errors.append("采集中断收尾失败：" + str(cleanup_exc))
+            finalized = self.archive.manifest.get("status") in ("closed", "recorder_error")
+            outcome = "本次 run 已按中断收尾" if finalized else "本次 run 仍需结束并保存"
+            if cleanup_errors:
+                outcome += "；" + "；".join(cleanup_errors)
+            raise RecorderError(reason + "；" + outcome) from exc
+        return note
+
+    def start_trial_sequence(self, sequence, on_error, on_event):
+        note = "航次序列 · " + sequence_summary(sequence)
+        started = False
+        controller = None
+        try:
+            self.backend.start_command(
+                sequence.command, on_error=on_error, wait_for_subscribers=True)
+            started = True
+            self.mark("trial_sequence_start", note)
+            def handle_event(kind, event_note):
+                self.mark("trial_sequence_" + kind, event_note)
+                on_event(kind, event_note)
+            controller = TrialSequenceController(
+                self.backend.command_publisher, sequence, self.backend.snapshot, handle_event)
+            self.backend.sequence_controller = controller
+            controller.start()
+        except Exception as exc:
+            reason = "航次序列启动失败：" + str(exc)
+            cleanup_errors = []
+            if controller:
+                try:
+                    controller.cancel("启动失败")
+                except Exception as cleanup_exc:
+                    cleanup_errors.append("序列停止异常：" + str(cleanup_exc))
+            self.backend.sequence_controller = None
+            if started:
+                try:
+                    self.backend.stop_command()
+                except Exception as cleanup_exc:
+                    cleanup_errors.append("控制停止异常：" + str(cleanup_exc))
+            try:
+                self.mark("trial_sequence_error", reason)
             except Exception as cleanup_exc:
                 cleanup_errors.append("异常事件写入失败：" + str(cleanup_exc))
             try:

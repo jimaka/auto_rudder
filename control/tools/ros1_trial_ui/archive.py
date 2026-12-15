@@ -44,8 +44,9 @@ class RunArchive:
         self._event_stream = None
         self._lock = threading.Lock()
         source_hashes = {}
-        for source in Path(__file__).parent.glob("*.py"):
-            source_hashes[source.name] = sha256_file(source)
+        for pattern in ("*.py", "*.json"):
+            for source in Path(__file__).parent.glob(pattern):
+                source_hashes[source.name] = sha256_file(source)
         self.manifest = {
             "schema_version": 1,
             "status": "created",

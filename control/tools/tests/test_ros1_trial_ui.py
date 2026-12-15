@@ -21,6 +21,8 @@ from flow_preview import build_action_flow, normalize_profile
 from ros_backend import RecorderError, RosBackend, RosRunRecorder, extract_telemetry
 from trial_plan import (ACTIONS, CORE_TOPICS, default_plan_cell, make_run_id,
                         normalize_topics, normalize_trial)
+from trial_sequence import (build_trial_sequence, default_sequence_config,
+                            load_sequence_config)
 
 
 def trial_config(**updates):
@@ -207,6 +209,104 @@ class FlowPreviewTest(unittest.TestCase):
                 normalize_profile(dict(values, **{key: value}))
 
 
+class TrialSequenceTest(unittest.TestCase):
+    def _config(self):
+        config = default_sequence_config()
+        config.update(
+            response_time_constant_s=0, baseline_duration_s=0.1,
+            init_window_s=0.2, steady_window_s=0.2, recover_window_s=0.2,
+            initial_timeout_s=1.0, recovery_timeout_s=1.0,
+            A01_stage_min_s=0.2, A01_stage_timeout_s=1.0,
+            A02_stage_min_s=0.2, A02_stage_timeout_s=1.0,
+            A03_stage_min_s=0.2, A03_stage_timeout_s=1.0)
+        return config
+
+    @staticmethod
+    def _snapshot(throttle, u=0.0, age=0.0):
+        return {
+            "latest": {
+                "u_mps": u, "v_mps": 0.0, "r_radps": 0.0,
+                "port_thruster_throttle": throttle, "starboard_thruster_throttle": throttle,
+                "port_thruster_angle": 0.0, "starboard_thruster_angle": 0.0,
+            },
+            "topics": {
+                "/localization/fusion_pose": {"age_s": age},
+                "/system/chassis_feedback": {"age_s": age},
+            },
+        }
+
+    def test_a01_to_a03_commands_come_from_parameters(self):
+        config = default_sequence_config()
+        config.update(low_throttle=12, mid_throttle=34)
+        expected = {"A01": [0, 12, 0], "A02": [0, 34, 0], "A03": [12, 34, 12, 0]}
+        for action_id, throttles in expected.items():
+            with self.subTest(action_id=action_id):
+                sequence = build_trial_sequence(action_id, config)
+                self.assertEqual([stage["command"]["port_throttle"]
+                                  for stage in sequence.stages], throttles)
+                self.assertTrue(all(stage["command"]["port_throttle"]
+                                    == stage["command"]["starboard_throttle"]
+                                    for stage in sequence.stages))
+        with self.assertRaises(ValueError):
+            build_trial_sequence("A04", config)
+
+    def test_full_stable_window_is_required_before_each_transition(self):
+        sequence = build_trial_sequence("A01", self._config())
+        sequence.start(0.0)
+        self.assertIsNone(sequence.advance(self._snapshot(0), 0.0))
+        self.assertIsNone(sequence.advance(self._snapshot(0), 0.19))
+        kind, command, _note = sequence.advance(self._snapshot(0), 0.21)
+        self.assertEqual(kind, "stage_start")
+        self.assertEqual(command["port_throttle"], 10)
+        self.assertIsNone(sequence.advance(self._snapshot(10, u=0.8), 0.21))
+        self.assertIsNone(sequence.advance(self._snapshot(10, u=0.8), 0.39))
+        kind, command, _note = sequence.advance(self._snapshot(10, u=0.8), 0.41)
+        self.assertEqual(kind, "stage_start")
+        self.assertEqual(command["port_throttle"], 0)
+        self.assertIsNone(sequence.advance(self._snapshot(0), 0.41))
+        self.assertIsNone(sequence.advance(self._snapshot(0), 0.60))
+        kind, command, _note = sequence.advance(self._snapshot(0), 0.62)
+        self.assertEqual(kind, "complete")
+        self.assertEqual(command["port_throttle"], 0)
+        self.assertEqual(sequence.status, "completed")
+
+    def test_unstable_speed_and_stale_feedback_abort_with_zero_command(self):
+        sequence = build_trial_sequence("A01", self._config())
+        sequence.start(0.0)
+        sequence.advance(self._snapshot(0), 0.0)
+        sequence.advance(self._snapshot(0), 0.21)
+        self.assertIsNone(sequence.advance(self._snapshot(10, u=0.8), 0.21))
+        self.assertIsNone(sequence.advance(self._snapshot(10, u=0.5), 0.39))
+        self.assertIsNone(sequence.advance(self._snapshot(10, u=1.0), 0.40))
+        kind, command, note = sequence.advance(self._snapshot(10, u=0.8), 1.22)
+        self.assertEqual(kind, "abort")
+        self.assertEqual(command["port_throttle"], 0)
+        self.assertIn("超时", note)
+        stale = build_trial_sequence("A01", self._config())
+        stale.start(0.0)
+        kind, command, note = stale.advance(self._snapshot(0, age=0.6), 0.1)
+        self.assertEqual(kind, "abort")
+        self.assertEqual(command["port_throttle"], 0)
+        self.assertIn("反馈", note)
+    def test_default_parameter_file_is_valid_and_versioned(self):
+        config = load_sequence_config()
+        self.assertEqual(config["schema_version"], 1)
+        self.assertTrue(config["sequence_version"])
+        for action_id in ("A01", "A02", "A03"):
+            sequence = build_trial_sequence(action_id, config)
+            self.assertEqual(sequence.parameter_card_version, config["parameter_card_version"])
+        with self.assertRaises(ValueError):
+            build_trial_sequence("A01", dict(config, throttle_rate_pct_s=0))
+
+    def test_public_stop_cancels_active_sequence(self):
+        backend = RosBackend()
+        controller = Mock(active=True)
+        backend.sequence_controller = controller
+        backend.stop_command()
+        controller.cancel.assert_called_once_with("人工停止航次序列并发送零指令")
+        self.assertIsNone(backend.sequence_controller)
+
+
 class EmergencyStopTest(unittest.TestCase):
     def test_sequence_waits_for_zero_frames_and_both_actual_angles(self):
         sequence = EmergencyStopSequence(initial_sequence=10)
@@ -290,6 +390,23 @@ class LinkedCommandTest(unittest.TestCase):
         self.assertEqual(recorder.mark.call_args.args[0], "manual_control_error")
         self.assertEqual(recorder.stop.call_args.args[0], "interrupted")
 
+    def test_trial_sequence_start_failure_closes_interrupted_run(self):
+        backend = SimpleNamespace(
+            start_command=Mock(side_effect=RecorderError("conflicting publisher")),
+            stop_command=Mock())
+        archive = SimpleNamespace(manifest={"status": "recording"})
+        recorder = RosRunRecorder(backend, archive)
+        recorder.mark = Mock()
+        def stop(coverage, note):
+            archive.manifest.update(status="closed", coverage_status=coverage)
+        recorder.stop = Mock(side_effect=stop)
+        sequence = build_trial_sequence("A01", default_sequence_config())
+        with self.assertRaises(RecorderError) as caught:
+            recorder.start_trial_sequence(sequence, None, lambda _kind, _note: None)
+        self.assertIn("本次 run 已按中断收尾", str(caught.exception))
+        self.assertEqual(recorder.mark.call_args.args[0], "trial_sequence_error")
+        self.assertEqual(recorder.stop.call_args.args[0], "interrupted")
+
     def test_linked_command_stops_output_if_event_marking_fails(self):
         backend = SimpleNamespace(start_command=Mock(), stop_command=Mock())
         archive = SimpleNamespace(manifest={"status": "recording"})
@@ -327,6 +444,7 @@ class ArchiveTest(unittest.TestCase):
             self.assertEqual(manifest["segments"][0]["plan_cell_id"], "M01.01")
             self.assertEqual(manifest["segments"][1]["segment_id"], "seg002")
             self.assertEqual(len(manifest["bag_files"][0]["sha256"]), 64)
+            self.assertIn("sequence_params.json", manifest["source_sha256"])
             events = [json.loads(line) for line in (archive.folder / "events.jsonl").read_text().splitlines()]
             self.assertTrue(all(event["run_id"] == config["run_id"] for event in events))
             self.assertEqual(events[-1]["plan_cell_id"], "M01.02")

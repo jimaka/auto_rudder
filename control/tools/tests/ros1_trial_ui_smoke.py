@@ -75,6 +75,7 @@ def main(argv=None):
             command_pub = rospy.Publisher("/control/control_cmd", ControlCmd, queue_size=10)
             fixture_command = {"enabled": True}
             fixture_angles = {"values": None}
+            fixture_follow = {"enabled": False, "throttle": 0, "angle": 0}
 
             def publish(_event):
                 now = time.monotonic() - fixture_started
@@ -85,21 +86,33 @@ def main(argv=None):
                 pose.position.x = 10.0 + now * 0.1
                 pose.position.y = 20.0 + math.sin(now)
                 pose.rpy.yaw = 0.2 * math.sin(now / 4)
-                pose.velocity.x = 2.0 + 0.2 * math.sin(now)
-                pose.velocity.y = 0.15 * math.cos(now)
-                pose.angular_velocity.z = 0.03 * math.sin(now / 2)
+                if fixture_follow["enabled"]:
+                    throttle = fixture_follow["throttle"]
+                    pose.velocity.x = 0.0 if throttle == 0 else (0.8 if throttle <= 10 else 1.5)
+                    pose.velocity.y = 0.0
+                    pose.angular_velocity.z = 0.0
+                else:
+                    pose.velocity.x = 2.0 + 0.2 * math.sin(now)
+                    pose.velocity.y = 0.15 * math.cos(now)
+                    pose.angular_velocity.z = 0.03 * math.sin(now / 2)
                 pose_pub.publish(pose)
                 feedback = ThrusterFeedback()
                 feedback.header.stamp = stamp
                 feedback.thruster_system_type = 3
-                feedback.port_thruster_throttle = 35.0 + math.sin(now) * 3
-                feedback.starboard_thruster_throttle = 37.0 + math.cos(now) * 3
-                if fixture_angles["values"] is None:
-                    feedback.port_thruster_angle = 12.0 + math.sin(now / 2) * 4
-                    feedback.starboard_thruster_angle = 14.0 + math.cos(now / 2) * 4
+                if fixture_follow["enabled"]:
+                    feedback.port_thruster_throttle = fixture_follow["throttle"]
+                    feedback.starboard_thruster_throttle = fixture_follow["throttle"]
+                    feedback.port_thruster_angle = fixture_follow["angle"]
+                    feedback.starboard_thruster_angle = fixture_follow["angle"]
                 else:
-                    feedback.port_thruster_angle, feedback.starboard_thruster_angle = \
-                        fixture_angles["values"]
+                    feedback.port_thruster_throttle = 35.0 + math.sin(now) * 3
+                    feedback.starboard_thruster_throttle = 37.0 + math.cos(now) * 3
+                    if fixture_angles["values"] is None:
+                        feedback.port_thruster_angle = 12.0 + math.sin(now / 2) * 4
+                        feedback.starboard_thruster_angle = 14.0 + math.cos(now / 2) * 4
+                    else:
+                        feedback.port_thruster_angle, feedback.starboard_thruster_angle = \
+                            fixture_angles["values"]
                 feedback.port_thruster_rpm = 620
                 feedback.starboard_thruster_rpm = 640
                 feedback.driving_mode = 5
@@ -462,6 +475,121 @@ def main(argv=None):
                 assert is_command(message, 0, 0)
             print("SMOKE: emergency bag order, events and final zero frames verified", flush=True)
 
+            def follow_sequence_command(message):
+                fixture_follow["throttle"] = message.port_thruster_throttle
+                fixture_follow["angle"] = message.port_thruster_angle
+
+            follower = rospy.Subscriber("/control/control_cmd", ControlCmd,
+                                        follow_sequence_command, queue_size=100)
+            fixture_follow["enabled"] = True
+            app.sequence_config.update(
+                response_time_constant_s=0, baseline_duration_s=0.1,
+                throttle_rate_pct_s=50.0,
+                init_window_s=0.2, steady_window_s=0.2, recover_window_s=0.2,
+                initial_timeout_s=2.0, recovery_timeout_s=2.0,
+                A01_stage_min_s=0.2, A01_stage_timeout_s=2.0,
+                A02_stage_min_s=0.2, A02_stage_timeout_s=2.0,
+                A03_stage_min_s=0.2, A03_stage_timeout_s=2.0)
+            sequence_reports = {}
+            expected_sequences = {
+                "A01": [(0, 0), (10, 0), (0, 0)],
+                "A02": [(0, 0), (35, 0), (0, 0)],
+                "A03": [(10, 0), (35, 0), (10, 0), (0, 0)],
+            }
+            for action_id, expected in expected_sequences.items():
+                app.vars["action_id"].set(action_id)
+                app._action_changed()
+                app.sequence_on_record.set(True)
+                app._sequence_on_record_changed()
+                assert app.sequence_on_record.get()
+                app.start_recording()
+                pump_until(lambda: app.recorder is not None and not app.busy
+                           and app.backend.sequence_controller is not None
+                           and app.backend.sequence_controller.sequence.status == "completed",
+                           timeout=30)
+                sequence_run_dir = app.recorder.folder
+                assert not app.backend.command_publisher.active
+                app.stop_recording()
+                pump_until(lambda: app.recorder is None and not app.busy, timeout=40)
+                audited_sequence = subprocess.run(
+                    [sys.executable, str(HERE / "audit.py"), str(sequence_run_dir)],
+                    capture_output=True, text=True)
+                assert audited_sequence.returncode == 0, audited_sequence.stdout + audited_sequence.stderr
+                sequence_report = json.loads(audited_sequence.stdout)
+                assert not sequence_report["integrity_errors"], sequence_report["integrity_errors"]
+                bag_commands = []
+                for bag_path in sorted(sequence_run_dir.glob("raw_*.bag")):
+                    with rosbag.Bag(str(bag_path), "r") as bag:
+                        for topic, message, _stamp in bag.read_messages(topics=["/control/control_cmd"]):
+                            bag_commands.append(message)
+                actual = []
+                for message in bag_commands:
+                    command = (message.port_thruster_throttle, message.port_thruster_angle)
+                    assert message.starboard_thruster_throttle == command[0]
+                    assert message.starboard_thruster_angle == command[1]
+                    if not actual or actual[-1] != command:
+                        actual.append(command)
+                plateaus = []
+                for command in actual:
+                    if command in expected and (not plateaus or plateaus[-1] != command):
+                        plateaus.append(command)
+                assert plateaus == expected, (action_id, actual, expected)
+                if action_id == "A03":
+                    assert any(message.port_thruster_throttle not in (0, 10, 35)
+                               for message in bag_commands), "throttle slew rate was not exercised"
+                for message in bag_commands[-5:]:
+                    assert message.port_thruster_throttle == 0
+                    assert message.starboard_thruster_throttle == 0
+                    assert message.port_thruster_angle == 0
+                    assert message.starboard_thruster_angle == 0
+                sequence_events = [json.loads(line) for line in
+                                   (sequence_run_dir / "events.jsonl").read_text().splitlines()]
+                sequence_event_names = {event["event"] for event in sequence_events}
+                assert {"trial_sequence_start", "trial_sequence_stage_start",
+                        "trial_sequence_complete"} <= sequence_event_names
+                sequence_reports[action_id] = {
+                    "audit": "PASS", "commands": plateaus,
+                    "control_frames": len(bag_commands),
+                    "message_counts": sequence_report["message_counts"]}
+                print("SMOKE: %s parameterized sequence, events and final zero frames verified" %
+                      action_id, flush=True)
+            app.sequence_config["A03_stage_min_s"] = 5.0
+            app.sequence_config["A03_stage_timeout_s"] = 10.0
+            app.vars["action_id"].set("A03")
+            app._action_changed()
+            app.sequence_on_record.set(True)
+            app._sequence_on_record_changed()
+            app.start_recording()
+            pump_until(lambda: app.backend.sequence_controller is not None
+                       and app.backend.sequence_controller.active and not app.busy)
+            interrupted_controller = app.backend.sequence_controller
+            app.start_emergency_stop()
+            pump_until(lambda: "70%" in app.command_status.get())
+            assert interrupted_controller.sequence.status == "cancelled"
+            assert not interrupted_controller.active
+            interrupted_run_dir = app.recorder.folder
+            app.stop_recording()
+            pump_until(lambda: app.recorder is None and not app.busy, timeout=40)
+            audited_interrupt = subprocess.run(
+                [sys.executable, str(HERE / "audit.py"), str(interrupted_run_dir)],
+                capture_output=True, text=True)
+            assert audited_interrupt.returncode == 0, audited_interrupt.stdout + audited_interrupt.stderr
+            interrupt_report = json.loads(audited_interrupt.stdout)
+            assert not interrupt_report["integrity_errors"], interrupt_report["integrity_errors"]
+            interrupt_events = [json.loads(line) for line in
+                                (interrupted_run_dir / "events.jsonl").read_text().splitlines()]
+            interrupt_names = {event["event"] for event in interrupt_events}
+            assert {"trial_sequence_cancel", "emergency_stop_thrust",
+                    "manual_control_stop"} <= interrupt_names
+            sequence_reports["A03_emergency_interrupt"] = {
+                "audit": "PASS", "sequence_cancelled": True,
+                "emergency_thrust_reached": True,
+                "message_counts": interrupt_report["message_counts"]}
+            print("SMOKE: emergency preempts trial sequence verified", flush=True)
+            follower.unregister()
+            fixture_follow["enabled"] = False
+            app.sequence_on_record.set(False)
+
             print(json.dumps({"result": "PASS", "run_id": run_id,
                               "control_modes": ["synchronized", "independent"],
                               "single_frame_verified": True,
@@ -481,6 +609,7 @@ def main(argv=None):
                                   "sequence": [[0, 6], [0, 180], [70, 180], [0, 0]],
                                   "minimum_initial_zero_frames": 5, "final_zero_frames": 5,
                                   "message_counts": fourth_report["message_counts"]},
+                              "trial_sequence_runs": sequence_reports,
                               "warnings": report["warnings"]}, ensure_ascii=False, indent=2))
             app.on_close()
             app = None
