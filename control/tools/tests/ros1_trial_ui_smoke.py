@@ -536,6 +536,11 @@ def main(argv=None):
                 assert app.sequence_on_record.get()
                 sequence_run_dir = Path(app.vars["output_root"].get()) / app.vars["run_id"].get()
                 app.start_recording()
+                if args.images and action_id == "A01":
+                    pump_until(lambda: app.backend.sequence_controller is not None
+                               and app.backend.sequence_controller.sequence.stage["name"] == "low")
+                    app.notebook.select(app.command_tab)
+                    capture(root, args.images / "06_sequence_running.png")
                 try:
                     pump_until(lambda: app.recorder is None and not app.busy
                                and app.backend.sequence_controller is not None
@@ -552,6 +557,9 @@ def main(argv=None):
                     raise
                 assert not app.backend.command_publisher.active
                 assert not app.recorder
+                if args.images and action_id == "A01":
+                    app.notebook.select(app.trial_tab)
+                    capture(root, args.images / "07_sequence_saved.png")
                 audited_sequence = subprocess.run(
                     [sys.executable, str(HERE / "audit.py"), str(sequence_run_dir)],
                     capture_output=True, text=True)

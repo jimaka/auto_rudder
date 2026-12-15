@@ -4,6 +4,7 @@
 > 适用软件：ROS1 试航数据采集台（含动作流程预览、66 动作参数化航次序列、完成后自动保存、双推进器独立/同步、连续/单帧控制与可选录后联动）<br>
 > 运行环境：Ubuntu 20.04 x86_64、ROS Noetic、Python 3.8/Tkinter<br>
 > 离线阅读：[PDF 版使用说明](../../../pdf_output/control_tools_ros1_trial_ui_README.pdf)
+> 图文指南：[测试与使用指南](测试与使用指南.md) · [PDF 版](../../../pdf_output/control_tools_ros1_trial_ui_测试与使用指南.pdf)
 
 依据《1800吨散货船_航行数据采集动作表_建模补全版_V2.1》实现。适用于双全回转推进器船舶的水平面三自由度运动数据采集，运行环境为 **Ubuntu 20.04 x86_64 + ROS1 Noetic + Python 3.8/Tkinter**。
 
@@ -426,5 +427,6 @@ control/tools/ros1_trial_ui/
 ├── archive.py        # manifest、events.jsonl 与校验值
 ├── audit.py          # bag/核心话题/run_id 审计
 ├── run.sh            # Noetic 与工作空间启动入口
+├── 测试与使用指南.md # 图文部署、操作与全量测试指南
 └── README.md         # 本说明
 ```
