@@ -21,8 +21,8 @@ from flow_preview import build_action_flow, normalize_profile
 from ros_backend import RecorderError, RosBackend, RosRunRecorder, extract_telemetry
 from trial_plan import (ACTIONS, CORE_TOPICS, default_plan_cell, make_run_id,
                         normalize_topics, normalize_trial)
-from trial_sequence import (build_trial_sequence, default_sequence_config,
-                            load_sequence_config)
+from trial_sequence import (SUPPORTED_SEQUENCE_ACTIONS, build_trial_sequence,
+                            default_sequence_config, load_sequence_config)
 
 
 def trial_config(**updates):
@@ -248,7 +248,7 @@ class TrialSequenceTest(unittest.TestCase):
                                     == stage["command"]["starboard_throttle"]
                                     for stage in sequence.stages))
         with self.assertRaises(ValueError):
-            build_trial_sequence("A04", config)
+            build_trial_sequence("P00", config)
 
     def test_full_stable_window_is_required_before_each_transition(self):
         sequence = build_trial_sequence("A01", self._config())
@@ -305,6 +305,41 @@ class TrialSequenceTest(unittest.TestCase):
         backend.stop_command()
         controller.cancel.assert_called_once_with("人工停止航次序列并发送零指令")
         self.assertIsNone(backend.sequence_controller)
+    def test_all_66_actions_have_executable_parameterized_stages(self):
+        config = load_sequence_config()
+        self.assertEqual(len(SUPPORTED_SEQUENCE_ACTIONS), 66)
+        for action_id in SUPPORTED_SEQUENCE_ACTIONS:
+            with self.subTest(action_id=action_id):
+                sequence = build_trial_sequence(action_id, config)
+                self.assertTrue(sequence.stages)
+                self.assertEqual(sequence.action_id, action_id)
+                for stage in sequence.stages:
+                    normalize_command(stage["command"])
+                    self.assertGreater(stage["timeout_s"], 0)
+                    self.assertGreaterEqual(stage["timeout_s"], stage["min_duration_s"])
+                    self.assertGreater(stage["stable_window_s"], 0)
+
+    def test_representative_extended_actions_have_distinct_commands(self):
+        config = load_sequence_config()
+        self.assertEqual([stage["command"]["port_throttle"]
+                          for stage in build_trial_sequence("A04", config).stages],
+                         [35, 60, 35, 0])
+        turning = build_trial_sequence("B01", config).stages
+        self.assertTrue(any(stage["command"]["port_angle"] == 30 for stage in turning))
+        s_turn = build_trial_sequence("C01", config).stages
+        self.assertTrue(any(stage["command"]["port_angle"] == 10 for stage in s_turn))
+        self.assertTrue(any(stage["command"]["port_angle"] == -10 for stage in s_turn))
+        self.assertTrue(any(stage["command"]["port_angle"] == 180
+                            for stage in build_trial_sequence("D02", config).stages))
+        self.assertTrue(any(stage["command"]["port_throttle"] == 15
+                            and stage["command"]["starboard_throttle"] == 10
+                            for stage in build_trial_sequence("E01", config).stages))
+        self.assertTrue(any(stage["command"]["port_angle"] == -90
+                            for stage in build_trial_sequence("F01", config).stages))
+        self.assertTrue(any(stage["command"]["port_angle"] == 2
+                            for stage in build_trial_sequence("G01", config).stages))
+        self.assertTrue(any(abs(stage["command"]["port_angle"]) == 60
+                            for stage in build_trial_sequence("F07", config).stages))
 
 
 class EmergencyStopTest(unittest.TestCase):

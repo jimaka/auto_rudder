@@ -456,7 +456,7 @@ class TrialApp:
         self.command_record_checkbox.grid(row=8, column=0, sticky="w", pady=(8, 2))
         self.metadata_widgets.append(self.command_record_checkbox)
         self.sequence_record_checkbox = ttk.Checkbutton(
-            tab, text="开始采集后执行所选航次序列（仅 A01—A03，强制记录 control_cmd）",
+            tab, text="开始采集后执行所选航次序列（66 个动作，完成后自动保存）",
             variable=self.sequence_on_record, command=self._sequence_on_record_changed)
         self.sequence_record_checkbox.grid(row=9, column=0, sticky="w", pady=(2, 2))
         self.metadata_widgets.append(self.sequence_record_checkbox)
@@ -496,7 +496,7 @@ class TrialApp:
             if self.sequence_config is None:
                 raise ValueError(self.sequence_config_error)
             if action not in SUPPORTED_SEQUENCE_ACTIONS:
-                raise ValueError("当前仅开放 A01—A03，其他动作请先完成标定和执行验证")
+                raise ValueError("该动作没有可用的自动序列，请先完成标定和执行验证")
             if self.vars["parameter_card_version"].get() \
                     != self.sequence_config["parameter_card_version"]:
                 raise ValueError("试验信息参数卡版本与 sequence_params.json 不一致")
@@ -1084,14 +1084,20 @@ class TrialApp:
                         "检测到其他节点正在发布 /control/control_cmd：%s。为避免多源争抢，已拒绝启动；"
                         "请先按现场规程停止其他控制源并确认接管。" % "、".join(others))
                 sequence_note = sequence_summary(sequence)
-                details = "\n".join(
+                stage_lines = [
                     "%s：双机 %d%% / %d°，最短 %.0f s，超时 %.0f s" % (
                         stage["name"], stage["command"]["port_throttle"],
                         stage["command"]["port_angle"], stage["min_duration_s"],
-                        stage["timeout_s"]) for stage in sequence.stages)
+                        stage["timeout_s"]) for stage in sequence.stages]
+                if len(stage_lines) > 10:
+                    stage_lines = stage_lines[:6] + [
+                        "…… 中间 %d 段略，完整序列见流程预览与参数文件 ……" % (
+                            len(sequence.stages) - 10)] + stage_lines[-4:]
+                details = "\n".join(stage_lines)
                 text = ("确认已接管控制权、现场具备应急停车条件，且参数卡已完成 P00 审批？\n\n"
                         "%s\n\n%s\n\nrosbag 就绪后按实际反馈和稳定窗口逐段执行；"
-                        "完成、中止或人工停止时发送 5 帧全零。序列完成后请复核并结束保存。") % (
+                        "完成、中止或人工停止时发送 5 帧全零。正常完成自动保存为未评估，"
+                        "异常自动保存为中断；保存结束后由人工选择下一动作。") % (
                             sequence_note, details)
                 if not messagebox.askokcancel("确认执行航次控制序列", text, parent=self.root):
                     return
@@ -1118,7 +1124,9 @@ class TrialApp:
                         sequence,
                         on_error=lambda message: self.ui_queue.put(("command_error", message)),
                         on_event=lambda kind, event_note: self.ui_queue.put(
-                            ("sequence_event", (kind, event_note))))
+                            ("sequence_event", (kind, event_note))),
+                        on_stopped=lambda manifest: self.ui_queue.put(("stopped", manifest)),
+                        on_stop_error=lambda message: self.ui_queue.put(("stop_error", message)))
                 except Exception as exc:
                     self.ui_queue.put(("auto_command_error", (recorder, str(exc))))
                     return
@@ -1245,6 +1253,10 @@ class TrialApp:
                             self.coverage_label.set("中断")
                             messagebox.showerror("航次序列已中止", note, parent=self.root)
                     self.log(note, warning=event_kind in ("abort", "cancel"))
+                    if event_kind in ("complete", "abort"):
+                        self.busy = True
+                        self.stop_button.configure(state="disabled")
+                        self.ros_status.set("航次序列已结束 · 正在自动保存，请等待…")
                 elif kind == "auto_command_started":
                     self._set_command_input_state(False)
                     self._command_output_started(automatic=True)
@@ -1367,8 +1379,13 @@ class TrialApp:
             if key == "bag_size":
                 if self.recorder:
                     files = list(self.recorder.folder.glob("raw_*.bag*"))
-                    size = sum(path.stat().st_size for path in files) / (1024 * 1024)
-                    variable.set("%d / %.1f MiB" % (len(files), size))
+                    sizes = []
+                    for path in files:
+                        try:
+                            sizes.append(path.stat().st_size)
+                        except FileNotFoundError:
+                            continue
+                    variable.set("%d / %.1f MiB" % (len(files), sum(sizes) / (1024 * 1024)))
                 continue
             if key == "driving_mode" and key in latest:
                 variable.set(DRIVING_MODES.get(int(latest[key]), str(int(latest[key]))))

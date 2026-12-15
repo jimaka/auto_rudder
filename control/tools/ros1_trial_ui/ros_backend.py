@@ -483,7 +483,8 @@ class RosRunRecorder:
             raise RecorderError(reason + "；" + outcome) from exc
         return note
 
-    def start_trial_sequence(self, sequence, on_error, on_event):
+    def start_trial_sequence(self, sequence, on_error, on_event,
+                             on_stopped=None, on_stop_error=None):
         note = "航次序列 · " + sequence_summary(sequence)
         started = False
         controller = None
@@ -495,6 +496,16 @@ class RosRunRecorder:
             def handle_event(kind, event_note):
                 self.mark("trial_sequence_" + kind, event_note)
                 on_event(kind, event_note)
+                if kind in ("complete", "abort"):
+                    coverage = "not_assessed" if kind == "complete" else "interrupted"
+                    try:
+                        manifest = self.stop(coverage, event_note)
+                    except Exception as stop_exc:
+                        if on_stop_error:
+                            on_stop_error(str(stop_exc))
+                    else:
+                        if on_stopped:
+                            on_stopped(manifest)
             controller = TrialSequenceController(
                 self.backend.command_publisher, sequence, self.backend.snapshot, handle_event)
             self.backend.sequence_controller = controller

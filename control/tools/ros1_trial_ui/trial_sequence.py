@@ -7,19 +7,26 @@ import threading
 import time
 
 from command_control import normalize_command
-from trial_plan import CORE_TOPICS
+from sequence_catalog import build_extended_stages
+from trial_plan import ACTIONS, CORE_TOPICS
 
 
-SUPPORTED_SEQUENCE_ACTIONS = ("A01", "A02", "A03")
+SUPPORTED_SEQUENCE_ACTIONS = tuple(action for action in ACTIONS if action != "P00")
 
 
 def default_sequence_config():
     return {
         "schema_version": 1,
-        "sequence_version": "A01-A03_DRAFT_V1",
+        "sequence_version": "ALL66_DRAFT_V1",
         "parameter_card_version": "P00_V1",
         "low_throttle": 10,
         "mid_throttle": 35,
+        "high_throttle": 60,
+        "reverse_throttle": 10,
+        "reverse_brake_throttle": 20,
+        "small_angle": 10,
+        "medium_angle": 30,
+        "large_angle": 50,
         "response_time_constant_s": 30.0,
         "baseline_duration_s": 10.0,
         "init_window_s": 30.0,
@@ -29,6 +36,16 @@ def default_sequence_config():
         "recovery_timeout_s": 300.0,
         "feedback_max_age_s": 0.5,
         "throttle_rate_pct_s": 5.0,
+        "angle_rate_deg_s": 30.0,
+        "duration_scale": 1.0,
+        "timeout_floor_s": 0.0,
+        "turn_rate_min_degps": 0.20,
+        "turn_rate_range_degps": 0.50,
+        "lateral_speed_min_mps": 0.05,
+        "lateral_speed_range_mps": 0.05,
+        "signed_speed_min_mps": 0.10,
+        "left_r_sign": 1,
+        "left_v_sign": 1,
         "throttle_tolerance": 2.0,
         "angle_tolerance_deg": 2.0,
         "speed_range_mps": 0.10,
@@ -85,7 +102,7 @@ def _stage(name, command, kind, minimum, window, timeout):
 
 def build_trial_sequence(action_id, config):
     if action_id not in SUPPORTED_SEQUENCE_ACTIONS:
-        raise ValueError("当前仅开放 A01—A03 航次序列：" + action_id)
+        raise ValueError("未知或未开放的航次动作：" + action_id)
     values = default_sequence_config()
     values.update(config)
     for key, value in values.items():
@@ -100,8 +117,10 @@ def build_trial_sequence(action_id, config):
             values[key] = number
     if not str(values["parameter_card_version"]).strip():
         raise ValueError("航次序列必须绑定 parameter_card_version")
-    if values["throttle_rate_pct_s"] <= 0:
-        raise ValueError("throttle_rate_pct_s 必须大于 0")
+    if values["throttle_rate_pct_s"] <= 0 or values["angle_rate_deg_s"] <= 0:
+        raise ValueError("油门和方位角变化率必须大于 0")
+    if values["duration_scale"] <= 0:
+        raise ValueError("duration_scale 必须大于 0")
     low = _dual(values["low_throttle"])
     mid = _dual(values["mid_throttle"])
     zero = _dual(0)
@@ -109,8 +128,10 @@ def build_trial_sequence(action_id, config):
     init = values["init_window_s"]
     steady = values["steady_window_s"]
     recover = values["recover_window_s"]
-    stage_minimum = values[action_id + "_stage_min_s"]
-    stage_timeout = values[action_id + "_stage_timeout_s"]
+    stage_minimum = values[action_id + "_stage_min_s"] if action_id in ("A01", "A02", "A03") else 0
+    stage_timeout = values[action_id + "_stage_timeout_s"] if action_id in ("A01", "A02", "A03") else 0
+    if action_id not in ("A01", "A02", "A03"):
+        return TrialSequence(action_id, build_extended_stages(action_id, values), values)
     active_minimum = max(stage_minimum, 4 * response + steady)
     recovery = _stage("recover", zero, "rest", 0, recover, values["recovery_timeout_s"])
     if action_id == "A01":
@@ -201,10 +222,11 @@ class TrialSequence:
             if abs(sample[side + "_thruster_angle"] - command[side + "_angle"]) \
                     > self.config["angle_tolerance_deg"]:
                 return False
-        if abs(sample["v_mps"]) > self.config["v_abs_max_mps"]:
-            return False
-        if abs(sample["r_radps"]) * 180.0 / math.pi > self.config["r_abs_max_degps"]:
-            return False
+        if self.stage["kind"] in ("rest", "straight"):
+            if abs(sample["v_mps"]) > self.config["v_abs_max_mps"]:
+                return False
+            if abs(sample["r_radps"]) * 180.0 / math.pi > self.config["r_abs_max_degps"]:
+                return False
         if self.stage["kind"] == "rest" \
                 and abs(sample["u_mps"]) > self.config["rest_u_abs_max_mps"]:
             return False
@@ -216,11 +238,35 @@ class TrialSequence:
             self.samples.popleft()
         if not self.samples or now - self.samples[0][0] < window - 1e-9:
             return False
-        samples = [sample for _stamp, sample in self.samples]
+        samples = [sample for stamp, sample in self.samples if stamp >= now - window]
         if not all(self._within_stage(sample) for sample in samples):
             return False
         if self.stage["kind"] == "rest":
             return True
+        kind = self.stage["kind"]
+        if kind == "input":
+            return True
+        if kind == "turn":
+            direction = self.stage.get("direction", 0)
+            if direction == 0:
+                return True
+            expected = direction * self.config["left_r_sign"]
+            rates = [sample["r_radps"] * 180.0 / math.pi for sample in samples]
+            mean = sum(rates) / len(rates)
+            return mean * expected >= self.config["turn_rate_min_degps"] \
+                and max(rates) - min(rates) <= self.config["turn_rate_range_degps"]
+        if kind == "speed":
+            expected = self.stage.get("direction", 0)
+            speeds = [sample["u_mps"] for sample in samples]
+            mean = sum(speeds) / len(speeds)
+            return mean * expected >= self.config["signed_speed_min_mps"] \
+                and max(speeds) - min(speeds) <= self.config["speed_range_mps"]
+        if kind == "lateral":
+            expected = self.stage.get("direction", 0) * self.config["left_v_sign"]
+            speeds = [sample["v_mps"] for sample in samples]
+            mean = sum(speeds) / len(speeds)
+            return mean * expected >= self.config["lateral_speed_min_mps"] \
+                and max(speeds) - min(speeds) <= self.config["lateral_speed_range_mps"]
         speeds = [sample["u_mps"] for sample in samples]
         return max(speeds) - min(speeds) <= self.config["speed_range_mps"]
 
@@ -301,6 +347,8 @@ class TrialSequenceController:
             difference = target_value - origin
             if key.endswith("throttle"):
                 allowed = self.sequence.config["throttle_rate_pct_s"] * elapsed
+            elif key.endswith("angle"):
+                allowed = self.sequence.config["angle_rate_deg_s"] * elapsed
             else:
                 allowed = abs(difference)
             output[key] = int(round(origin + max(-allowed, min(allowed, difference)))) \
