@@ -844,7 +844,7 @@ class TrialApp:
             rows = build_action_flow(action)
             self.flow_status.set("P00 数值未应用：" + str(exc))
         else:
-            self.flow_status.set("低档 0—20%、中档 20—70%、较高档 70—100%；其他留空项保留 P00，预览不会发令。")
+            self.flow_status.set("低档 0—20%、中档 20—50%、较高档 50—70%；其他留空项保留 P00，预览不会发令。")
         self.flow_title.set("%s · %s · 油门与舵角变化流程" % (action, info["split"]))
         self.flow_description.configure(state="normal")
         self.flow_description.delete("1.0", "end")

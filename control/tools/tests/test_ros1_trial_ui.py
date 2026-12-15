@@ -179,15 +179,16 @@ class FlowPreviewTest(unittest.TestCase):
 
     def test_numeric_profile_and_command_ranges_in_preview(self):
         values = {
-            "throttle_low": "20", "throttle_mid": "50", "throttle_high": "80",
+            "throttle_low": "20", "throttle_mid": "50", "throttle_high": "60",
             "throttle_reverse": "15", "angle_small": "10",
             "angle_medium": "30", "angle_large": "60",
         }
         profile = normalize_profile(values)
         self.assertEqual(profile["angle_medium"], 30)
         self.assertIn("低档=0—20%", build_action_flow("A01")[1][1])
-        self.assertIn("中档=20—70%", build_action_flow("A02")[0][1])
-        self.assertIn("较高档=70—100%", build_action_flow("A04")[1][1])
+        self.assertIn("中档=20—50%", build_action_flow("A02")[0][1])
+        self.assertIn("较高档=50—70%", build_action_flow("A04")[1][1])
+        self.assertIn("较高档=60%", build_action_flow("A04", values)[1][1])
         rows = build_action_flow("A03", values)
         self.assertIn("低档=20%", rows[0][1])
         self.assertIn("中档=50%", rows[1][1])
@@ -199,8 +200,8 @@ class FlowPreviewTest(unittest.TestCase):
         self.assertIn("低档=20% → 中档=50%", build_action_flow("C03", values)[0][1])
         self.assertIn("倒航档=15%", build_action_flow("D01", values)[1][1])
         for key, value in (("throttle_low", "-1"), ("throttle_low", "21"),
-                           ("throttle_mid", "19"), ("throttle_mid", "71"),
-                           ("throttle_high", "69"), ("throttle_high", "101"),
+                           ("throttle_mid", "19"), ("throttle_mid", "51"),
+                           ("throttle_high", "49"), ("throttle_high", "71"),
                            ("angle_small", "181"), ("angle_medium", "1.5")):
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                 normalize_profile(dict(values, **{key: value}))

@@ -6,8 +6,8 @@ from trial_plan import ACTIONS
 
 PROFILE_FIELDS = (
     ("throttle_low", "前进低档 %", 0, 20),
-    ("throttle_mid", "前进中档 %", 20, 70),
-    ("throttle_high", "前进较高档 %", 70, 100),
+    ("throttle_mid", "前进中档 %", 20, 50),
+    ("throttle_high", "前进较高档 %", 50, 70),
     ("throttle_reverse", "倒航档 %", 0, 100),
     ("angle_small", "小幅角 °", 0, 180),
     ("angle_medium", "中幅角 °", 0, 180),
@@ -46,8 +46,8 @@ def _throttle_setting(profile, key, label, minimum, maximum):
 
 def _throttle(text, profile):
     low = _throttle_setting(profile, "throttle_low", "低档", 0, 20)
-    mid = _throttle_setting(profile, "throttle_mid", "中档", 20, 70)
-    high = _throttle_setting(profile, "throttle_high", "较高档", 70, 100)
+    mid = _throttle_setting(profile, "throttle_mid", "中档", 20, 50)
+    high = _throttle_setting(profile, "throttle_high", "较高档", 50, 70)
     reverse = _setting(profile, "throttle_reverse", "倒航档", "%")
     if "右机保持" in text or "左机保持" in text:
         return text + "（数值按P00）"

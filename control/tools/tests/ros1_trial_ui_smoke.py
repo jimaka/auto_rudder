@@ -134,6 +134,7 @@ def main(argv=None):
             first_flow = app.flow_tree.item(flow_rows[0], "values")
             assert "低档=0—20%" in first_flow[1]
             assert "左转" in first_flow[2] and "中幅=30°" in first_flow[2]
+            assert "中档 20—50%、较高档 50—70%" in app.flow_status.get()
             assert app.notebook.select() == str(app.flow_tab)
             print("SMOKE: action flow preview and command ranges verified", flush=True)
             if args.images:
