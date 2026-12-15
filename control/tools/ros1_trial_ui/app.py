@@ -106,7 +106,7 @@ class StripChart(ttk.Frame):
 
 
 class TrialApp:
-    def __init__(self, root, backend=None, output_root=None):
+    def __init__(self, root, backend=None, output_root=None, sequence_config_path=None):
         self.root = root
         self.backend = backend or RosBackend()
         self.recorder = None
@@ -125,8 +125,11 @@ class TrialApp:
                                  else Path.home() / "sea_trial_data")
         self._build_variables(default_output)
         try:
-            self.sequence_config = load_sequence_config()
+            self.sequence_config = load_sequence_config(sequence_config_path)
             self.sequence_config_error = ""
+            if sequence_config_path:
+                self.vars["parameter_card_version"].set(
+                    self.sequence_config["parameter_card_version"])
         except ValueError as exc:
             self.sequence_config = None
             self.sequence_config_error = str(exc)
@@ -1421,11 +1424,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", help="default run output root")
     parser.add_argument("--ros-master", help="set ROS_MASTER_URI, e.g. http://127.0.0.1:11311")
+    parser.add_argument("--sequence-config", help="trial sequence JSON; defaults to sequence_params.json")
     args = parser.parse_args(argv)
     if args.ros_master:
         os.environ["ROS_MASTER_URI"] = args.ros_master
     root = tk.Tk()
-    app = TrialApp(root, output_root=args.output)
+    app = TrialApp(root, output_root=args.output, sequence_config_path=args.sequence_config)
     root.mainloop()
     return 0
 

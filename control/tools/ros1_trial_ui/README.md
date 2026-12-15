@@ -20,6 +20,8 @@
 
 **66 动作航次序列：** 先在 `sequence_params.json` 冻结参数卡，再在“控制输出”页勾选“开始采集后执行所选航次序列”。rosbag 就绪后按实际反馈、稳定窗口和超时逐段输出；正常完成后自动归零并保存为未评估，异常按中断保存，下一动作由人工确认启动；详见第 3.6 节。
 
+**66 组模拟数据人工测试：** 运行 `simulate.sh`，工具会启动隔离 ROS Master、20 Hz 模拟话题和真实采集 UI。选择任一动作后，模拟器自动跟随 run 元数据与阶段事件生成反馈；详见第 7.1 节。
+
 > 采集功能只订阅话题并录制 rosbag；试验元数据与事件使用独立话题。“控制输出”页可在用户明确确认后，向 `/control/control_cmd` 持续（10 Hz）或单帧发布 `elane_msgs/ControlCmd`，**默认禁用**。可选的录后联动分为固定当前命令和 66 动作参数化航次序列，两种模式互斥且默认关闭。现场必须具备独立应急停车措施，并按已批准、已标定的试验方案执行。
 
 ## 1. 功能与采集内容
@@ -379,7 +381,7 @@ python3 /tmp/ros1_tests/ros1_trial_ui_smoke.py --all-sequences
 
 本次已在 `ubuntu_2004_x86_64_latest_martin` 容器内完成验证：
 
-- 24 项单元测试全部通过，覆盖 66 项动作及 42/12/12 集合数量、全部动作的有序流程生成、全部序列阶段的命令与超时校验、P00 数值映射、非负油门与 ±180° 方位角边界、编号校验、未知值、消息字段提取、子段与校验值、同步跟随、独立命令、末尾 5 帧零指令、ROS 订阅者计数、录后联动异常收尾、参数文件校验、序列启动失败收尾、完整稳定窗口、速度不稳超时、反馈超龄、人工取消，以及急停帧数、双机角度门限、超时与反馈中断保护。
+- 27 项单元测试全部通过，覆盖 66 项动作及 42/12/12 集合数量、全部动作的有序流程生成、全部序列阶段的命令与超时校验、全 66 组模拟数据的阶段方向与状态机完成性、P00 数值映射、非负油门与 ±180° 方位角边界、编号校验、未知值、消息字段提取、子段与校验值、同步跟随、独立命令、末尾 5 帧零指令、ROS 订阅者计数、录后联动异常收尾、参数文件校验、序列启动失败收尾、完整稳定窗口、速度不稳超时、反馈超龄、人工取消，以及急停帧数、双机角度门限、超时与反馈中断保护。
 - 真实 ROS + UI 全量冒烟测试共完成 72 个 run：4 个基础 run、66 个动作 run、1 个异常自动保存 run 和 1 个运行中急停抢占 run。基础 run 同时录制定位、推进器反馈和控制命令，包含 10 个事件、2 个连续子段；选择 B01 时的流程预览和命令范围检查均通过。
 - 第二次 run 取消并完全停止 `/control/control_cmd`，仍能录制两条核心话题并通过审计；清单不包含该话题，也没有将缺少该话题列为错误或警告。
 - 第三次 run 验证录后自动输出左右 `22% / 6°`；bag 包含目标命令和末尾 5 帧零指令，联动启动/停止事件及审计均通过。
@@ -392,6 +394,28 @@ python3 /tmp/ros1_tests/ros1_trial_ui_smoke.py --all-sequences
 - 实际结果见 [audit_result.json](images/audit_result.json)。该结果证明软件采集链路通过，不证明任何实船试验已完成或合格。
 
 如需重新生成界面截图，可在容器安装 ImageMagick 后给测试脚本增加 `--images /tmp/ros1_images`；不加该参数时截图不是测试依赖。
+
+### 7.1 66 组模拟数据人工测试（独立启动）
+
+在已配置 ROS1 Noetic、`elane_msgs` 和 Tkinter 的环境中运行：
+
+```bash
+cd control/tools/ros1_trial_ui
+./simulate.sh --output /tmp/ros1_trial_sim_runs
+```
+
+脚本会启动隔离 ROS Master、20 Hz 模拟话题和真实 Tk 采集 UI。`simulated_topics.py` 提供 A01—G06 共 66 组数据，直接复用正式动作目录与序列生成器，共覆盖 1590 个阶段。模拟器订阅 `/sea_trial/run_metadata` 和 `/sea_trial/event`，随当前动作与阶段生成 `/localization/fusion_pose`、`/system/chassis_feedback`，同时回读 `/control/control_cmd` 形成界面可见的指令—反馈闭环。
+
+人工测试步骤：
+
+1. 填写记录人，选择需要测试的动作。
+2. 在“控制输出”页勾选“开始采集后执行所选航次序列”，开始采集并确认。
+3. 检查状态卡片、三幅曲线、话题频率、逐段命令和自动保存。
+4. 保存后选择下一动作；重复序号自动增加，每个动作生成独立 run。
+
+测试专用参数位于 `sequence_params_sim.json`，版本为 `P00_SIM_V1`，窗口和变化率适合快速目视检查。启动脚本默认创建独立 ROS Master；连接已有 Master 必须同时显式传入 `--ros-master` 与 `--allow-existing-master`，仅限隔离测试环境。
+
+全部 66 个动作的真实 ROS + Tk 自动回归使用 `control/tools/tests/simulated_topics_ui_smoke.py --all`；不带 `--all` 时测试 A01、B01、D02、E01、F01、G01 六个代表动作。运行前需先启动模拟话题，并设置相同的 `ROS_MASTER_URI` 与 `SIM_UI_OUTPUT`。
 
 ## 8. 常见问题
 
@@ -427,6 +451,9 @@ control/tools/ros1_trial_ui/
 ├── archive.py        # manifest、events.jsonl 与校验值
 ├── audit.py          # bag/核心话题/run_id 审计
 ├── run.sh            # Noetic 与工作空间启动入口
+├── simulate.sh       # 66 组模拟数据与 UI 一键启动
+├── simulated_topics.py # 20 Hz 定位与推进器模拟反馈
+├── sequence_params_sim.json # 人工测试专用短时参数卡
 ├── 测试与使用指南.md # 图文部署、操作与全量测试指南
 └── README.md         # 本说明
 ```

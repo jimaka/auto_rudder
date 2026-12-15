@@ -23,6 +23,7 @@ from trial_plan import (ACTIONS, CORE_TOPICS, default_plan_cell, make_run_id,
                         normalize_topics, normalize_trial)
 from trial_sequence import (SUPPORTED_SEQUENCE_ACTIONS, build_trial_sequence,
                             default_sequence_config, load_sequence_config)
+from simulated_topics import TopicSimulator
 
 
 def trial_config(**updates):
@@ -340,6 +341,84 @@ class TrialSequenceTest(unittest.TestCase):
                             for stage in build_trial_sequence("G01", config).stages))
         self.assertTrue(any(abs(stage["command"]["port_angle"]) == 60
                             for stage in build_trial_sequence("F07", config).stages))
+
+
+class SimulatedTopicsTest(unittest.TestCase):
+    def test_all_action_stages_have_finite_motion_and_expected_directions(self):
+        config = load_sequence_config(Path(__file__).resolve().parents[1] /
+                                      "ros1_trial_ui" / "sequence_params_sim.json")
+        for action_id in SUPPORTED_SEQUENCE_ACTIONS:
+            with self.subTest(action_id=action_id):
+                simulator = TopicSimulator(config)
+                simulator.set_action(action_id)
+                for stage in simulator.stages:
+                    simulator.stage = stage
+                    simulator.command = dict(stage["command"])
+                    u, v, r = simulator.motion()
+                    self.assertTrue(all(math.isfinite(value) for value in (u, v, r)))
+                    direction = stage.get("direction", 0)
+                    if stage["kind"] == "turn" and direction:
+                        self.assertGreater(r * direction * config["left_r_sign"], 0)
+                    if stage["kind"] == "lateral" and direction:
+                        self.assertGreater(v * direction * config["left_v_sign"], 0)
+                    if stage["kind"] == "speed" and direction:
+                        self.assertGreater(u * direction, 0)
+
+    def test_all_66_simulated_actions_complete_the_sequence_state_machine(self):
+        config = load_sequence_config(Path(__file__).resolve().parents[1] /
+                                      "ros1_trial_ui" / "sequence_params_sim.json")
+        completed = []
+        for action_id in SUPPORTED_SEQUENCE_ACTIONS:
+            with self.subTest(action_id=action_id):
+                simulator = TopicSimulator(config)
+                simulator.set_action(action_id)
+                sequence = build_trial_sequence(action_id, config)
+                sequence.start(0.0)
+                simulator.on_event(SimpleNamespace(data=json.dumps({
+                    "event": "trial_sequence_start", "note": action_id})))
+                now = 0.0
+                deadline = sum(stage["timeout_s"] for stage in sequence.stages) + 1.0
+                while sequence.status == "running" and now <= deadline:
+                    simulator.command = sequence.command
+                    u, v, r = simulator.motion()
+                    command = sequence.command
+                    snapshot = {
+                        "latest": {
+                            "u_mps": u, "v_mps": v, "r_radps": r,
+                            "port_thruster_throttle": command["port_throttle"],
+                            "starboard_thruster_throttle": command["starboard_throttle"],
+                            "port_thruster_angle": command["port_angle"],
+                            "starboard_thruster_angle": command["starboard_angle"],
+                        },
+                        "topics": {topic: {"age_s": 0.0} for topic in CORE_TOPICS},
+                    }
+                    transition = sequence.advance(snapshot, now)
+                    if transition is not None:
+                        self.assertNotEqual(transition[0], "abort", transition[2])
+                        simulator.on_event(SimpleNamespace(data=json.dumps({
+                            "event": "trial_sequence_" + transition[0],
+                            "note": transition[2],
+                        })))
+                    now += 0.02
+                self.assertEqual(sequence.status, "completed")
+                completed.append(action_id)
+        self.assertEqual(completed, list(SUPPORTED_SEQUENCE_ACTIONS))
+
+    def test_metadata_and_stage_events_change_simulated_action_and_stage(self):
+        simulator = TopicSimulator(default_sequence_config())
+        metadata = SimpleNamespace(data=json.dumps({"run": {"action_id": "B01"}}))
+        simulator.on_metadata(metadata)
+        self.assertEqual(simulator.action_id, "B01")
+        event = SimpleNamespace(data=json.dumps({
+            "event": "trial_sequence_stage_start",
+            "note": "B01 · turn · 双机 10% / 30°",
+        }))
+        simulator.on_event(event)
+        self.assertEqual(simulator.stage["kind"], "turn")
+        self.assertEqual(simulator.stage["direction"], 1)
+        simulator.on_event(SimpleNamespace(data=json.dumps({
+            "event": "trial_sequence_complete", "note": "done"})))
+        self.assertIsNone(simulator.stage)
 
 
 class EmergencyStopTest(unittest.TestCase):
