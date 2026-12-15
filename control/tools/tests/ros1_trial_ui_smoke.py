@@ -18,7 +18,23 @@ sys.path.insert(0, str(HERE))
 
 from app import TrialApp
 from ros_backend import RecorderError
-from trial_sequence import SUPPORTED_SEQUENCE_ACTIONS
+from trial_sequence import SUPPORTED_SEQUENCE_ACTIONS, build_trial_sequence
+
+
+def verify_throttle_stages(messages, stages, action_id):
+    expected = [(stage["command"]["port_throttle"],
+                 stage["command"]["starboard_throttle"]) for stage in stages]
+    actual = [(message.port_thruster_throttle, message.starboard_thruster_throttle)
+              for message in messages]
+    assert actual, "%s has no control commands" % action_id
+    assert actual[0] == expected[0], (action_id, "initial throttle", actual[0], expected[0])
+    cursor = 0
+    for stage_index, target in enumerate(expected):
+        while cursor < len(actual) and actual[cursor] != target:
+            cursor += 1
+        if cursor == len(actual):
+            raise AssertionError((action_id, "missing throttle stage", stage_index, target))
+    return expected
 
 
 def free_port():
@@ -42,6 +58,8 @@ def main(argv=None):
     parser.add_argument("--images", type=Path, help="directory for actual UI screenshots")
     parser.add_argument("--all-sequences", action="store_true",
                         help="execute all 66 parameterized trial sequences with short simulated windows")
+    parser.add_argument("--sequence-start", default="A01",
+                        help="first action to execute when used with --all-sequences")
     args = parser.parse_args(argv)
     import rosbag
     import rosgraph
@@ -520,6 +538,9 @@ def main(argv=None):
             }
             actions_to_run = list(SUPPORTED_SEQUENCE_ACTIONS) if args.all_sequences \
                 else list(expected_sequences)
+            if args.sequence_start not in actions_to_run:
+                raise ValueError("未知或不在本次范围内的起始动作：" + args.sequence_start)
+            actions_to_run = actions_to_run[actions_to_run.index(args.sequence_start):]
             if args.all_sequences:
                 app.sequence_config.update(duration_scale=0.001,
                                            throttle_rate_pct_s=1000.0,
@@ -572,6 +593,9 @@ def main(argv=None):
                         for topic, message, _stamp in bag.read_messages(topics=["/control/control_cmd"]):
                             bag_commands.append(message)
                 actual = []
+                throttle_stages = verify_throttle_stages(
+                    bag_commands, build_trial_sequence(action_id, app.sequence_config).stages,
+                    action_id)
                 for message in bag_commands:
                     command = (message.port_thruster_throttle, message.port_thruster_angle)
                     if expected is not None:
@@ -602,9 +626,10 @@ def main(argv=None):
                         "trial_sequence_complete"} <= sequence_event_names
                 sequence_reports[action_id] = {
                     "audit": "PASS", "commands": plateaus,
+                    "throttle_stages": throttle_stages,
                     "control_frames": len(bag_commands),
                     "message_counts": sequence_report["message_counts"]}
-                print("SMOKE: %s parameterized sequence, events and final zero frames verified" %
+                print("SMOKE: %s throttle stages, events and final zero frames verified" %
                       action_id, flush=True)
             original_showerror = messagebox.showerror
             messagebox.showerror = lambda *args, **kwargs: print("EXPECTED ABORT:", args, flush=True)
