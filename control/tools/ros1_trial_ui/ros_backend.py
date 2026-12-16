@@ -5,6 +5,7 @@ import json
 import math
 import os
 from pathlib import Path
+import secrets
 import signal
 import subprocess
 import threading
@@ -394,13 +395,19 @@ class RosRunRecorder:
 
     def start(self):
         topics = self.archive.manifest["topics"] + [EVENT_TOPIC, METADATA_TOPIC]
+        node = "sea_trial_record_" + secrets.token_hex(8)
+        namespace = self.backend.rospy.get_namespace()
         log_path = self.folder / "rosbag_record.log"
         self.log_stream = log_path.open("x", encoding="utf-8")
         command = [
             "rosbag", "record", "--lz4", "--split", "--size=4096", "--repeat-latched",
             "--output-prefix=" + str(self.folder / "raw"),
-        ] + topics
+        ] + topics + ["__name:=" + node, "__ns:=" + namespace]
         try:
+            # Noetic stores TCPROS subscriber caller IDs on Publisher.impl.
+            # The bridge and other monitors also subscribe, so connection
+            # counts cannot tell us when rosbag can receive run_start.
+            publishers = (self.backend.event_publisher, self.backend.metadata_publisher)
             self.process = subprocess.Popen(
                 command, cwd=str(self.folder), stdout=self.log_stream,
                 stderr=subprocess.STDOUT, start_new_session=True)
@@ -410,8 +417,7 @@ class RosRunRecorder:
                 if self.process.poll() is not None:
                     raise RecorderError("rosbag 启动失败，详见 " + str(log_path))
                 active = list(self.folder.glob("raw_*.bag.active"))
-                if active and self.backend.event_publisher.get_num_connections() > 0 \
-                        and self.backend.metadata_publisher.get_num_connections() > 0:
+                if active and all(pub.impl.has_connection(namespace + node) for pub in publishers):
                     break
                 time.sleep(0.05)
             else:
@@ -551,8 +557,15 @@ class RosRunRecorder:
         time.sleep(0.25)
         if self.process.poll() is None:
             os.killpg(self.process.pid, signal.SIGINT)
+        deadline = time.monotonic() + 30
         try:
             exit_code = self.process.wait(timeout=30)
+            # On Noetic the rosbag CLI can exit before its recorder child
+            # finishes indexing and renaming the last split. Hash only final files.
+            while exit_code == 0 and any(self.folder.glob("raw_*.bag.active")):
+                if time.monotonic() >= deadline:
+                    raise subprocess.TimeoutExpired("rosbag record", 30)
+                time.sleep(0.05)
         except subprocess.TimeoutExpired:
             self.stopping = False
             self.archive.manifest["status"] = "recording"

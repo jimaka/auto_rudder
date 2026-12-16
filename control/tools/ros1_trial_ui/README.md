@@ -10,6 +10,10 @@
 
 ## 快速操作入口
 
+**ROS1 动画闭环仿真**在仓库根目录执行 `./control/tools/ros1_trial_ui/bridge.sh --docker`。用 Tk 采集台发令，浏览器实时看船位、航迹、指令和反馈，rosbag 保存原始话题。见[第 7.3 节](#73-ros1-动画闭环仿真)。
+
+**离线交互动画**可直接在浏览器打开 [animation/index.html](animation/index.html)。拖动油门和方位角即可操船，也可选择 66 个试航动作演示。全程无需 ROS。见[界面截图](images/08_offline_animation.png)和第 7.2 节。
+
 **只采集数据：** 启动 `run.sh` → 连接 ROS → 填写试验信息并选择话题 → 开始采集 → 标记事件/子段 → 结束并保存 → 执行 `audit.py`。
 
 **发送一帧控制命令：** 进入“控制输出”→ 取得唯一控制权并核对限幅 → 选择同步或独立模式 → 设置左右命令 → 点击“发送一次控制命令”并确认。单帧发送不会自动归零，需要停止时点击“停止并发送零指令”。
@@ -417,6 +421,92 @@ cd control/tools/ros1_trial_ui
 
 全部 66 个动作的真实 ROS + Tk 自动回归使用 `control/tools/tests/simulated_topics_ui_smoke.py --all`；不带 `--all` 时测试 A01、B01、D02、E01、F01、G01 六个代表动作。运行前需先启动模拟话题，并设置相同的 `ROS_MASTER_URI` 与 `SIM_UI_OUTPUT`。
 
+### 7.2 离线交互动画
+
+在本地用浏览器打开 [animation/index.html](animation/index.html)，保留同目录的脚本和样式。页面仅在浏览器内生成模拟数据，不启用 ROS、不发布指令、不写 rosbag。要联调实际采集 UI、动画与 rosbag，请使用第 7.3 节的 `bridge.sh`。
+
+![离线试航动画与双机控制](images/08_offline_animation.png)
+
+1. 页面预先模拟了 26 秒的起航和左转。点击重置可从原点静止起步。拖动左机油门和方位角，关闭“双机同步”后可单独调节右机。数字框为目标值，指针和转速为模拟反馈。
+2. 选择 B03 后点击“演示”，观察直航、左转、回中和恢复。也可以试 D01 倒航、E05 差速或 F03 顺时针回转。演示从当前船态开始，中止或结束后双机目标归零。可暂停、单帧前进 0.05 秒或使用 0.5～10 倍速。拖动画布平移，滚轮缩放，定位键恢复跟随。
+3. 点击“开始采集”，在关注的时刻点“标记”，最后点“停止采集”并导出 CSV。每次最多记录 30 分钟仿真时间。暂停不增加帧数。重置保留最近一次已停止的采集，刷新或关闭页面会丢失内存记录。
+
+| 采集台数据 | 离线动画与 CSV |
+|---|---|
+| `/localization/fusion_pose` | 20 Hz。ENU 位置 `x_m/y_m`、船体速度 `u_mps/v_mps`、`yaw_rad/r_radps`。正东为 0°，逆时针为正。界面将角度和角速度换算成度和度每秒 |
+| `/system/chassis_feedback` | 20 Hz。左右机油门、方位角、转速与定位放在同一行 |
+| `/control/control_cmd` | 可选的 10 Hz 指令，列名带 `cmd_` 前缀，两个指令采样之间留空。取消勾选后省略对应列 |
+| `/sea_trial/run_metadata`、`/sea_trial/event` | 仅保留演示所需的 `run_id/action_id/stage` 和事件。事件单独成行，含仿真时钟 `t_s` 和船位。筛选 `event` 为空的行可得到连续采样 |
+
+原 `simulated_topics.py` 主要根据左机油门和当前阶段生成反馈，便于测试序列判定。动画采用双机推力分解、差速转艏与一阶惯性，便于观察手动操作。动作顺序和目标值来自 `build_trial_sequence` 与 `sequence_params_sim.json`。每阶段展示时长取仿真参数卡最短时长的 12 倍，至少 4 秒，不执行实船的稳定窗口和超时判定。船形、海图、运动响应均为示意，不能用于实船标定或模型训练。
+
+动作目录或仿真参数更改后，在仓库根目录运行第一条命令更新内置数据。第二条命令可将页面和资源打包成一个可单独复制的 HTML 文件。后两条分别验证动作目录同步和浏览器运动、采集逻辑，后者需要 Node.js 18 或更高版本。
+
+```bash
+python3 control/tools/ros1_trial_ui/animation/build_plans.py
+python3 control/tools/ros1_trial_ui/animation/build_plans.py --standalone control/out/ros1_trial_animation.html
+python3 control/tools/tests/test_animation_plans.py
+node --test control/tools/tests/test_trial_animation.js
+```
+
+### 7.3 ROS1 动画闭环仿真
+
+在 Linux 宿主机的仓库根目录运行以下命令。需要 Docker 权限、可访问容器私网 IP，且容器已配置图形显示。启动器使用已有的 `ubuntu_2004_x86_64_latest_martin` 容器，必要时启动它。程序复制到随机临时目录，退出后清理程序并保留模拟采集目录。原有部署目录不变。
+
+```bash
+./control/tools/ros1_trial_ui/bridge.sh --docker
+```
+
+1. 等待带“隔离仿真”标题的 Tk 采集台自动连接。浏览器应显示“ROS1 闭环仿真”和“已连接”。若浏览器未自动打开，复制终端的完整 `BRIDGE_URL`。每次启动地址会变化。
+2. 在“试验信息”填写记录人，选择 B03，保留仿真参数卡 `P00_SIM_V1`。本模式的默认会话为 `SIM_BRIDGE`，只勾选定位、推进器反馈和控制话题，事件与元数据自动记录。在“控制输出”勾选“开始采集后执行所选航次序列”，点击“开始采集”并确认。也可以直接使用手动输出测试双机同步、差速与归零。
+3. 观察航次编号、阶段、指令、实际反馈及转艏角速度。采集中在 Tk 标记事件，浏览器会在航迹上标出位置。B03 经直航、左转、回中和恢复后自动归零并保存。正常完成仅表示序列结束，覆盖状态保留“未评估”。
+4. 在终端打印的模拟采集目录中查看 bag、清单和事件。Docker 默认保存在容器内 `/home/elane/intelligent_shipping_ws/sea_trial_sim_runs/<启动时间>/`，也可用 `--output` 指定容器内绝对路径。结束采集后关闭 Tk 即可退出。关掉网页不会停止采集或仿真。
+
+![B03 左转时的 ROS1 实时反馈与记录状态](images/09_ros_bridge.png)
+
+| 链路 | 闭环模式下的作用 |
+|---|---|
+| `/control/control_cmd` | Tk 按用户操作发布 `elane_msgs/ControlCmd`，连续输出频率 10 Hz。桥接程序读取双机油门和方位角 |
+| `/localization/fusion_pose` | 桥接程序以 20 Hz 发布 `elane_msgs/FusionPoseStamped`，包含 ENU 位置、艏向、船体速度和转艏角速度 |
+| `/system/chassis_feedback` | 以相同时间戳发布 `elane_msgs/ThrusterFeedback`，含目标值、实际油门、角度及转速。采集台依反馈和稳定窗口判定换段 |
+| `/sea_trial/run_metadata`、`/sea_trial/event` | 桥接程序读取航次、子段、阶段及标记，用于网页显示。运动由控制指令和船体状态决定 |
+| HTTP / WebSocket | 浏览器只接收状态帧，可缩放、平移、跟随和查看航迹。网页帧数为桥接程序的累计计数，包内帧数以 `audit.py` 为准 |
+
+仿真始终创建独立的本机 ROS Master，忽略外部 `ROS_MASTER_URI`。指令缺失超过 0.5 秒或格式无效时，模拟双机目标归零，实际反馈按变化率回落。定位或推进器反馈超过 0.5 秒未更新时网页标记失效。网页失联后冻结画面并自动重连。浏览器没有发令接口，控制权保留在 Tk。船体响应采用加速的平面三自由度示意模型，参数未经实船标定，数据仅供软件联调。
+
+默认演示用 `ALL66_BRIDGE_V1`，在仿真配置副本中将时长比例设为 0.05、最短超时设为 5 秒。附加 `--fast` 可使用原 `sequence_params_sim.json`。支持 `--no-browser` 仅打印地址，或 `--no-ui` 由外部测试客户端接入。Docker 模式仅运行隔离仿真，网页监听容器私网，勿将临时链接公开或转发到公网。
+
+**本机运行与只读监视**
+
+已有 ROS1 Noetic 的机器上可省略 `--docker`，需要 `rospy`、`elane_msgs`、`rosbag`、Tk、Autobahn 和 Twisted，目标容器已包含这些依赖。其他工作空间可用 `ROS1_SETUP` 指向其 `devel/setup.bash`。以下命令任选其一。
+
+```bash
+./control/tools/ros1_trial_ui/bridge.sh --output /tmp/ros1_sim_runs
+./control/tools/ros1_trial_ui/bridge.sh --monitor
+```
+
+`--monitor` 使用当前 `ROS_MASTER_URI`，仅订阅上述五个话题，不启动 Tk、船体模型或新 Master，不发布业务话题。网页默认监听 `127.0.0.1`。建议在录包前启动监视，以便收到未锁存的航次事件。使用 Ctrl+C 退出。
+
+**复现端到端测试**
+
+在同一容器或同一 ROS 环境中，先于仓库根目录执行 `./control/tools/ros1_trial_ui/bridge.sh --no-ui --no-browser`，保持运行。另开终端，加载相同 ROS 环境，将第一终端打印的 `ROS_MASTER_URI`、`BRIDGE_URL`、`BRIDGE_CONFIG` 三行赋值复制过来后执行以下命令。测试检查独立仿真身份，再由 Tk 发送控制、启动航次并回读 WebSocket 与 rosbag。
+
+```bash
+export ROS_MASTER_URI BRIDGE_URL BRIDGE_CONFIG ROS_HOSTNAME=127.0.0.1
+unset ROS_IP
+export SIM_UI_OUTPUT="$(mktemp -d)"
+python3 control/tools/tests/ros1_bridge_smoke.py --actions B03 A08 F01 F03 D01
+```
+
+要回归 A01 至 G06 的全部 66 个动作，可以在第一终端为桥接程序加上 `--fast`。第二终端使用新的输出目录，执行如下命令。隐藏 Tk 窗口时仍需要图形显示环境。P00 是参数卡与人工校验入口，单独进行手动测试。
+
+```bash
+export SIM_UI_OUTPUT="$(mktemp -d)"
+python3 control/tools/tests/ros1_bridge_smoke.py --all --hide-window
+```
+
+每个动作都会保存独立的 rosbag、`manifest.json`、`events.jsonl` 和 `quality_report.json`。测试逐项核对阶段顺序、事件、WebSocket 与录包中的指令反馈、船体运动、末尾五帧归零和文件校验值。程序在最后一个 `.bag.active` 完成重命名后才生成录包清单，超时会报错并保留现场。测试通过只说明仿真与采集流程正常。
+
 ## 8. 常见问题
 
 **无法连接 ROS Master**：确认实船节点已运行，`ROS_MASTER_URI` 指向正确地址；独立测试可先启动 `roscore`。不要在实船已有 Master 时再启动第二个。
@@ -454,6 +544,13 @@ control/tools/ros1_trial_ui/
 ├── simulate.sh       # 66 组模拟数据与 UI 一键启动
 ├── simulated_topics.py # 20 Hz 定位与推进器模拟反馈
 ├── sequence_params_sim.json # 人工测试专用短时参数卡
+├── bridge.sh         # ROS1 动画桥接入口
+├── bridge_docker.py  # 宿主机启动容器内隔离仿真
+├── ros1_bridge.py    # ROS 订阅、模拟发布、网页和 WebSocket
+├── bridge_state.py   # 状态帧、消息映射及超时处理
+├── bridge_dynamics.py # 双推进器和船体运动
+├── bridge_ui.py      # 隔离仿真用 Tk 启动与收尾
+├── animation/        # 离线交互动画、ROS1 联动和动作目录生成脚本
 ├── 测试与使用指南.md # 图文部署、操作与全量测试指南
 └── README.md         # 本说明
 ```

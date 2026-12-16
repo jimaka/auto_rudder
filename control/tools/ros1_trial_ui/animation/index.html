@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>试航仿真台 · ROS1 话题采集</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="plans.js"></script>
+  <script defer src="model.js"></script>
+  <script defer src="scene.js"></script>
+  <script defer src="bridge.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="boat" viewBox="0 0 24 24">
+      <path d="M12 2v3M6 11V5h12v6M6 18l-3-6 9-3 9 3-3 6M12 9v7M2 20q2 2 5 0t5 0 5 0 5 0"/>
+    </symbol>
+    <symbol id="help" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 4 2.8q-1 .4-1 2.2m0 3v.1"/>
+    </symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path d="M8.5 5v14m7-14v14" stroke-width="4"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l13-8z" fill="currentColor"/></symbol>
+    <symbol id="stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></symbol>
+    <symbol id="step" viewBox="0 0 24 24"><path d="M4 5v14l11-7zM19 5v14"/></symbol>
+    <symbol id="reset" viewBox="0 0 24 24"><path d="M3 4v6h6M3.5 10A9 9 0 1 1 5 18"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></symbol>
+    <symbol id="minus" viewBox="0 0 24 24"><path d="M4 12h16"/></symbol>
+    <symbol id="center" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></symbol>
+    <symbol id="chart" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+    <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h10m5 0h3"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
+    <symbol id="storage" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></symbol>
+    <symbol id="flag" viewBox="0 0 24 24"><path d="M5 21V4c5-5 9 4 15 0v10c-6 4-10-5-15 0"/></symbol>
+    <symbol id="export" viewBox="0 0 24 24"><path d="M4 15v5h16v-5M7 10l5 5 5-5M12 15V3"/></symbol>
+    <symbol id="up" viewBox="0 0 24 24"><path d="M12 21V3m-6 6 6-6 6 6M4 16h3m10 0h3"/></symbol>
+    <symbol id="record" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="clear" viewBox="0 0 24 24"><path d="M3 14l11-11 7 7-10 10H9zM8 9l7 7m-5 4h11"/></symbol>
+  </svg>
+  <header>
+    <div class="wrap">
+      <div class="logo"><svg><use href="#boat"/></svg></div>
+      <h1>试航仿真台</h1><span class="subtitle">ROS1 话题采集</span>
+      <span class="offline"><i></i><span id="bridgeMode">离线仿真</span></span>
+      <button id="showHelp" class="plain" aria-label="使用说明"><svg><use href="#help"/></svg><span>使用说明</span></button>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="panel viewport">
+      <div class="water">
+        <canvas id="scene" aria-label="双推进器散货船在 ENU 平面上的运动及最近三分钟航迹"></canvas>
+        <div class="hud">
+          <div id="status"><i></i><span id="mode">运行中</span><time id="clock">00:00:00.00</time></div>
+          <div id="position"></div>
+        </div>
+        <div class="zoom">
+          <button id="zoomIn" title="放大" aria-label="放大"><svg><use href="#plus"/></svg></button>
+          <button id="zoomOut" title="缩小" aria-label="缩小"><svg><use href="#minus"/></svg></button>
+          <button id="follow" title="回到船位并恢复缩放" aria-label="回到船位并恢复缩放"><svg><use href="#center"/></svg></button>
+        </div>
+        <div id="stageInfo" hidden></div>
+      </div>
+      <div class="transport">
+        <div class="bridge-only run"><span>航次</span><b id="runId">—</b></div>
+        <button id="toggle" class="primary offline-only" title="暂停（空格）" aria-label="暂停"><svg><use href="#pause"/></svg></button>
+        <button id="next" class="plain offline-only" title="暂停并前进一帧（0.05 秒）" aria-label="前进一帧"><svg><use href="#step"/></svg></button>
+        <button id="resetSim" class="plain offline-only" title="从静止状态重新开始" aria-label="重置仿真"><svg><use href="#reset"/></svg></button>
+        <div class="speeds offline-only" role="group" aria-label="仿真倍速">
+          <button data-rate="0.5">0.5×</button><button data-rate="1" aria-pressed="true">1×</button>
+          <button data-rate="2">2×</button><button data-rate="5">5×</button><button data-rate="10">10×</button>
+        </div>
+        <label class="switch"><input id="trail" type="checkbox" checked>航迹</label>
+        <button id="clearTrack" class="plain" title="清除航迹" aria-label="清除航迹"><svg><use href="#clear"/></svg></button>
+      </div>
+    </section>
+
+    <section class="panel panel-pad controls">
+      <h2><svg><use href="#sliders"/></svg><span class="offline-only">推进器控制</span>
+        <span class="bridge-only">推进器状态</span><small class="bridge-only" id="commandState"></small>
+        <label class="switch offline-only">双机同步<input id="link" type="checkbox" checked></label>
+      </h2>
+      <div id="engines"></div>
+      <template id="engine">
+        <div class="engine">
+          <div class="gauge">
+            <strong><i></i></strong>
+            <canvas width="168" height="168"></canvas>
+            <div><b>0</b> rpm</div>
+          </div>
+          <div class="bridge-only engine-data">
+            <span></span><span>指令</span><span>反馈</span>
+            <span>油门</span><b>—</b><b>—</b>
+            <span>方位角</span><b>—</b><b>—</b>
+          </div>
+          <div class="inputs offline-only">
+            <label>油门<span><input type="number" min="0" max="100"> %</span></label>
+            <input type="range" min="0" max="100">
+            <label>方位角<span><input type="number" min="-180" max="180"> °</span></label>
+            <input type="range" min="-180" max="180">
+          </div>
+        </div>
+      </template>
+      <div class="bridge-only bridge-run">
+        <span>动作</span><b id="actionId">—</b><span>子段</span><b id="segmentId">—</b>
+        <span>阶段</span><b id="stageName">—</b>
+      </div>
+      <div class="shortcuts offline-only">
+        <button id="straight"><svg><use href="#up"/></svg>方位回中</button>
+        <button id="zero"><svg><use href="#stop"/></svg>双机归零</button>
+      </div>
+      <div class="demo offline-only">
+        <select id="action" aria-label="试航动作"></select>
+        <button id="demo" class="soft"><svg><use href="#play"/></svg><span>演示</span></button>
+      </div>
+    </section>
+
+    <section class="panel panel-pad readings">
+      <h2><svg><use href="#chart"/></svg>实时遥测<small>最近 30 秒</small></h2>
+      <div class="series">
+        <div style="--line:#067eaa"><span>纵向速度 u</span><div><b>0.00</b> m/s</div><canvas></canvas></div>
+        <div style="--line:#009784"><span>横向速度 v</span><div><b>0.00</b> m/s</div><canvas></canvas></div>
+        <div style="--line:#7861cb"><span>转艏角速度 r</span><div><b>0.00</b> °/s</div><canvas></canvas></div>
+        <div style="--line:#d47b1c"><span>艏向角 ψ</span><div><b>0.0</b> °</div><canvas></canvas></div>
+      </div>
+    </section>
+
+    <section class="panel panel-pad acquisition">
+      <h2><svg><use href="#storage"/></svg><span class="offline-only">话题采集</span>
+        <span class="bridge-only">桥接帧数</span><small id="recStatus">未采集</small></h2>
+      <div id="topics"></div>
+      <div class="bridge-only last-event"><span>最近事件</span><b id="eventName">—</b></div>
+      <div class="buttons offline-only">
+        <button id="recording" class="primary"><svg><use href="#record"/></svg><span>开始采集</span></button>
+        <button id="mark" disabled><svg><use href="#flag"/></svg>标记</button>
+        <button id="download" disabled title="导出 CSV"><svg><use href="#export"/></svg>导出</button>
+      </div>
+    </section>
+  </main>
+  <div role="status" id="notice" hidden></div>
+  <dialog id="helpDialog">
+    <form method="dialog"><h2>使用说明<button aria-label="关闭" class="plain">×</button></h2></form>
+    <div class="bridge-only">
+      <h3>ROS1 只读视图</h3>
+      <p>动画由桥接程序推送的定位和推进器反馈驱动。请在 Tk 采集台操作船舶和录包。关闭页面不会停止仿真或采集，桥接帧数也不代表写入 rosbag 的条数。</p>
+      <p>指令栏与反馈栏分别显示控制目标和推进器状态。航次、动作、阶段和事件来自采集台，阶段名沿用动作目录的原始名称。断线或反馈无效时画面暂停更新，恢复后重新绘制航迹。</p>
+      <p>图上东为 X 正向，北为 Y 正向。艏向以正东为 0°，逆时针为正。拖动画面平移，滚轮缩放，定位键恢复跟随。船形、水深和浮标仅为示意。</p>
+    </div>
+    <div class="offline-only">
+    <p>这是 ROS1 试航采集台的离线动画。所有数据都在浏览器内生成，不连接 ROS，不发送实船指令。图中水深、船形和浮标仅为示意。</p>
+    <h3>操作船舶</h3>
+    <p>默认展示一段左转航迹。拖动滑块或输入整数，仪表指针和转速显示模拟反馈。关闭双机同步可以单独调节右机。双机归零后船会惯性滑行。重置可从原点静止起步。</p>
+    <p>图上东为 X 正向，北为 Y 正向。艏向以正东为 0°，逆时针为正。拖动画面平移，滚轮缩放，定位键恢复跟随。空格键暂停或继续。</p>
+    <h3>试航动作</h3>
+    <p>选择动作后点“演示”，从当前状态按项目中的仿真参数依次播放各阶段。演示采用简化运动和固定时长，未执行实船的反馈稳定判定。中止或完成会将双机目标归零。</p>
+    <h3>采集与导出</h3>
+    <p>两条反馈必须记录，控制指令可选。采集时可标记当前位置，暂停时采集时钟也会暂停。单次最多记录 30 分钟仿真时间。停止后可导出 CSV，刷新或关闭页面会清空记录。需要 rosbag 时请使用原采集台。</p>
+    </div>
+  </dialog>
+</body>
+</html>
