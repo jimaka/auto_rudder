@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import signal
 import subprocess
 import sys
@@ -23,6 +24,50 @@ from trial_sequence import load_sequence_config
 HERE = Path(__file__).resolve().parent
 SIM_CONFIG = HERE / "sequence_params_sim.json"
 ASSETS = ("index.html", "style.css", "plans.js", "model.js", "scene.js", "bridge.js", "app.js")
+
+
+def check_runtime(args):
+    """Probe imports with the Python selected by setup.bash, before launching anything."""
+    # Importing rospy does not start a node. Keep init_node after start_master.
+    from twisted.internet import reactor
+    from autobahn.twisted.resource import WebSocketResource
+    import rosgraph
+    import rospy
+    from elane_msgs.msg import ControlCmd, FusionPoseStamped, ThrusterFeedback
+    from std_msgs.msg import String
+
+    if args.monitor:
+        return
+    if not shutil.which("roscore"):
+        raise ImportError("找不到 roscore")
+    if not args.no_ui:
+        import tkinter
+        import roslib.message
+        if not shutil.which("rosbag"):
+            raise ImportError("找不到 rosbag")
+
+
+def select_runtime(args):
+    try:
+        check_runtime(args)
+    except (ImportError, OSError) as exc:
+        reason = "本机 ROS1 动画环境不可用（%s）" % exc
+        # Monitor must stay on its selected Master. Paths and bind addresses
+        # belong to the requested host. The Docker child always passes --bind.
+        if args.monitor:
+            raise RuntimeError(reason + "。只读监视需要本机 ROS 环境，请检查 ROS1_SETUP。") from exc
+        if args.bind is not None or args.output is not None:
+            raise RuntimeError(reason + "。指定了本机地址或输出目录，请检查本机依赖。"
+                               "如需容器仿真，使用 bridge.sh --docker 和容器内输出路径。") from exc
+        if not shutil.which("docker"):
+            raise RuntimeError(reason + "，也未找到 Docker。请加载 Noetic 和船舶消息工作空间。") from exc
+        print(reason + "，切换到 Docker 隔离仿真。", file=sys.stderr, flush=True)
+        command = [sys.executable, str(HERE / "bridge_docker.py"), "--port", str(args.port)]
+        for option in ("no_ui", "no_browser", "fast"):
+            if getattr(args, option):
+                command.append("--" + option.replace("_", "-"))
+        # Replace this process so Ctrl+C reaches the Docker launcher's cleanup.
+        os.execv(sys.executable, command)
 
 
 def serve(reactor, state, address, port):
@@ -215,19 +260,21 @@ def run(args, directory):
         subscribers, timer = attach_ros(rospy, state)
         url, broadcast = serve(reactor, state, args.bind, args.port)
 
+        ui_ready = Path(directory) / "ui.ready"
         if not args.monitor and not args.no_ui:
             output = args.output or tempfile.mkdtemp(prefix="trial_bridge_runs_")
             Path(output).mkdir(parents=True, exist_ok=True)
             ui = subprocess.Popen([sys.executable, str(HERE / "bridge_ui.py"),
-                                   str(Path(output).resolve()), str(config_path)],
+                                   str(Path(output).resolve()), str(config_path), str(ui_ready)],
                                   env=ui_environment(directory), start_new_session=True)
             print("模拟采集目录", output, flush=True)
         print("ROS1 只读监视" if args.monitor else "独立 ROS1 闭环仿真", flush=True)
         print("ROS_MASTER_URI=" + uri, flush=True)
         print("BRIDGE_CONFIG=" + str(config_path), flush=True)
-        print("BRIDGE_URL=" + url, flush=True)
+        announced = False
 
         def tick():
+            nonlocal announced
             if ui and ui.poll() is not None:
                 if ui.returncode:
                     failure.append("采集台异常退出，返回码 %s" % ui.returncode)
@@ -237,6 +284,13 @@ def run(args, directory):
                 failure.append("ROS 节点、隔离 Master 或仿真时钟已停止")
                 reactor.stop()
             else:
+                # A failed Tk display or ROS connection used to leave a browser
+                # retrying a URL whose server had already shut down.
+                if not announced and (ui is None or ui_ready.exists()):
+                    announced = True
+                    print("BRIDGE_URL=" + url, flush=True)
+                    if not args.no_browser:
+                        reactor.callInThread(webbrowser.open, url)
                 broadcast()
 
         def failed(reason):
@@ -245,8 +299,6 @@ def run(args, directory):
 
         pulse = task.LoopingCall(tick)
         pulse.start(1.0 / HZ, now=False).addErrback(failed)
-        if not args.no_browser:
-            reactor.callInThread(webbrowser.open, url)
         reactor.run()
         if failure:
             raise RuntimeError(failure[0])
@@ -269,18 +321,20 @@ def run(args, directory):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__,
+        epilog="默认优先本机运行。缺少依赖时自动尝试 Docker 隔离仿真，"
+               "--monitor、--bind、--output 保持本机运行。可用 bridge.sh --docker 强制使用容器。")
     parser.add_argument("--monitor", action="store_true",
                         help="仅订阅当前 ROS_MASTER_URI，不发布反馈，不启动采集台")
     parser.add_argument("--no-ui", action="store_true", help="不启动 Tk 采集台")
     parser.add_argument("--no-browser", action="store_true", help="仅打印动画地址，不自动打开浏览器")
-    parser.add_argument("--bind", default="127.0.0.1", help="动画服务监听的本机 IPv4 地址")
+    parser.add_argument("--bind", help="动画服务监听的本机 IPv4 地址，默认 127.0.0.1")
     parser.add_argument("--port", type=int, default=0, help="动画服务端口，默认随机分配")
     parser.add_argument("--output", help="隔离仿真录包根目录")
     parser.add_argument("--fast", action="store_true", help="沿用原模拟参数卡，加快动作演示")
     args = parser.parse_args(argv)
     try:
-        address = ipaddress.IPv4Address(args.bind)
+        address = ipaddress.IPv4Address(args.bind if args.bind is not None else "127.0.0.1")
         if address.is_unspecified or address.is_multicast:
             raise ValueError("请指定具体监听地址")
     except ValueError as exc:
@@ -290,6 +344,8 @@ def main(argv=None):
     if args.output and (args.monitor or args.no_ui):
         parser.error("--output 只用于随仿真启动的采集台")
     try:
+        select_runtime(args)
+        args.bind = str(address)
         with tempfile.TemporaryDirectory(prefix="bridge_config_") as directory:
             run(args, directory)
     except (RuntimeError, ImportError, OSError) as exc:

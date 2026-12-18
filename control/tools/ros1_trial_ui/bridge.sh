@@ -8,11 +8,11 @@ if [[ "${1:-}" == "--docker" ]]; then
 fi
 ARGS=("$@")
 set --
-if [[ ! -f /opt/ros/noetic/setup.bash ]]; then
-  echo "未找到 ROS1 Noetic。宿主机上可使用 bridge.sh --docker 启动容器内的仿真。" >&2
-  exit 1
+# A mounted setup.bash alone does not mean this Python can run Noetic.
+# The launcher checks the active interpreter before starting a Master.
+if [[ -f /opt/ros/noetic/setup.bash ]]; then
+  source /opt/ros/noetic/setup.bash
 fi
-source /opt/ros/noetic/setup.bash
 if [[ -n "${ROS1_SETUP:-}" ]]; then
   source "$ROS1_SETUP"
 elif [[ -f /home/elane/intelligent_shipping_ws/ship_control/devel/setup.bash ]]; then

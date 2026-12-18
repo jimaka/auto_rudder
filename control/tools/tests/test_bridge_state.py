@@ -90,13 +90,19 @@ class BridgeStateTest(unittest.TestCase):
     def test_each_stream_must_be_fresh_and_complete(self):
         state = self.state
         state.on_pose(self.pose)
-        self.assertFalse(state.snapshot()["valid"])
+        frame = state.snapshot()
+        self.assertFalse(frame["valid"])
+        self.assertTrue(frame["pose_valid"])
+        self.assertFalse(frame["feedback_valid"])
         state.on_feedback(self.feedback)
         self.assertTrue(state.snapshot()["valid"])
         for receive, msg in ((state.on_pose, self.pose), (state.on_feedback, self.feedback)):
             self.clock.return_value += 0.75
             receive(msg)
-            self.assertFalse(state.snapshot()["valid"])
+            frame = state.snapshot()
+            self.assertFalse(frame["valid"])
+            self.assertEqual(frame["pose_valid"], msg is self.pose)
+            self.assertEqual(frame["feedback_valid"], msg is self.feedback)
             state.on_published(self.pose, self.feedback)
             self.assertTrue(state.snapshot()["valid"])
         del self.feedback.starboard_thruster_rpm

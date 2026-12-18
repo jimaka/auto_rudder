@@ -294,8 +294,10 @@ const series = [...document.querySelectorAll(".series>div")];
 function updateTelemetry() {
   for (const [i, key] of ["u", "v", "r", "yaw"].entries()) {
     const cell = series[i];
-    const value = i === 3 ? (sim.yaw / RAD % 360 + 360) % 360 : i === 2 ? sim.r / RAD : sim[key];
-    const digits = i === 3 ? 1 : 2;
+    // Tk shows the signed ROS yaw in degrees, including complete turns.
+    let value = i >= 2 ? sim[key] * 180 / Math.PI : sim[key];
+    if (i === 3 && !bridgeURL) value = (value % 360 + 360) % 360;
+    const digits = bridgeURL ? 3 : i === 3 ? 1 : 2;
     cell.querySelector("b").textContent = (Math.abs(value) < .5 * 10 ** -digits ? 0 : value).toFixed(digits);
     const color = cell.style.getPropertyValue("--line");
     const {ctx, w, h} = prepareCanvas(cell.querySelector("canvas"));
@@ -357,7 +359,7 @@ function frame(now) {
     }
   }
   previous = now;
-  if ((!bridgeURL || sim.status === "live") && (drawnTick !== sim.tick || view.dirty)) {
+  if ((!bridgeURL || sim.poseLive) && (drawnTick !== sim.tick || view.dirty)) {
     view.draw(sim, byId("trail").checked);
     drawnTick = sim.tick;
   }

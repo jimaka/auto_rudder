@@ -17,8 +17,29 @@ HERE = Path(__file__).resolve().parents[1] / "ros1_trial_ui"
 sys.path.insert(0, str(HERE))
 
 from app import TrialApp
+from command_control import CONTROL_TOPIC
 from ros_backend import RecorderError
+from trial_plan import CORE_TOPICS, EVENT_TOPIC
 from trial_sequence import SUPPORTED_SEQUENCE_ACTIONS, build_trial_sequence
+
+
+# A second Subscriber in the Tk process would share the UI's caller ID.
+RECEIVER_NODE = "/sea_trial_test_receiver"
+RECEIVER_CODE = """
+from pathlib import Path
+import sys
+import rospy
+from elane_msgs.msg import ControlCmd
+
+def receive(message):
+    if (message.port_thruster_throttle, message.port_thruster_angle,
+            message.starboard_thruster_throttle, message.starboard_thruster_angle) == (20, 8, 20, 8):
+        Path(sys.argv[1]).touch()
+
+rospy.init_node("sea_trial_test_receiver")
+subscriber = rospy.Subscriber("/control/control_cmd", ControlCmd, receive, queue_size=100)
+rospy.spin()
+"""
 
 
 def verify_throttle_stages(messages, stages, action_id):
@@ -53,6 +74,96 @@ def capture(root, path):
                     "-window", hex(root.winfo_id()), str(path)], check=True)
 
 
+def verify_independent_a01(app, pump_until, rosbag, images):
+    """Reproduce A01 with both link checkboxes off and two saved +2° offsets."""
+    original_config = app.sequence_config
+    original_link = app.command_linked.get()
+    original_tab = app.notebook.select()
+    # Leave several Tk refreshes at each plateau, including before final zero frames.
+    app.sequence_config = dict(original_config, baseline_duration_s=0.6, A01_stage_min_s=2.0,
+                               A01_stage_timeout_s=5.0, recover_window_s=0.7, recovery_timeout_s=3.0)
+    app.vars["action_id"].set("A01")
+    app._action_changed()
+    app.command_linked.set(False)
+    for variable in app.command_vars.values():
+        variable.set("0")
+    app._command_link_changed()
+    app.notebook.select(app.trim)
+    app.trim.draft_linked.set(False)
+    app.trim.draft_angle.set("+2")
+    app.trim.draft_starboard.set("+2")
+    app.trim.draft_enabled.set(True)
+    app.trim.save_button.invoke()
+    app.sequence_on_record.set(True)
+    app._sequence_on_record_changed()
+    assert app.sequence_on_record.get() and not app.command_on_record.get()
+    assert not app.command_linked.get() and not app.trim.linked and app.trim.enabled
+    run_dir = Path(app.vars["output_root"].get()) / app.vars["run_id"].get()
+    app.start_recording()
+
+    def low_visible():
+        controller = app.backend.sequence_controller
+        return (controller is not None and controller.active
+                and controller.sequence.stage["name"] == "low"
+                and all(app.trim.cells[side, field].get() == expected
+                        for side in ("port", "starboard")
+                        for field, expected in (("nominal", "0"), ("target", "2"),
+                                                ("command", "2.00"), ("actual", "2.00"))))
+
+    pump_until(low_visible)
+    assert not app.command_linked.get() and not app.trim.draft_linked.get()
+    assert app.trim.draft_enabled.get() and app.trim.save_button.instate(["disabled"])
+    if images:
+        capture(app.root, images / "12_trim_a01_low.png")
+    pump_until(lambda: app.recorder is None and not app.busy, timeout=40)
+    assert app.backend.sequence_controller.sequence.status == "completed"
+    assert not app.backend.command_publisher.active
+    assert app.trim.enabled and all(app.trim.cells[side, "target"].get() == "0"
+                                    for side in ("port", "starboard"))
+    manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["run"]["action_id"] == "A01" and manifest["status"] == "closed"
+    trim = manifest["run"]["straight_trim"]
+    assert trim["enabled"] and not trim["linked"] and trim["port_deg"] == trim["starboard_deg"] == 2
+    adjusted, = trim["adjusted_stages"]
+    assert (adjusted["index"], adjusted["name"], adjusted["nominal_deg"],
+            adjusted["port_target_deg"], adjusted["starboard_target_deg"]) == (1, "low", 0, 2, 2)
+
+    frames = {CONTROL_TOPIC: [], CORE_TOPICS[1]: []}
+    changes = []
+    for path in sorted(run_dir.glob("raw_*.bag")):
+        with rosbag.Bag(str(path), "r") as bag:
+            for topic, message, _ in bag.read_messages(topics=[*frames, EVENT_TOPIC]):
+                if topic == EVENT_TOPIC:
+                    event = json.loads(message.data)
+                    if event["event"] == "trial_sequence_stage_start":
+                        changes.append(event["ros_time_ns"])
+                else:
+                    frames[topic].append((message.header.stamp.to_nsec(), (
+                        message.port_thruster_throttle, message.port_thruster_angle,
+                        message.starboard_thruster_throttle, message.starboard_thruster_angle)))
+    low_start, recover_start = changes
+    commands = frames[CONTROL_TOPIC]
+    baseline = [v for stamp, v in commands if stamp < low_start]
+    low = [v for stamp, v in commands if low_start <= stamp < recover_start]
+    recover = [v for stamp, v in commands if stamp >= recover_start]
+    zero, target = (0, 0, 0, 0), (10, 2, 10, 2)
+    assert baseline and all(v == zero for v in baseline), baseline
+    assert low.count(target) >= 5 and all(v == target for v in low if 10 in v[::2]), low
+    assert any(v == target for stamp, v in frames[CORE_TOPICS[1]] if low_start <= stamp < recover_start)
+    # The slew back to zero is followed by the recovery hold, then five stop frames.
+    assert zero in recover[:-5] and recover[-5:] == [zero] * 5, recover
+    app.sequence_config = original_config
+    app.sequence_on_record.set(False)
+    app.trim.reset_button.invoke()
+    app.trim.save_button.invoke()
+    app.command_linked.set(original_link)
+    app._command_link_changed()
+    app.notebook.select(original_tab)
+    print("SMOKE: A01 both links off, UI and bag verified 0/0 -> 10/+2 both -> 0/0", flush=True)
+    return {"run_id": manifest["run"]["run_id"], "low_frames": low.count(target),
+            "low_command": target, "final_zero_frames": 5}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--images", type=Path, help="directory for actual UI screenshots")
@@ -71,6 +182,8 @@ def main(argv=None):
     port = free_port()
     os.environ["ROS_MASTER_URI"] = "http://127.0.0.1:%d" % port
     os.environ["ROS_HOSTNAME"] = "127.0.0.1"
+    os.environ.pop("ROS_IP", None)
+    os.environ.pop("ROS_NAMESPACE", None)
     with tempfile.TemporaryDirectory(prefix="ros1_trial_ui_smoke_") as temporary:
         root_dir = Path(temporary)
         master_log = (root_dir / "roscore.log").open("w")
@@ -78,6 +191,7 @@ def main(argv=None):
                                   stderr=subprocess.STDOUT, start_new_session=True)
         app = None
         timer = None
+        receiver = None
         try:
             deadline = time.monotonic() + 15
             while time.monotonic() < deadline:
@@ -201,6 +315,7 @@ def main(argv=None):
             messagebox.showwarning = lambda *args, **kwargs: print("UI warning:", args, flush=True)
             simpledialog.askstring = lambda *args, **kwargs: "M01.02"
             app.connect_ros()
+            app.control_receiver.set(RECEIVER_NODE)
             print("SMOKE: ROS connected", flush=True)
 
             def pump_until(predicate, timeout=20):
@@ -261,7 +376,30 @@ def main(argv=None):
             app.command_vars["port_throttle"].set("20")
             app.command_vars["port_angle"].set("8")
             app._command_link_changed()
+
+            def control_subscribers():
+                nodes = rosgraph.Master("/smoke").getSystemState()[1]
+                return set(dict(nodes).get("/control/control_cmd", []))
+
+            observers = {rospy.get_name(), app.recorder.control_bag_node}
+            pump_until(lambda: observers <= control_subscribers())
+            assert RECEIVER_NODE not in control_subscribers()
+            try:
+                app.send_command_once()
+            except RecorderError as exc:
+                assert "超时" in str(exc) and RECEIVER_NODE in str(exc), str(exc)
+            else:
+                raise AssertionError("UI and rosbag incorrectly satisfied the receiver guard")
+            assert not received_commands, "command sent before the receiver was connected"
+            print("SMOKE: UI and rosbag alone cannot enable control", flush=True)
+
+            # Inherit only the isolated loopback master started above.
+            received_once = root_dir / "receiver_got_single_frame"
+            receiver = subprocess.Popen([sys.executable, "-c", RECEIVER_CODE, str(received_once)])
+            pump_until(lambda: receiver.poll() is not None or RECEIVER_NODE in control_subscribers())
+            assert receiver.poll() is None, "test receiver failed to start"
             app.send_command_once()
+            pump_until(received_once.is_file)
             pump_until(lambda: any(message.port_thruster_throttle == 20
                                    and message.starboard_thruster_throttle == 20
                                    and message.port_thruster_angle == 8
@@ -377,9 +515,47 @@ def main(argv=None):
             linked_commands = []
             linked_subscriber = rospy.Subscriber("/control/control_cmd", ControlCmd,
                                                  linked_commands.append, queue_size=200)
+            # Exercise the exact automatic-sequence failure path. A different
+            # working receiver, UI and rosbag must not cover a missing target.
+            app.control_receiver.set("/missing_chassis")
+            app.sequence_on_record.set(True)
+            app._sequence_on_record_changed()
+            failed_dir = Path(app.vars["output_root"].get()) / app.vars["run_id"].get()
+            errors = []
+            original_showerror = messagebox.showerror
+            messagebox.showerror = lambda title, text, **kw: errors.append(text)
+            try:
+                app.start_recording()
+                pump_until(lambda: bool(errors) and not app.busy, timeout=40)
+                assert len(errors) == 1 and "连续输出未启动" in errors[0], errors
+                assert "/missing_chassis" in errors[0] and "本次 rosbag" in errors[0]
+                assert not linked_commands and app.backend.command_publisher is None
+                assert not app.recorder and not app.backend.sequence_controller
+                manifest = json.loads((failed_dir / "manifest.json").read_text())
+                assert manifest["run"]["control_receiver"] == "/missing_chassis"
+                assert manifest["coverage_status"] == "interrupted"
+                failed_events = [json.loads(line) for line in
+                                 (failed_dir / "events.jsonl").read_text().splitlines()]
+                assert any(e["event"] == "trial_sequence_error" and "/missing_chassis" in e["note"]
+                           for e in failed_events)
+                for path in failed_dir.glob("raw_*.bag"):
+                    with rosbag.Bag(str(path), "r") as bag:
+                        assert bag.get_message_count(topic_filters=["/control/control_cmd"]) == 0
+            finally:
+                messagebox.showerror = original_showerror
+                app.sequence_on_record.set(False)
+                app.control_receiver.set(RECEIVER_NODE)
+            print("SMOKE: missing sequence receiver blocked, no commands, saved interrupted", flush=True)
+            app.notebook.select(app.trim)
+            app.trim.draft_linked.set(False)
+            app.trim.draft_angle.set("+2")
+            app.trim.draft_starboard.set("+3")
+            app.trim.draft_enabled.set(True)
+            app.trim.save_button.invoke()
+            assert app.trim.degrees == (2, 3) and not linked_commands
             app.command_linked.set(True)
             app.command_vars["port_throttle"].set("22")
-            app.command_vars["port_angle"].set("6")
+            app.command_vars["port_angle"].set("3")
             app._command_link_changed()
             app.command_on_record.set(True)
             app._command_on_record_changed()
@@ -391,12 +567,30 @@ def main(argv=None):
             third_run_dir = app.recorder.folder
             third_run_id = app.recorder.archive.manifest["run"]["run_id"]
             assert app.command_output_automatic
+            assert app.trim.save_button.instate(["disabled"])
+            assert app.recorder.archive.manifest["run"]["straight_trim"] == {
+                "enabled": True, "linked": False, "port_deg": 2, "starboard_deg": 3}
+            pump_until(lambda: app.trim.cells["port", "command"].get() == "5.00"
+                       and app.trim.cells["starboard", "command"].get() == "6.00")
+            assert app.trim.cells["port", "nominal"].get() == "3"
+            assert app.trim.cells["starboard", "nominal"].get() == "3"
+            assert app.trim.cells["port", "target"].get() == "5"
+            assert app.trim.cells["starboard", "target"].get() == "6"
             assert "/control/control_cmd" in app.recorder.archive.manifest["topics"]
             pump_until(lambda: any(message.port_thruster_throttle == 22
                                    and message.starboard_thruster_throttle == 22
-                                   and message.port_thruster_angle == 6
+                                   and message.port_thruster_angle == 5
                                    and message.starboard_thruster_angle == 6
                                    for message in linked_commands))
+            app.trim.start_button.invoke()
+            assert app.trim.statistics.active
+            pump_until(lambda: app.trim.statistics.elapsed_s > 0
+                       and app.trim.statistics.heading_delta_deg is not None)
+            app.trim.reset_stats_button.invoke()
+            assert not app.trim.statistics.active and app.trim.statistics.elapsed_s == 0
+            assert app.trim.statistics.heading_delta_deg is None
+            assert app.trim.degrees == (2, 3) and app.backend.command_publisher.active
+            print("SMOKE: independent trim and live statistics reset verified", flush=True)
             print("SMOKE: recording-triggered continuous command verified", flush=True)
             app.stop_recording()
             pump_until(lambda: app.recorder is None and not app.busy, timeout=40)
@@ -426,7 +620,7 @@ def main(argv=None):
             assert len(recorded_commands) >= 6
             assert any(message.port_thruster_throttle == 22
                        and message.starboard_thruster_throttle == 22
-                       and message.port_thruster_angle == 6
+                       and message.port_thruster_angle == 5
                        and message.starboard_thruster_angle == 6
                        for message in recorded_commands)
             for message in recorded_commands[-5:]:
@@ -435,6 +629,12 @@ def main(argv=None):
                 assert message.port_thruster_angle == 0
                 assert message.starboard_thruster_angle == 0
             print("SMOKE: linked command bag, events and final zero frames verified", flush=True)
+            app.trim.reset_button.invoke()
+            app.trim.save_button.invoke()
+            assert not app.trim.enabled
+            app.command_vars["port_angle"].set("6")
+            app._command_link_changed()
+            app.notebook.select(app.trial_tab)
 
             emergency_commands = []
             emergency_subscriber = rospy.Subscriber("/control/control_cmd", ControlCmd,
@@ -541,6 +741,9 @@ def main(argv=None):
             if args.sequence_start not in actions_to_run:
                 raise ValueError("未知或不在本次范围内的起始动作：" + args.sequence_start)
             actions_to_run = actions_to_run[actions_to_run.index(args.sequence_start):]
+            if "A01" in actions_to_run:
+                sequence_reports["A01_independent_trim"] = verify_independent_a01(
+                    app, pump_until, rosbag, args.images)
             if args.all_sequences:
                 app.sequence_config.update(duration_scale=0.001,
                                            throttle_rate_pct_s=1000.0,
@@ -550,6 +753,12 @@ def main(argv=None):
                                            timeout_floor_s=2.0)
             for action_id in actions_to_run:
                 expected = expected_sequences.get(action_id)
+                if action_id == "A02":
+                    app.trim.draft_linked.set(True)
+                    app.trim.draft_angle.set("-4")
+                    app.trim.draft_enabled.set(True)
+                    app.trim.save_button.invoke()
+                    expected = [(0, 0), (35, -4), (0, 0)]
                 app.vars["action_id"].set(action_id)
                 app._action_changed()
                 app.sequence_on_record.set(True)
@@ -578,6 +787,14 @@ def main(argv=None):
                     raise
                 assert not app.backend.command_publisher.active
                 assert not app.recorder
+                if action_id == "A02":
+                    manifest = json.loads((sequence_run_dir / "manifest.json").read_text())
+                    assert manifest["run"]["straight_trim"]["adjusted_stages"] == [
+                        {"index": 1, "name": "mid", "nominal_deg": 0, "target_deg": -4,
+                         "port_target_deg": -4, "starboard_target_deg": -4}]
+                    app.trim.reset_button.invoke()
+                    app.trim.save_button.invoke()
+                    assert not app.trim.enabled
                 if args.images and action_id == "A01":
                     app.notebook.select(app.trial_tab)
                     capture(root, args.images / "07_sequence_saved.png")
@@ -702,6 +919,7 @@ def main(argv=None):
             print(json.dumps({"result": "PASS", "run_id": run_id,
                               "control_modes": ["synchronized", "independent"],
                               "single_frame_verified": True,
+                              "missing_receiver_rejected": True,
                               "conflicting_publisher_rejected": True, "final_zero_frames": 5,
                               "message_counts": report["message_counts"],
                               "event_count": len(events),
@@ -711,7 +929,7 @@ def main(argv=None):
                                   "message_counts": second_report["message_counts"]},
                               "record_linked_command_run": {
                                   "run_id": third_run_id, "audit": "PASS",
-                                  "command": [22, 6, 22, 6], "final_zero_frames": 5,
+                                  "command": [22, 5, 22, 6], "final_zero_frames": 5,
                                   "message_counts": third_report["message_counts"]},
                               "active_emergency_run": {
                                   "run_id": fourth_run_id, "audit": "PASS",
@@ -727,6 +945,13 @@ def main(argv=None):
             traceback.print_exc()
             raise
         finally:
+            if receiver is not None and receiver.poll() is None:
+                receiver.send_signal(signal.SIGINT)
+                try:
+                    receiver.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    receiver.kill()
+                    receiver.wait(timeout=5)
             if app is not None:
                 if app.recorder is not None:
                     try:

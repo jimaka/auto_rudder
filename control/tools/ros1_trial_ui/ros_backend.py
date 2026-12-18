@@ -12,14 +12,18 @@ import threading
 import time
 
 from archive import RunArchive, host_time_ns, utc_now
-from command_control import CONTROL_TOPIC, CommandPublisher
-from emergency_stop import EmergencyStopController
+from command_control import CONTROL_TOPIC, ZERO_COMMAND, CommandPublisher
+from emergency_stop import EmergencyStopController, emergency_command
 from trial_plan import CORE_TOPICS, EVENT_TOPIC, METADATA_TOPIC
 from trial_sequence import TrialSequenceController, sequence_summary
 
 
 class RecorderError(RuntimeError):
     pass
+
+
+def _node_list(nodes):
+    return "、".join(sorted(nodes)) or "无"
 
 
 def _finite(value):
@@ -84,6 +88,7 @@ class RosBackend:
         self._lock = threading.Lock()
         self.recorder = None
         self.command_publisher = None
+        self.control_receiver = ""
         self.emergency_controller = None
         self.sequence_controller = None
 
@@ -129,6 +134,9 @@ class RosBackend:
             self.last_history_stamp = None
         for topic in topics:
             message_type = published.get(topic)
+            if topic == CONTROL_TOPIC and not message_type:
+                # The UI may be the first publisher, after monitoring starts.
+                message_type = "elane_msgs/ControlCmd"
             if not message_type:
                 continue
             message_class = self.roslib_message.get_message_class(message_type)
@@ -148,21 +156,25 @@ class RosBackend:
             stat["count"] += 1
             stat["stamps"].append(received)
             stat["last_received"] = received
-            stat["header_time_ns"] = values.get("header_time_ns")
-            if topic == CORE_TOPICS[0]:
-                self.latest.update({key: value for key, value in values.items() if key != "header_time_ns"})
-                if self.last_history_stamp is None or received - self.last_history_stamp >= 0.05:
-                    self.history.append((received, dict(self.latest)))
-                    self.last_history_stamp = received
-            elif topic == CORE_TOPICS[1]:
-                self.latest.update({key: value for key, value in values.items() if key != "header_time_ns"})
-            elif topic == CONTROL_TOPIC:
-                self.latest.update({"cmd_" + key: value for key, value in values.items()
-                                    if key != "header_time_ns"})
+            stat["header_time_ns"] = values.pop("header_time_ns", None)
+            if topic == CONTROL_TOPIC:
+                stat["type"] = getattr(message, "_type", "elane_msgs/ControlCmd")
+                values = {"cmd_" + key: value for key, value in values.items()}
+            elif topic not in CORE_TOPICS:
+                return
+            # A fresh packet must not make absent or non-finite old fields fresh.
+            for key in stat.get("fields", ()):
+                self.latest.pop(key, None)
+            stat["fields"] = tuple(values)
+            self.latest.update(values)
+            if topic == CORE_TOPICS[0] and (self.last_history_stamp is None
+                                            or received - self.last_history_stamp >= 0.05):
+                self.history.append((received, dict(self.latest)))
+                self.last_history_stamp = received
 
     def snapshot(self):
-        now = time.monotonic()
         with self._lock:
+            now = time.monotonic()
             topics = {}
             for topic, stat in self.stats.items():
                 stamps = [stamp for stamp in stat["stamps"] if now - stamp <= 10.0]
@@ -171,6 +183,7 @@ class RosBackend:
                 topics[topic] = {
                     "type": stat["type"], "count": stat["count"],
                     "hz": len(stamps) / window if len(stamps) > 1 else 0.0,
+                    "received_monotonic_s": stat["last_received"],
                     "age_s": now - stat["last_received"] if stat["last_received"] is not None else None,
                 }
             return {"topics": topics, "latest": dict(self.latest), "history": list(self.history)}
@@ -214,16 +227,99 @@ class RosBackend:
         except Exception as exc:
             raise RecorderError("无法核对 /control/control_cmd 的现有发布节点：" + str(exc))
 
-    def control_subscriber_count(self):
+    def _control_subscribers(self):
         if self.rospy is None:
             raise RecorderError("尚未连接 ROS")
         try:
             master = self.rosgraph.Master(self.rospy.get_name())
-            subscribers = master.getSystemState()[1]
-            return len({node for topic, nodes in subscribers if topic == CONTROL_TOPIC
-                        for node in nodes})
+            publishers, subscribers, _ = master.getSystemState()
+            nodes = {node for topic, names in subscribers if topic == CONTROL_TOPIC
+                     for node in names}
+            # The same bridge can run as a passive monitor or as our simulator.
+            feedback_sources = {node for topic, names in publishers if topic == CORE_TOPICS[1]
+                                for node in names}
+            observers = {self.rospy.get_name()}
+            for node in nodes:
+                name = node.rsplit("/", 1)[-1]
+                if (name.startswith(("rostopic_", "sea_trial_record_", "sea_trial_data_ui_"))
+                        or name == "data_collection_node"
+                        or (name.startswith("sea_trial_animation_bridge_")
+                            and node not in feedback_sources)):
+                    observers.add(node)
+            return nodes, nodes - observers
         except Exception as exc:
             raise RecorderError("无法核对 /control/control_cmd 的现有订阅节点：" + str(exc))
+
+    def control_subscriber_count(self):
+        return len(self._control_subscribers()[0])
+
+    def control_diagnostics(self):
+        """Read-only. Do not advertise a publisher or change subscriptions."""
+        nodes, candidates = self._control_subscribers()
+        command = self.command_publisher
+        publisher = command.publisher if command else None
+        lines = [CONTROL_TOPIC, "已登记订阅  " + _node_list(nodes),
+                 "待核对的接收节点  " + _node_list(candidates),
+                 "指定接收节点  " + (self.control_receiver or "未指定")]
+        if self.control_receiver and self.control_receiver not in nodes:
+            lines.append("指定节点未登记，请核对节点全名和接收程序。")
+        elif self.control_receiver and self.control_receiver not in candidates:
+            lines.append("请勿选择回读、录包或监视节点。")
+        elif not candidates:
+            lines.append("未发现独立控制接收节点。")
+        if publisher is None:
+            lines.append("本界面未建立发布端，当前只能核对登记信息。")
+        else:
+            connected = {n for n in nodes if publisher.impl.has_connection(n)}
+            lines.extend(["本机已连接  " + _node_list(connected),
+                          "登记但未连接  " + _node_list(nodes - connected)])
+        lines.append("请按船端配置核实接收节点。连接状态不能证明推进器已执行命令。")
+        return "\n".join(lines)
+
+    def _wait_for_control(self, publisher, failure_message):
+        """Check TCPROS caller IDs. An unrelated connection cannot replace a missing peer."""
+        receiver = self.control_receiver
+        bag = self.recorder.control_bag_node if self.recorder else None
+        nodes, candidates = self._control_subscribers()
+        if receiver and not receiver.startswith("/"):
+            raise RecorderError("控制接收节点请填写以 / 开头的完整节点名")
+        # Allow more startup time in the recording worker, not in Tk callbacks.
+        timeout = 5.0 if bag and threading.current_thread() is not threading.main_thread() else 2.0
+        start = time.monotonic()
+        next_refresh = start + 0.5
+        while True:
+            if receiver and receiver in nodes and receiver not in candidates:
+                raise RecorderError("指定节点是回读、录包或监视节点，不能用于控制接收校验  " + receiver)
+            required = {receiver} if receiver else candidates
+            connected = {node for node in nodes if publisher.impl.has_connection(node)}
+            bag_ready = not bag or publisher.impl.has_connection(bag)
+            if required and required <= connected and bag_ready:
+                return
+            now = time.monotonic()
+            if now >= start + timeout:
+                break
+            # A late receiver may register after advertising the topic. Never
+            # drop a previously required receiver just because it disappears.
+            if now >= next_refresh and (not required or required - nodes):
+                nodes, registered = self._control_subscribers()
+                candidates |= registered
+                next_refresh = now + 0.5
+            time.sleep(0.05)
+        missing = required - connected
+        lines = ["等待控制话题订阅者连接超时，" + failure_message,
+                 "%s  ·  %.0f 秒" % (CONTROL_TOPIC, timeout),
+                 "已登记  " + _node_list(nodes), "已连接  " + _node_list(connected)]
+        if not required:
+            lines.append("未发现独立控制接收节点，请核对船端程序和话题名。")
+        elif missing:
+            lines.append("缺少必要连接  " + _node_list(missing))
+            if missing - nodes:
+                lines.append("未登记  " + _node_list(missing - nodes))
+            if missing & nodes:
+                lines.append("已登记但未连接，请核对节点可达性和 ControlCmd 消息版本。")
+        if bag:
+            lines.append("本次 rosbag  %s  %s" % (bag, "已连接" if bag_ready else "未连接"))
+        raise RecorderError("\n".join(lines))
 
     def _require_no_emergency(self):
         if self.emergency_controller and self.emergency_controller.active:
@@ -259,14 +355,15 @@ class RosBackend:
         if message_class is None:
             raise RecorderError("未找到 elane_msgs/ControlCmd，请 source ship_control 工作空间")
         if self.command_publisher is None:
-            self.command_publisher = CommandPublisher(self.rospy, message_class, on_error=on_error)
+            self.command_publisher = CommandPublisher(
+                self.rospy, message_class, subscriber_check=self._wait_for_control)
         self.command_publisher.on_error = on_error
-        required_subscribers = max(1, self.control_subscriber_count()) if wait_for_subscribers else 1
         try:
             self.command_publisher.start(
-                command, wait_for_subscribers=wait_for_subscribers,
-                required_subscribers=required_subscribers)
+                command, wait_for_subscribers=wait_for_subscribers or bool(self.control_receiver))
         except Exception as exc:
+            if self.command_publisher.publisher is None:
+                self.command_publisher = None
             raise RecorderError(str(exc))
 
     def send_command_once(self, command):
@@ -285,10 +382,13 @@ class RosBackend:
         if message_class is None:
             raise RecorderError("未找到 elane_msgs/ControlCmd，请 source ship_control 工作空间")
         if self.command_publisher is None:
-            self.command_publisher = CommandPublisher(self.rospy, message_class)
+            self.command_publisher = CommandPublisher(
+                self.rospy, message_class, subscriber_check=self._wait_for_control)
         try:
             self.command_publisher.publish_once(command)
         except Exception as exc:
+            if self.command_publisher.publisher is None:
+                self.command_publisher = None
             raise RecorderError(str(exc))
 
     def update_command(self, command):
@@ -314,6 +414,9 @@ class RosBackend:
         try:
             self._stop_sequence("主动急停接管航次序列")
             if self.command_publisher and self.command_publisher.active:
+                # The sequence may have ramped or changed stage during confirmation.
+                current = self.command_publisher.command
+                command = emergency_command(0, current["port_angle"], current["starboard_angle"])
                 self.command_publisher.on_error = on_error
                 self.command_publisher.update(command)
             else:
@@ -323,6 +426,7 @@ class RosBackend:
             controller = EmergencyStopController(self.command_publisher, self.snapshot, on_event)
             self.emergency_controller = controller
             controller.start()
+            return command
         except Exception as exc:
             self.emergency_controller = None
             if started and self.command_publisher:
@@ -363,6 +467,7 @@ class RosRunRecorder:
         self.process = None
         self.log_stream = None
         self.stopping = False
+        self.control_bag_node = None
 
     @property
     def folder(self):
@@ -397,6 +502,8 @@ class RosRunRecorder:
         topics = self.archive.manifest["topics"] + [EVENT_TOPIC, METADATA_TOPIC]
         node = "sea_trial_record_" + secrets.token_hex(8)
         namespace = self.backend.rospy.get_namespace()
+        if CONTROL_TOPIC in topics:
+            self.control_bag_node = namespace + node
         log_path = self.folder / "rosbag_record.log"
         self.log_stream = log_path.open("x", encoding="utf-8")
         command = [
@@ -494,9 +601,19 @@ class RosRunRecorder:
         note = "航次序列 · " + sequence_summary(sequence)
         started = False
         controller = None
+        self.archive.manifest["trial_sequence"] = {
+            "action_id": sequence.action_id,
+            "sequence_version": sequence.sequence_version,
+            "parameter_card_version": sequence.parameter_card_version,
+            "transition_mode": sequence.transition_mode,
+            "motion_feedback_used_for_transition": sequence.transition_mode == "motion_feedback",
+        }
         try:
+            # Start a trimmed first leg from zero so the controller also
+            # observes the configured slew rates on its way to that target.
+            initial = ZERO_COMMAND if "nominal_command" in sequence.stage else sequence.command
             self.backend.start_command(
-                sequence.command, on_error=on_error, wait_for_subscribers=True)
+                initial, on_error=on_error, wait_for_subscribers=True)
             started = True
             self.mark("trial_sequence_start", note)
             def handle_event(kind, event_note):

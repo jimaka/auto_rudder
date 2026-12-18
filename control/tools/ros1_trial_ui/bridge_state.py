@@ -164,11 +164,14 @@ class BridgeState:
         with self.lock:
             now = self.clock()
             x, y, yaw, u, v, r = self.pose
+            pose_valid = self._fresh("pose", now)
+            feedback_valid = self._fresh("feedback", now)
             return dict(
                 type="state", mode=self.mode, master_uri=self.master_uri, session=self.session,
                 tick=self._tick(now), x=x, y=y, yaw=yaw, u=u, v=v, r=r, command=self.command,
                 feedback=self.feedback, rpm=self.rpm, counts=dict(self.counts),
-                valid=self._fresh("pose", now) and self._fresh("feedback", now),
+                pose_valid=pose_valid, feedback_valid=feedback_valid,
+                valid=pose_valid and feedback_valid,
                 command_stale=not self._fresh("command", now),
                 run_id=self.run_id, action_id=self.action_id, segment_id=self.segment_id,
                 stage=self.stage, event=self.event, recording=self.recording,

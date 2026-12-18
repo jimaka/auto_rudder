@@ -2,6 +2,7 @@
   "schema_version": 1,
   "sequence_version": "ALL66_DRAFT_V1",
   "parameter_card_version": "P00_V1",
+  "transition_mode": "motion_feedback",
   "low_throttle": 10,
   "mid_throttle": 35,
   "high_throttle": 60,

@@ -1,0 +1,12 @@
+{
+  "schema_version": 2,
+  "profiles": {
+    "1800DWT_BULKER_01": {
+      "P00_V1": {
+        "port_deg": 4,
+        "starboard_deg": 4,
+        "linked": true
+      }
+    }
+  }
+}

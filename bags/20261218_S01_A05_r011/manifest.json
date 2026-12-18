@@ -1,0 +1,169 @@
+{
+  "schema_version": 1,
+  "status": "closed",
+  "source_document": "1800吨散货船_航行数据采集动作表_建模补全版_V2.1",
+  "created_utc": "2026-12-18T03:01:41.771151+00:00",
+  "created_host_time_ns": 1797562901771189231,
+  "training_readiness": "not_assessed",
+  "timebase": {
+    "event_host_time_ns": "operator host Unix time",
+    "event_ros_time_ns": "ROS time; may be simulated and must be checked",
+    "bag_message_time": "rosbag receive time; original message headers remain unchanged",
+    "clock_sync_status": "not_verified_by_this_tool"
+  },
+  "run": {
+    "vessel_id": "1800DWT_BULKER_01",
+    "action_id": "A05",
+    "split": "val",
+    "day_id": "20261218",
+    "session_id": "S01",
+    "repeat": "11",
+    "run_id": "20261218_S01_A05_r011",
+    "plan_cell_id": "M01.01",
+    "parameter_card_version": "P00_V1",
+    "load_id": "LOAD_01",
+    "environment_id": "ENV_01",
+    "operator": "martin",
+    "reviewer": "",
+    "control_mode": "UNKNOWN",
+    "initial_speed_reference": "UNKNOWN",
+    "displacement_kg": null,
+    "draft_forward_m": null,
+    "draft_aft_m": null,
+    "cargo_ballast": "",
+    "water_depth_m": null,
+    "wind_speed_mps": null,
+    "wind_direction_deg": null,
+    "current_speed_mps": null,
+    "current_direction_deg": null,
+    "wave_condition": "",
+    "location": "",
+    "clock_sync_evidence": "",
+    "notes": "",
+    "output_root": "/opt/elane/bags",
+    "straight_trim": {
+      "enabled": true,
+      "linked": true,
+      "port_deg": 3,
+      "starboard_deg": 3,
+      "angle_deg": 3,
+      "adjusted_stages": [
+        {
+          "index": 0,
+          "name": "low",
+          "nominal_deg": 0,
+          "port_target_deg": 3,
+          "starboard_target_deg": 3,
+          "target_deg": 3
+        },
+        {
+          "index": 1,
+          "name": "mid",
+          "nominal_deg": 0,
+          "port_target_deg": 3,
+          "starboard_target_deg": 3,
+          "target_deg": 3
+        },
+        {
+          "index": 2,
+          "name": "high",
+          "nominal_deg": 0,
+          "port_target_deg": 3,
+          "starboard_target_deg": 3,
+          "target_deg": 3
+        },
+        {
+          "index": 3,
+          "name": "mid_return",
+          "nominal_deg": 0,
+          "port_target_deg": 3,
+          "starboard_target_deg": 3,
+          "target_deg": 3
+        },
+        {
+          "index": 4,
+          "name": "low_return",
+          "nominal_deg": 0,
+          "port_target_deg": 3,
+          "starboard_target_deg": 3,
+          "target_deg": 3
+        }
+      ]
+    },
+    "control_receiver": "",
+    "action_description": "低档→中档→较高档→中档→低档",
+    "segment_id": "seg001"
+  },
+  "topics": [
+    "/localization/fusion_pose",
+    "/system/chassis_feedback",
+    "/control/control_cmd"
+  ],
+  "topic_types_at_start": {
+    "/localization/fusion_pose": "elane_msgs/FusionPoseStamped",
+    "/system/chassis_feedback": "elane_msgs/ThrusterFeedback",
+    "/control/control_cmd": "elane_msgs/ControlCmd"
+  },
+  "segments": [
+    {
+      "segment_id": "seg001",
+      "plan_cell_id": "M01.01",
+      "started_host_time_ns": 1797562902646603710,
+      "started_ros_time_ns": 1797562902646557807,
+      "ended_host_time_ns": 1797562967779238503,
+      "ended_ros_time_ns": 1797562967779194831
+    }
+  ],
+  "event_count": 5,
+  "bag_files": [
+    {
+      "file": "raw_2026-12-18-11-01-42_0.bag",
+      "bytes": 2943658,
+      "sha256": "491b7ba5e5859506a8e85d6fade362c791accff631bd87fe32c574bb0209394f"
+    }
+  ],
+  "source_sha256": {
+    "app.py": "7914ca61b96d453872b215b6d56c06ee36dfc5ef13f635da28806ae29d16b65d",
+    "simulated_topics.py": "95ea66c09738a3f73e8bd6f352455c55a92845412a330ea6cf8bd83b47824777",
+    "command_control.py": "f4427c56eac7985887afa62c1177dffbe0be382f27516b36fb7e7a564cddc0e5",
+    "straight_trim.py": "e3822f4a0a6ecaef09b0e3d9067f8878f473477933ca13c57d1ce9aca71d3e45",
+    "trim_statistics.py": "d0083c82274a34407490bc1bda0f1d39f2c4caedbeb0d887b56ebc60b0137689",
+    "trial_sequence.py": "aab24ed446c3ff36bb77065ac5fd5d6f72dd19fd2f2f731ad5473ef86b21f212",
+    "bridge_state.py": "203fa88a4b228f8f096512bdab2b0e60d94ad9895b751ad88f8f016b9b45c16e",
+    "trial_plan.py": "b4eadf0ff3cdb4fee2fba00a8bf56a985283a693acc02aa9fb9bde52281d0755",
+    "ros1_bridge.py": "e5aef027326569d3666ebf18b15f1800ad0549863ccc48167d15c228dd76ea90",
+    "bridge_ui.py": "96348fcfa8d1f5338add02a3e88ae3bcbda727c59864536ffc9e7c1705f5063a",
+    "archive.py": "79bb9b599d639d2144f908f14484e39b81c2ef3472dcc465daee949891f74799",
+    "bridge_docker.py": "1de99dc3467e310504b32923bcd953ec4d03360588b25ccc5d11fb855b407b1c",
+    "bridge_dynamics.py": "b8d688f93653968b7439d1193cfe7c0bb509b560a7afca8e3b9b393f0e31cd74",
+    "ros_backend.py": "4567128b4a55dd659b3bbefb72c897af8bfeb39486729186d140aa580b44dc6b",
+    "audit.py": "a529adfda09b4de71511ce8cdb365f2db1227db5120d725ccede1902e6f8f8e3",
+    "sequence_catalog.py": "ff837cde3d1de57b7e3fe2cba220e73cbfa921f81a2d9cc612642f03fbd475bd",
+    "flow_preview.py": "385d6d1dae57450e3ddee8b64b787b9d8e62ccd85171f67723aaae9e6c54f868",
+    "emergency_stop.py": "f21f5487c2f96644697f1c4763b94aa19ebbd867f8c7c05066ed5a6012e1731c",
+    "trim_panel.py": "91e73bbe38028d0d20fcf982a9d0dd64a3fd41aaeaaaa148b3dae0042f8e08d9",
+    "sequence_params_sim.json": "907e09fa028edefac227561307b707e6cbb475a28db3d467f4dd13a2e8fc7c8d",
+    "sequence_params.json": "7f55ac2c5adbae2223b37930edaa6872cdcbba184c993d1234f39f209d32e11e"
+  },
+  "quality_flags": [
+    "coverage_not_assessed"
+  ],
+  "started_utc": "2026-12-18T03:01:42.646616+00:00",
+  "started_host_time_ns": 1797562902646649310,
+  "started_ros_time_ns": 1797562902646557807,
+  "trial_sequence": {
+    "action_id": "A05",
+    "sequence_version": "ALL66_DRAFT_V1",
+    "parameter_card_version": "P00_V1",
+    "transition_mode": "actuator_time",
+    "motion_feedback_used_for_transition": false
+  },
+  "coverage_status": "not_assessed",
+  "final_note": "",
+  "ended_utc": "2026-12-18T03:02:47.779248+00:00",
+  "ended_host_time_ns": 1797562967779276616,
+  "ended_ros_time_ns": 1797562967779194831,
+  "recorder_exit_code": 0,
+  "duration_host_s": 65.132627626,
+  "active_files_after_close": []
+}

@@ -1,0 +1,6 @@
+[0m[INFO] [1797579191.608357432]: Subscribing to /control/control_cmd[0m
+[0m[INFO] [1797579191.613943583]: Subscribing to /localization/fusion_pose[0m
+[0m[INFO] [1797579191.618645834]: Subscribing to /sea_trial/event[0m
+[0m[INFO] [1797579191.624294225]: Subscribing to /sea_trial/run_metadata[0m
+[0m[INFO] [1797579191.629475610]: Subscribing to /system/chassis_feedback[0m
+[0m[INFO] [1797579191.637121849]: Recording to '/opt/elane/bags/20261218_S01_B05_r030/raw_2026-12-18-15-33-11_0.bag'.[0m

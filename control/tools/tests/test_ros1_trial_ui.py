@@ -8,7 +8,7 @@ import tempfile
 import time
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parents[1] / "ros1_trial_ui"
 sys.path.insert(0, str(HERE))
@@ -21,8 +21,8 @@ from flow_preview import build_action_flow, normalize_profile
 from ros_backend import RecorderError, RosBackend, RosRunRecorder, extract_telemetry
 from trial_plan import (ACTIONS, CORE_TOPICS, default_plan_cell, make_run_id,
                         normalize_topics, normalize_trial)
-from trial_sequence import (SUPPORTED_SEQUENCE_ACTIONS, build_trial_sequence,
-                            default_sequence_config, load_sequence_config)
+from trial_sequence import (SUPPORTED_SEQUENCE_ACTIONS, TrialSequenceController, build_trial_sequence,
+                            default_sequence_config, load_sequence_config, sequence_summary)
 from simulated_topics import TopicSimulator
 
 
@@ -223,12 +223,12 @@ class TrialSequenceTest(unittest.TestCase):
         return config
 
     @staticmethod
-    def _snapshot(throttle, u=0.0, age=0.0):
+    def _snapshot(throttle, u=0.0, age=0.0, angle=0.0):
         return {
             "latest": {
                 "u_mps": u, "v_mps": 0.0, "r_radps": 0.0,
                 "port_thruster_throttle": throttle, "starboard_thruster_throttle": throttle,
-                "port_thruster_angle": 0.0, "starboard_thruster_angle": 0.0,
+                "port_thruster_angle": angle, "starboard_thruster_angle": angle,
             },
             "topics": {
                 "/localization/fusion_pose": {"age_s": age},
@@ -289,6 +289,145 @@ class TrialSequenceTest(unittest.TestCase):
         self.assertEqual(kind, "abort")
         self.assertEqual(command["port_throttle"], 0)
         self.assertIn("反馈", note)
+
+    def test_equivalent_reverse_angles_satisfy_actuator_gate(self):
+        sequence = build_trial_sequence("D01", self._config())
+        sequence.start(0.0)
+        snapshot = self._snapshot(0, angle=-180.0)
+        self.assertIsNone(sequence.advance(snapshot, 0.0))
+        kind, _command, _note = sequence.advance(snapshot, 0.21)
+        self.assertEqual(kind, "stage_start")
+        self.assertEqual(sequence.stage["name"], "reverse_low")
+
+    def test_actuator_time_mode_skips_motion_feedback_only(self):
+        config = dict(self._config(), transition_mode="actuator_time")
+        sequence = build_trial_sequence("A01", config)
+        sequence.start(0.0)
+        snapshot = self._snapshot(0)
+        for key in ("u_mps", "v_mps", "r_radps"):
+            snapshot["latest"].pop(key)
+        snapshot["topics"][CORE_TOPICS[0]]["age_s"] = 10.0
+        self.assertIsNone(sequence.advance(snapshot, 0.0))
+        kind, _command, _note = sequence.advance(snapshot, 0.21)
+        self.assertEqual(kind, "stage_start")
+        self.assertEqual(sequence.stage["name"], "low")
+        snapshot["latest"].update(port_thruster_throttle=10,
+                                  starboard_thruster_throttle=10)
+        self.assertIsNone(sequence.advance(snapshot, 0.21))
+        kind, _command, note = sequence.advance(snapshot, 0.41)
+        self.assertEqual(kind, "stage_start")
+        self.assertEqual(sequence.stage["kind"], "rest")
+        self.assertIn("未确认船舶静止", note)
+        snapshot["topics"][CORE_TOPICS[1]]["age_s"] = 0.6
+        kind, _command, note = sequence.advance(snapshot, 0.42)
+        self.assertEqual(kind, "abort")
+        self.assertIn("反馈", note)
+
+    def test_a02_feedback_loss_stops_the_publisher_before_the_next_ramp_update(self):
+        # Finish the 30 s baseline, then lose feedback during the 0 -> 35% ramp.
+        for mode in ("motion_feedback", "actuator_time"):
+            with self.subTest(mode=mode):
+                sequence = build_trial_sequence("A02", {"transition_mode": mode})
+                sequence.start(0)
+                publisher = Mock(active=True)
+                updates = []
+                publisher.update.side_effect = lambda cmd: updates.append(cmd["port_throttle"])
+                frames = [self._snapshot(0) for _ in range(5)]
+                frames[-2]["topics"][CORE_TOPICS[1]]["age_s"] = 0.5
+                frames[-1]["topics"][CORE_TOPICS[1]]["age_s"] = 0.52
+                snapshot = Mock(side_effect=frames)
+                events = Mock()
+                controller = TrialSequenceController(publisher, sequence, snapshot, events)
+                controller._output_command = dict(ZERO_COMMAND)
+                with patch("trial_sequence.time") as clock, patch.object(controller._stop_event, "wait"):
+                    clock.monotonic.side_effect = [0, 30, 30.02, 30.52, 30.54]
+                    controller._run()
+                self.assertEqual(sequence.status, "aborted")
+                self.assertEqual(snapshot.call_count, 5)
+                self.assertEqual(updates, [0, 2])
+                self.assertFalse(sequence.samples)
+                publisher.stop.assert_called_once_with()
+                self.assertEqual([c.args[0] for c in events.call_args_list], ["stage_start", "abort"])
+                self.assertIn("超龄", events.call_args.args[1])
+
+    def test_angle_ramp_rejects_invalid_feedback_and_stage_timeout(self):
+        for fault in ("missing", "invalid", "timeout"):
+            with self.subTest(fault=fault):
+                sequence = build_trial_sequence("D01", {"angle_rate_deg_s": 1})
+                sequence.start(0)
+                publisher = Mock()
+                controller = TrialSequenceController(publisher, sequence, None, None)
+                controller._output_command = dict(ZERO_COMMAND)
+                self.assertIsNone(controller._step(self._snapshot(0), 0))
+                self.assertIsNone(controller._step(self._snapshot(0), 1))
+                self.assertEqual(publisher.update.call_args.args[0]["port_angle"], 1)
+                publisher.update.reset_mock()
+                frame = self._snapshot(0)
+                if fault == "missing":
+                    del frame["latest"]["starboard_thruster_angle"]
+                elif fault == "invalid":
+                    frame["latest"]["port_thruster_throttle"] = math.nan
+                event = controller._step(frame, 60.02 if fault == "timeout" else 2.0)
+                self.assertEqual(event[:2], ("abort", ZERO_COMMAND))
+                self.assertIn("超时" if fault == "timeout" else "字段无效", event[2])
+                publisher.update.assert_not_called()
+
+    def test_ramp_uses_mode_specific_topics_and_excludes_early_stability_samples(self):
+        frame = self._snapshot(10)
+        del frame["topics"][CORE_TOPICS[0]]
+        for mode in ("motion_feedback", "actuator_time"):
+            sequence = build_trial_sequence("A03", dict(self._config(), transition_mode=mode,
+                                                        throttle_rate_pct_s=5, A03_stage_timeout_s=5))
+            sequence.start(0)
+            publisher = Mock()
+            controller = TrialSequenceController(publisher, sequence, None, None)
+            controller._output_command = dict(ZERO_COMMAND)
+            first = controller._step(frame, 0)
+            if mode == "motion_feedback":
+                self.assertEqual(first[:2], ("abort", ZERO_COMMAND))
+                publisher.update.assert_not_called()
+                continue
+            self.assertIsNone(first)
+            # Even if the reported feedback is already at target, wait for the ramp.
+            self.assertIsNone(controller._step(frame, 1.5))
+            self.assertIsNone(controller._step(frame, 2.0))
+            self.assertFalse(sequence.samples)
+            self.assertIsNone(controller._step(frame, 2.02))
+            self.assertIsNone(controller._step(frame, 2.20))
+            self.assertEqual(controller._step(frame, 2.23)[0], "stage_start")
+
+    def test_stability_requires_new_feedback_from_each_required_stream(self):
+        for mode in ("actuator_time", "motion_feedback"):
+            with self.subTest(mode=mode):
+                sequence = build_trial_sequence("A01", dict(self._config(), transition_mode=mode))
+                sequence.start(0)
+                frame = self._snapshot(0)
+                pose, feedback = (frame["topics"][topic] for topic in CORE_TOPICS)
+                for topic in (pose, feedback):
+                    topic["received_monotonic_s"] = 0.0
+                self.assertIsNone(sequence.advance(frame, 0))
+                # Polling the same message past the 0.2 s window cannot advance.
+                pose["age_s"] = feedback["age_s"] = 0.21
+                self.assertIsNone(sequence.advance(frame, 0.21))
+                self.assertEqual(len(sequence.samples), 1)
+                feedback.update(age_s=0.0, received_monotonic_s=0.22)
+                pose["age_s"] = 0.22
+                event = sequence.advance(frame, 0.22)
+                if mode == "motion_feedback":
+                    self.assertIsNone(event)
+                    pose.update(age_s=0.0, received_monotonic_s=0.23)
+                    feedback["age_s"] = 0.01
+                    event = sequence.advance(frame, 0.23)
+                self.assertEqual(event[0], "stage_start")
+
+    def test_transition_mode_is_validated_and_traceable(self):
+        self.assertEqual(default_sequence_config()["transition_mode"], "motion_feedback")
+        with self.assertRaises(ValueError):
+            build_trial_sequence("A01", dict(self._config(), transition_mode="invalid"))
+        sequence = build_trial_sequence(
+            "A01", dict(self._config(), transition_mode="actuator_time"))
+        self.assertIn("执行器+时间", sequence_summary(sequence))
+
     def test_default_parameter_file_is_valid_and_versioned(self):
         config = load_sequence_config()
         self.assertEqual(config["schema_version"], 1)
@@ -404,6 +543,36 @@ class SimulatedTopicsTest(unittest.TestCase):
                 completed.append(action_id)
         self.assertEqual(completed, list(SUPPORTED_SEQUENCE_ACTIONS))
 
+    def test_all_66_actions_complete_in_actuator_time_mode_without_motion_samples(self):
+        config = load_sequence_config(Path(__file__).resolve().parents[1] /
+                                      "ros1_trial_ui" / "sequence_params_sim.json")
+        config["transition_mode"] = "actuator_time"
+        for action_id in SUPPORTED_SEQUENCE_ACTIONS:
+            with self.subTest(action_id=action_id):
+                sequence = build_trial_sequence(action_id, config)
+                sequence.start(0.0)
+                now = 0.0
+                deadline = sum(stage["timeout_s"] for stage in sequence.stages) + 1.0
+                while sequence.status == "running" and now <= deadline:
+                    command = sequence.command
+                    snapshot = {
+                        "latest": {
+                            "port_thruster_throttle": command["port_throttle"],
+                            "starboard_thruster_throttle": command["starboard_throttle"],
+                            "port_thruster_angle": command["port_angle"],
+                            "starboard_thruster_angle": command["starboard_angle"],
+                        },
+                        "topics": {
+                            CORE_TOPICS[0]: {"age_s": 10.0},
+                            CORE_TOPICS[1]: {"age_s": 0.0},
+                        },
+                    }
+                    transition = sequence.advance(snapshot, now)
+                    if transition is not None:
+                        self.assertNotEqual(transition[0], "abort", transition[2])
+                    now += 0.02
+                self.assertEqual(sequence.status, "completed")
+
     def test_metadata_and_stage_events_change_simulated_action_and_stage(self):
         simulator = TopicSimulator(default_sequence_config())
         metadata = SimpleNamespace(data=json.dumps({"run": {"action_id": "B01"}}))
@@ -514,10 +683,12 @@ class LinkedCommandTest(unittest.TestCase):
         def stop(coverage, note):
             archive.manifest.update(status="closed", coverage_status=coverage)
         recorder.stop = Mock(side_effect=stop)
-        sequence = build_trial_sequence("A01", default_sequence_config())
+        sequence = build_trial_sequence(
+            "A01", dict(default_sequence_config(), transition_mode="actuator_time"))
         with self.assertRaises(RecorderError) as caught:
             recorder.start_trial_sequence(sequence, None, lambda _kind, _note: None)
         self.assertIn("本次 run 已按中断收尾", str(caught.exception))
+        self.assertEqual(archive.manifest["trial_sequence"]["transition_mode"], "actuator_time")
         self.assertEqual(recorder.mark.call_args.args[0], "trial_sequence_error")
         self.assertEqual(recorder.stop.call_args.args[0], "interrupted")
 

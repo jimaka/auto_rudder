@@ -229,10 +229,12 @@ body:not(.bridge) .bridge-only, .bridge .offline-only, .bridge .topic input { di
 .engine-data b { font:600 clamp(14px,1.25vw,17px) var(--mono) }
 .engine-data b:nth-child(3n) { color:var(--accent) }
 .bridge:not(.live) #status i { background:#ffbd63; box-shadow:none }
-.bridge:not(.live) .offline, .bridge:not(.live) #stageInfo { background:#fff1da; color:#844200 }
+.bridge #stageInfo { width:max-content; pointer-events:none; text-wrap:balance }
+.bridge:not(.live) .offline, .bridge:not(.live) #stageInfo, .bridge #stageInfo.warning { background:#fff1da; color:#844200 }
 .bridge:not(.live) .offline i { background:#db891f }
-.bridge:not(.live) #scene { opacity:.4; pointer-events:none }
-.bridge:not(.live) .series canvas, .bridge:not(.live) .gauge canvas { visibility:hidden }
+.bridge:not(.pose-live) #scene { opacity:.4; pointer-events:none }
+.bridge:not(.pose-live) .series canvas, .bridge:not(.feedback-live) .gauge canvas { visibility:hidden }
+.bridge .series b { font-size:clamp(18px,1.7vw,28px); overflow-wrap:anywhere }
 .bridge .warning { color:#b45416 }
 @media (max-width:740px) {
   .bridge .run { flex-basis:100%; margin:4px 0 }

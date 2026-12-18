@@ -14,9 +14,11 @@ from command_control import CONTROL_TOPIC, ZERO_COMMAND, apply_link, normalize_c
 from emergency_stop import emergency_command
 from flow_preview import PROFILE_FIELDS, build_action_flow
 from ros_backend import RecorderError, RosBackend
+from straight_trim import apply_straight_trim
+from trim_panel import TrimPanel
 from trial_plan import (ACTIONS, CORE_TOPICS, RECOMMENDED_TOPICS, default_plan_cell,
                         make_run_id, normalize_topics, normalize_trial)
-from trial_sequence import (SUPPORTED_SEQUENCE_ACTIONS, build_trial_sequence,
+from trial_sequence import (SUPPORTED_SEQUENCE_ACTIONS, build_trial_sequence, command_summary,
                             load_sequence_config, sequence_summary)
 
 
@@ -127,6 +129,8 @@ class TrialApp:
         try:
             self.sequence_config = load_sequence_config(sequence_config_path)
             self.sequence_config_error = ""
+            self.sequence_actuator_time.set(
+                self.sequence_config["transition_mode"] == "actuator_time")
             if sequence_config_path:
                 self.vars["parameter_card_version"].set(
                     self.sequence_config["parameter_card_version"])
@@ -164,6 +168,8 @@ class TrialApp:
         self.coverage_label = tk.StringVar(value="未评估（默认）")
         self.final_note = tk.StringVar()
         self.new_topic = tk.StringVar()
+        self.control_receiver = tk.StringVar(value=self.backend.control_receiver)
+        self.control_receiver.trace_add("write", self._receiver_changed)
         self.command_vars = {key: tk.StringVar(value="0") for key in (
             "port_throttle", "port_angle", "starboard_throttle", "starboard_angle")}
         self.command_limits = {"throttle": tk.StringVar(value="100"),
@@ -174,8 +180,11 @@ class TrialApp:
         self.command_linked = tk.BooleanVar(value=True)
         self.command_on_record = tk.BooleanVar(value=False)
         self.sequence_on_record = tk.BooleanVar(value=False)
+        self.sequence_actuator_time = tk.BooleanVar(value=False)
         self.command_output_automatic = False
         self.emergency_active = False
+        self.last_single_command = None
+        self._manual_trim_applied = None
         self.command_status = tk.StringVar(value="手动输出禁用")
         self.command_summary = tk.StringVar(value="左：0% / 0°    右：0% / 0°")
         self.command_widgets = []
@@ -200,7 +209,7 @@ class TrialApp:
         style.configure("Title.TLabel", background=COLORS["navy"], foreground="#ffffff",
                         font=("TkDefaultFont", 18, "bold"))
         style.configure("Subtitle.TLabel", background=COLORS["navy"], foreground="#c8e4eb")
-        style.configure("TNotebook.Tab", padding=(12, 7))
+        style.configure("TNotebook.Tab", padding=(7, 7))
         style.configure("TButton", padding=(8, 5))
         style.configure("Accent.TButton", foreground="#ffffff", background=COLORS["teal"])
         style.map("Accent.TButton", background=[("active", "#05636d"), ("disabled", "#91a8ad")])
@@ -243,18 +252,23 @@ class TrialApp:
         self.environment_tab = ttk.Frame(self.notebook, style="Panel.TFrame", padding=10)
         self.topics_tab = ttk.Frame(self.notebook, style="Panel.TFrame", padding=8)
         self.flow_tab = ttk.Frame(self.notebook, style="Panel.TFrame", padding=8)
-        self.command_tab = ttk.Frame(self.notebook, style="Panel.TFrame", padding=10)
+        self.command_tab = ttk.Frame(self.notebook, style="Panel.TFrame", padding=7)
+        self.trim = TrimPanel(self.notebook, self._trim_context, self._trim_locked,
+                              self._refresh_manual_preview)
         self.notebook.add(self.trial_tab, text=" 试验信息 ")
         self.notebook.add(self.environment_tab, text=" 载况与环境 ")
         self.notebook.add(self.topics_tab, text=" ROS 话题 ")
         self.notebook.add(self.flow_tab, text=" 流程预览 ")
         self.notebook.add(self.command_tab, text=" 控制输出 ")
+        self.notebook.add(self.trim, text=" 直航标定 ")
         self._build_trial_tab()
         self._build_environment_tab()
         self._build_topics_tab()
         self._build_flow_tab()
         self._build_command_tab()
         self._build_right(right)
+        self.trim.refresh()
+        self.notebook.bind("<<NotebookTabChanged>>", lambda _: self.trim.refresh())
 
     def _field(self, parent, row, key, label, required=False, width=28, values=None, readonly=False):
         ttk.Label(parent, text=label + (" *" if required else ""), style="Panel.TLabel").grid(
@@ -372,6 +386,35 @@ class TrialApp:
         self.add_topic_button.pack(side="left", padx=4)
         self.remove_topic_button = ttk.Button(add_frame, text="移除可选", command=self.remove_topic)
         self.remove_topic_button.pack(side="left")
+        receiver = ttk.Frame(tab, padding=8)
+        receiver.grid(row=4, column=0, sticky="ew", pady=(8, 0))
+        receiver.columnconfigure(1, weight=1)
+        ttk.Label(receiver, text="控制接收节点").grid(row=0, column=0, sticky="w")
+        self.receiver_entry = ttk.Entry(receiver, textvariable=self.control_receiver)
+        self.receiver_entry.grid(row=0, column=1, sticky="ew", padx=8)
+        self.diagnose_button = ttk.Button(receiver, text="检查控制连接", command=self.check_control)
+        self.diagnose_button.grid(row=0, column=2)
+        ttk.Label(receiver, text="填写已核实的船端完整节点名。留空时，录后启动会等待所有候选接收节点。\n"
+                  "检查只读取 ROS 状态，不发令。录后启动还会单独检查本次 rosbag。").grid(
+                      row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
+
+    def _receiver_changed(self, *_):
+        self.backend.control_receiver = self.control_receiver.get().strip()
+
+    def _receiver_note(self):
+        return "\n控制接收节点  " + (self.backend.control_receiver or "未指定，请核实实际接收端")
+
+    def check_control(self):
+        if not self.connected:
+            messagebox.showinfo("控制连接", "请先点击“连接 ROS / 刷新话题”。", parent=self.root)
+            return
+        try:
+            report = self.backend.control_diagnostics()
+        except RecorderError as exc:
+            messagebox.showerror("检查控制连接失败", str(exc), parent=self.root)
+            return
+        self.log(report)
+        messagebox.showinfo("控制连接 · 只读检查", report, parent=self.root)
 
     def _build_flow_tab(self):
         tab = self.flow_tab
@@ -419,19 +462,21 @@ class TrialApp:
     def _build_command_tab(self):
         tab = self.command_tab
         tab.columnconfigure(0, weight=1)
-        warning = ("危险：本页会直接发布 /control/control_cmd。仅在安全水域、已接管控制权、"
-                   "完成 P00 限幅标定且有现场应急停车措施时使用。")
+        warning = ("危险：本页可直接发布 /control/control_cmd（默认禁用）。\n"
+                   "仅在安全水域、已接管控制权、完成 P00 标定且有独立应急停车时使用。")
         tk.Label(tab, text=warning, bg="#fff0f0", fg=COLORS["red"], wraplength=500,
-                 justify="left", padx=8, pady=8).grid(row=0, column=0, sticky="ew", pady=(0, 8))
-        ttk.Label(tab, text="ControlCmd · 油门 0—100% · 方位角 ±180° · 10 Hz · 默认禁用",
-                  style="Panel.TLabel", font=("TkDefaultFont", 10, "bold")).grid(
-                      row=1, column=0, sticky="w")
+                 justify="left", padx=6, pady=4).grid(row=0, column=0, sticky="ew", pady=(0, 4))
+        command_header = ttk.Frame(tab, style="Panel.TFrame")
+        command_header.grid(row=1, column=0, sticky="ew")
+        ttk.Button(command_header, textvariable=self.trim.status,
+                   command=lambda: self.notebook.select(self.trim)).pack(side="right")
         self.command_link_checkbox = ttk.Checkbutton(
-            tab, text="同步控制（左机主控，右机跟随）", variable=self.command_linked,
+            command_header, text="同步控制（右机跟随左机名义指令）", variable=self.command_linked,
             command=self._command_link_changed)
-        self.command_link_checkbox.grid(row=2, column=0, sticky="w", pady=8)
-        limits = ttk.LabelFrame(tab, text=" 本次软件限幅（不替代实船安全限幅） ", padding=6)
-        limits.grid(row=3, column=0, sticky="ew", pady=(0, 8))
+        self.command_link_checkbox.pack(side="left")
+        limits = ttk.Frame(tab, style="Panel.TFrame")
+        limits.grid(row=3, column=0, sticky="ew", pady=2)
+        ttk.Label(limits, text="软件限幅", style="Panel.TLabel").pack(side="left", padx=(0, 12))
         ttk.Label(limits, text="油门 ≤ %", style="Panel.TLabel").pack(side="left")
         throttle_limit = ttk.Spinbox(limits, from_=0, to=100, width=5,
                                      textvariable=self.command_limits["throttle"],
@@ -450,35 +495,43 @@ class TrialApp:
         self._command_group(tab, 4, "port", "左推进器（同步时为主控）")
         self._command_group(tab, 5, "starboard", "右推进器（同步时跟随）")
         ttk.Label(tab, textvariable=self.command_summary, style="Panel.TLabel",
-                  font=("TkDefaultFont", 11, "bold")).grid(row=6, column=0, sticky="w", pady=9)
+                  font=("TkDefaultFont", 11, "bold")).grid(row=6, column=0, sticky="w", pady=(2, 0))
         ttk.Label(tab, textvariable=self.command_status, style="Panel.TLabel").grid(
-            row=7, column=0, sticky="w", pady=3)
+            row=7, column=0, sticky="w", pady=(0, 2))
         self.command_record_checkbox = ttk.Checkbutton(
             tab, text="开始采集后自动输出当前命令（10 Hz，强制记录 control_cmd）",
             variable=self.command_on_record, command=self._command_on_record_changed)
-        self.command_record_checkbox.grid(row=8, column=0, sticky="w", pady=(8, 2))
+        self.command_record_checkbox.grid(row=8, column=0, sticky="w")
         self.metadata_widgets.append(self.command_record_checkbox)
+        self.sequence_actuator_time_checkbox = ttk.Checkbutton(
+            tab, text="航次换段使用执行器+时间（不使用定位运动反馈，恢复段不确认船已静止）",
+            variable=self.sequence_actuator_time, command=self._sequence_actuator_time_changed)
+        self.sequence_actuator_time_checkbox.grid(row=9, column=0, sticky="w")
+        self.metadata_widgets.append(self.sequence_actuator_time_checkbox)
         self.sequence_record_checkbox = ttk.Checkbutton(
             tab, text="开始采集后执行所选航次序列（66 个动作，完成后自动保存）",
             variable=self.sequence_on_record, command=self._sequence_on_record_changed)
-        self.sequence_record_checkbox.grid(row=9, column=0, sticky="w", pady=(2, 2))
+        self.sequence_record_checkbox.grid(row=10, column=0, sticky="w")
         self.metadata_widgets.append(self.sequence_record_checkbox)
-        self.command_toggle_button = ttk.Button(tab, text="启用手动输出", style="Accent.TButton",
+        buttons = ttk.Frame(tab, style="Panel.TFrame")
+        buttons.grid(row=11, column=0, sticky="ew", pady=(4, 0))
+        buttons.columnconfigure(0, weight=1, uniform="actions")
+        buttons.columnconfigure(1, weight=1, uniform="actions")
+        self.command_toggle_button = ttk.Button(buttons, text="启用手动输出", style="Accent.TButton",
                                                 command=self.toggle_command_output)
-        self.command_toggle_button.grid(row=10, column=0, sticky="ew", pady=(8, 4))
-        self.command_single_button = ttk.Button(tab, text="发送一次控制命令（单帧，不自动归零）",
+        self.command_toggle_button.grid(row=0, column=0, sticky="ew", padx=(0, 3))
+        self.command_single_button = ttk.Button(buttons, text="发送一次控制命令（不自动归零）",
                                                 command=self.send_command_once)
-        self.command_single_button.grid(row=11, column=0, sticky="ew", pady=4)
-        self.command_zero_button = ttk.Button(tab, text="停止并发送零指令", style="Stop.TButton",
+        self.command_single_button.grid(row=0, column=1, sticky="ew", padx=(3, 0))
+        self.command_zero_button = ttk.Button(buttons, text="停止并发送零指令", style="Stop.TButton",
                                               command=self.stop_command_output, state="disabled")
-        self.command_zero_button.grid(row=12, column=0, sticky="ew", pady=4)
-        self.emergency_button = ttk.Button(tab, text="主动急停：0% → +180° → 70%",
+        self.command_zero_button.grid(row=1, column=0, sticky="ew", padx=(0, 3), pady=(5, 0))
+        self.emergency_button = ttk.Button(buttons, text="主动急停  0% → +180° → 70%",
                                            style="Stop.TButton", command=self.start_emergency_stop)
-        self.emergency_button.grid(row=13, column=0, sticky="ew", pady=(6, 4))
-        ttk.Label(tab, text="未使用的 bow_thruster_throttle、port_rudder_angle、"
-                            "starboard_rudder_angle 固定为 0。角度与正负号须按本船标定核对。",
+        self.emergency_button.grid(row=1, column=1, sticky="ew", padx=(3, 0), pady=(5, 0))
+        ttk.Label(tab, text="侧推与传统舵角固定为 0。请按本船标定核对角度方向和配平后的目标角。",
                   style="Muted.Panel.TLabel", wraplength=500).grid(
-                      row=14, column=0, sticky="w", pady=(10, 0))
+                      row=12, column=0, sticky="w", pady=(3, 0))
         self._command_link_changed()
 
     def _command_on_record_changed(self):
@@ -503,10 +556,7 @@ class TrialApp:
             if self.vars["parameter_card_version"].get() \
                     != self.sequence_config["parameter_card_version"]:
                 raise ValueError("试验信息参数卡版本与 sequence_params.json 不一致")
-            sequence = build_trial_sequence(action, self.sequence_config)
-            for stage in sequence.stages:
-                normalize_command(stage["command"], self.command_limits["throttle"].get(),
-                                  self.command_limits["angle"].get())
+            sequence = self._checked_sequence(action)
         except ValueError as exc:
             self.sequence_on_record.set(False)
             messagebox.showerror("航次序列不可用", str(exc), parent=self.root)
@@ -518,9 +568,17 @@ class TrialApp:
             self.backend.subscribe(self._selected_topics())
         self.log("已预约航次序列：" + sequence_summary(sequence), warning=True)
 
+    def _sequence_actuator_time_changed(self):
+        if not self.sequence_actuator_time.get():
+            return
+        self.log("航次将按执行器反馈和时间换段；定位话题继续记录，但不判定船速、转艏率或静止。",
+                 warning=True)
+        if self.sequence_on_record.get():
+            self._sequence_on_record_changed()
+
     def _command_group(self, parent, row, prefix, title):
-        group = ttk.LabelFrame(parent, text=" " + title + " ", padding=7)
-        group.grid(row=row, column=0, sticky="ew", pady=4)
+        group = ttk.LabelFrame(parent, text=" " + title + " ", padding=4)
+        group.grid(row=row, column=0, sticky="ew", pady=2)
         for index, (suffix, name, unit) in enumerate((("throttle", "油门", "%"),
                                                      ("angle", "方位角", "°"))):
             key = prefix + "_" + suffix
@@ -567,14 +625,85 @@ class TrialApp:
                 spin.configure(from_=minimum, to=limit)
         self._command_changed()
 
-    def _current_command(self):
+    def _trim_context(self):
+        return tuple(self.vars[key].get().strip() for key in
+                     ("output_root", "vessel_id", "parameter_card_version"))
+
+    def _trim_locked(self):
+        publisher = self.backend.command_publisher
+        return bool(self.busy or self.recorder or self.emergency_active or
+                    (publisher and publisher.active))
+
+    def _checked_sequence(self, action):
+        self.trim.refresh()
+        config = dict(self.sequence_config)
+        config["transition_mode"] = ("actuator_time" if self.sequence_actuator_time.get()
+                                     else "motion_feedback")
+        sequence = build_trial_sequence(action, config, self.trim.degrees)
+        limits = (self.command_limits["throttle"].get(), self.command_limits["angle"].get())
+        for stage in sequence.stages:
+            if "nominal_command" in stage:
+                normalize_command(stage["nominal_command"], *limits)
+            normalize_command(stage["command"], *limits)
+        return sequence
+
+    def _nominal_command(self):
         values = {key: variable.get() for key, variable in self.command_vars.items()}
         linked_values = apply_link(values, self.command_linked.get())
         return normalize_command(linked_values, self.command_limits["throttle"].get(),
                                  self.command_limits["angle"].get())
 
+    def _show_target(self, nominal, command, source):
+        note = ""
+        if command != nominal:
+            left = command["port_angle"] - nominal["port_angle"]
+            right = command["starboard_angle"] - nominal["starboard_angle"]
+            note = " · 配平 " + ("%+d°" % left if left == right
+                               else "左 %+d° / 右 %+d°" % (left, right))
+        elif self.trim.degrees:
+            note = " · 未应用配平"
+        self.trim.show_targets(nominal, command, source + note)
+        self.command_summary.set("左：%d%% / %d°    右：%d%% / %d°%s" % (
+            command["port_throttle"], command["port_angle"],
+            command["starboard_throttle"], command["starboard_angle"], note))
+
+    def _trim_note(self, command):
+        if not self.trim.degrees:
+            return ""
+        nominal = self._nominal_command()
+        if command == nominal:
+            return "\n本次命令不应用直航配平。"
+        return "\n双机名义角 %d°，配平左机 %+d° / 右机 %+d°，下发左 %d° / 右 %d°。" % (
+            nominal["port_angle"], self.trim.angle, self.trim.starboard_angle,
+            command["port_angle"], command["starboard_angle"])
+
+    def _current_command(self):
+        try:
+            nominal = self._nominal_command()
+            offset = self.trim.degrees if self.command_linked.get() else 0
+            command = apply_straight_trim(nominal, offset)
+            normalize_command(command, self.command_limits["throttle"].get(),
+                              self.command_limits["angle"].get())
+        except ValueError:
+            self.trim.show_targets(None, None, "控制输入无效或配平后超出限幅")
+            self.command_summary.set("控制输入无效或配平后超出限幅")
+            raise
+        self._show_target(nominal, command, "控制页设定")
+        return command
+
+    def _manual_trim_state(self, command):
+        if not self.trim.degrees or not (command["port_throttle"] or command["starboard_throttle"]):
+            return None
+        return command != self._nominal_command()
+
+    def _refresh_manual_preview(self):
+        try:
+            self._current_command()
+        except ValueError:
+            pass  # The preview shows the error. Sending always checks again.
+
     def _command_changed(self):
-        if self._command_update_guard or self.emergency_active:
+        if self._command_update_guard or self.emergency_active or self._sequence_active():
             return
         self._command_update_guard = True
         try:
@@ -582,11 +711,15 @@ class TrialApp:
                 self.command_vars["starboard_throttle"].set(self.command_vars["port_throttle"].get())
                 self.command_vars["starboard_angle"].set(self.command_vars["port_angle"].get())
             command = self._current_command()
-            self.command_summary.set("左：%d%% / %d°    右：%d%% / %d°" % (
-                command["port_throttle"], command["port_angle"],
-                command["starboard_throttle"], command["starboard_angle"]))
             if self.backend.command_publisher and self.backend.command_publisher.active:
+                # Crossing the trim boundary at power could reverse the direction
+                # of a small manual angle change. Use the normal invalid-input stop.
+                applied = self._manual_trim_state(command)
+                if (self._manual_trim_applied is not None and applied is not None
+                        and self._manual_trim_applied != applied):
+                    raise ValueError("带推力时不可切换配平适用范围，请核对目标角后重新启用")
                 self.backend.update_command(command)
+                self._manual_trim_applied = applied
                 self.command_status.set(
                     "录后自动输出中 · 10 Hz" if self.command_output_automatic else "手动输出中 · 10 Hz")
         except (ValueError, RecorderError) as exc:
@@ -611,20 +744,40 @@ class TrialApp:
             for widget, state in getattr(self, "_command_widget_states", {}).items():
                 widget.configure(state=state)
             self._command_widget_states = {}
+            if self.command_linked.get():
+                for widget in self.starboard_command_widgets:
+                    widget.state(["disabled"])
 
     def _command_output_started(self, automatic=False):
+        self.last_single_command = None
+        self.trim.refresh()
+        if not self._sequence_active():
+            self._manual_trim_applied = self._manual_trim_state(self.backend.command_publisher.command)
         self.command_output_automatic = automatic
         self.command_status.set("录后自动输出中 · 10 Hz" if automatic else "手动输出中 · 10 Hz")
         self.command_toggle_button.configure(text="停用手动输出并归零")
         self.command_single_button.configure(state="disabled")
         self.command_zero_button.configure(state="normal")
 
-    def _set_command_display(self, command):
-        for key, value in command.items():
+    def _sequence_active(self):
+        controller = self.backend.sequence_controller
+        return controller is not None and controller.active
+
+    def _set_command_display(self, command, nominal=None, source="系统指令"):
+        nominal = nominal or command
+        for key, value in nominal.items():
             self.command_vars[key].set(str(value))
-        self.command_summary.set("左：%d%% / %d°    右：%d%% / %d°" % (
-            command["port_throttle"], command["port_angle"],
-            command["starboard_throttle"], command["starboard_angle"]))
+        self._show_target(nominal, command, source)
+
+    def _show_sequence_stage(self, controller):
+        sequence = controller.sequence
+        stage = sequence.stage
+        source = "航次目标 · " + stage["name"]
+        if sequence.transition_mode == "actuator_time":
+            source += " · 执行器+时间"
+            if stage["kind"] == "rest":
+                source += " · 未确认船舶静止"
+        self._set_command_display(stage["command"], stage.get("nominal_command"), source)
 
     def start_emergency_stop(self):
         if self.emergency_active or self.busy:
@@ -634,7 +787,11 @@ class TrialApp:
             if not self.connected:
                 return
         try:
-            current = self._current_command()
+            # Hold the last target actually sent, not the nominal angle or a
+            # future stage endpoint. Emergency commands never go through trim.
+            publisher = self.backend.command_publisher
+            current = (publisher.command if publisher and publisher.active
+                       else self.last_single_command or self._nominal_command())
             limits = (self.command_limits["throttle"].get(), self.command_limits["angle"].get())
             initial = normalize_command(
                 emergency_command(0, current["port_angle"], current["starboard_angle"]), *limits)
@@ -651,7 +808,7 @@ class TrialApp:
         if not messagebox.askokcancel("确认主动急停与 70% 制动推力", text, parent=self.root):
             return
         try:
-            self.backend.start_emergency(
+            initial = self.backend.start_emergency(
                 initial,
                 on_error=lambda message: self.ui_queue.put(("command_error", message)),
                 on_event=lambda kind, note: self.ui_queue.put((kind, note)))
@@ -660,6 +817,8 @@ class TrialApp:
             messagebox.showerror("主动急停启动失败", str(exc), parent=self.root)
             return
         self.emergency_active = True
+        self.last_single_command = None
+        self.trim.refresh()
         self.command_output_automatic = False
         self._set_command_input_state(True)
         self._set_command_display(initial)
@@ -713,6 +872,7 @@ class TrialApp:
             if not self.connected:
                 return
         try:
+            self.trim.refresh()
             command = self._current_command()
         except ValueError as exc:
             messagebox.showerror("控制值无效", str(exc), parent=self.root)
@@ -722,7 +882,8 @@ class TrialApp:
                 "将以 10 Hz 持续发布 /control/control_cmd。其他发布节点存在时会拒绝启动。") % (
                     command["port_throttle"], command["port_angle"],
                     command["starboard_throttle"], command["starboard_angle"])
-        if not messagebox.askokcancel("确认启用手动推进控制", text, parent=self.root):
+        if not messagebox.askokcancel("确认启用手动推进控制", text + self._trim_note(command) + self._receiver_note(),
+                                     parent=self.root):
             return
         try:
             self.backend.start_command(
@@ -750,6 +911,7 @@ class TrialApp:
             if not self.connected:
                 return
         try:
+            self.trim.refresh()
             command = self._current_command()
         except ValueError as exc:
             messagebox.showerror("控制值无效", str(exc), parent=self.root)
@@ -758,7 +920,8 @@ class TrialApp:
                 "右机油门 %d%%，方位 %d°\n\n不启动连续输出，也不会自动归零。") % (
                     command["port_throttle"], command["port_angle"],
                     command["starboard_throttle"], command["starboard_angle"])
-        if not messagebox.askokcancel("确认单帧控制命令", text, parent=self.root):
+        if not messagebox.askokcancel("确认单帧控制命令", text + self._trim_note(command) + self._receiver_note(),
+                                     parent=self.root):
             return
         try:
             self.backend.send_command_once(command)
@@ -766,6 +929,7 @@ class TrialApp:
             self.log(str(exc), warning=True)
             messagebox.showerror("单帧命令发送失败", str(exc), parent=self.root)
             return
+        self.last_single_command = command
         self.command_status.set("单帧命令已发送 · 未启动连续输出 · 不自动归零")
         self.command_zero_button.configure(state="normal")
         self.log("单帧控制命令已发送：" + self.command_summary.get(), warning=True)
@@ -782,6 +946,9 @@ class TrialApp:
             self.command_status.set("停止异常 · 请使用现场应急停车")
             return False
         self.emergency_active = False
+        self.last_single_command = None
+        self._manual_trim_applied = None
+        self.trim.refresh()
         self.command_output_automatic = False
         self._set_command_input_state(False)
         self.emergency_button.configure(state="normal")
@@ -1009,8 +1176,13 @@ class TrialApp:
             self.backend.subscribe(self._selected_topics())
 
     def _collect_config(self):
+        self.trim.refresh()
+        if self.trim.degrees and self.trim.profile != self._trim_context():
+            raise ValueError("当前输出的配平与船舶或参数卡不一致，请停止输出并重新核对标定")
         values = {key: variable.get() for key, variable in self.vars.items()}
         values["notes"] = self.notes_text.get("1.0", "end").strip()
+        values["straight_trim"] = self.trim.metadata()
+        values["control_receiver"] = self.backend.control_receiver
         return normalize_trial(values)
 
     def _set_metadata_state(self, recording):
@@ -1059,13 +1231,11 @@ class TrialApp:
                     raise RecorderError(
                         "检测到其他节点正在发布 /control/control_cmd：%s。为避免多源争抢，已拒绝启动；"
                         "请先按现场规程停止其他控制源并确认接管。" % "、".join(others))
-                auto_summary = "左：%d%% / %d°    右：%d%% / %d°" % (
-                    auto_command["port_throttle"], auto_command["port_angle"],
-                    auto_command["starboard_throttle"], auto_command["starboard_angle"])
+                auto_summary = self.command_summary.get() + self._trim_note(auto_command)
                 text = ("确认已接管控制权且现场具备应急停车条件？\n\n%s\n\n"
-                        "rosbag 就绪后将立即以 10 Hz 持续发布 /control/control_cmd，"
+                        "rosbag 和控制接收节点就绪后将以 10 Hz 持续发布 /control/control_cmd，"
                         "并将该话题记入同一 run。若控制启动失败，本次 run 将按中断收尾。") % auto_summary
-                if not messagebox.askokcancel("确认录后自动推进控制", text, parent=self.root):
+                if not messagebox.askokcancel("确认录后自动推进控制", text + self._receiver_note(), parent=self.root):
                     return
             if self.sequence_on_record.get():
                 if self.backend.command_publisher and self.backend.command_publisher.active:
@@ -1074,10 +1244,18 @@ class TrialApp:
                     raise ValueError(self.sequence_config_error)
                 if config["parameter_card_version"] != self.sequence_config["parameter_card_version"]:
                     raise ValueError("试验信息参数卡版本与 sequence_params.json 不一致")
-                sequence = build_trial_sequence(config["action_id"], self.sequence_config)
-                for stage in sequence.stages:
-                    normalize_command(stage["command"], self.command_limits["throttle"].get(),
-                                      self.command_limits["angle"].get())
+                sequence = self._checked_sequence(config["action_id"])
+                adjusted = config["straight_trim"]["adjusted_stages"] = []
+                for index, stage in enumerate(sequence.stages):
+                    if "nominal_command" in stage:
+                        target = stage["command"]
+                        record = {"index": index, "name": stage["name"],
+                                  "nominal_deg": stage["nominal_command"]["port_angle"],
+                                  "port_target_deg": target["port_angle"],
+                                  "starboard_target_deg": target["starboard_angle"]}
+                        if target["port_angle"] == target["starboard_angle"]:
+                            record["target_deg"] = target["port_angle"]
+                        adjusted.append(record)
                 self.topic_enabled[CONTROL_TOPIC] = True
                 self.topic_tree.set(CONTROL_TOPIC, "record", "是")
                 topics = normalize_topics(topics + [CONTROL_TOPIC])
@@ -1088,9 +1266,8 @@ class TrialApp:
                         "请先按现场规程停止其他控制源并确认接管。" % "、".join(others))
                 sequence_note = sequence_summary(sequence)
                 stage_lines = [
-                    "%s：双机 %d%% / %d°，最短 %.0f s，超时 %.0f s" % (
-                        stage["name"], stage["command"]["port_throttle"],
-                        stage["command"]["port_angle"], stage["min_duration_s"],
+                    "%s：%s，最短 %.0f s，超时 %.0f s" % (
+                        stage["name"], command_summary(stage["command"]), stage["min_duration_s"],
                         stage["timeout_s"]) for stage in sequence.stages]
                 if len(stage_lines) > 10:
                     stage_lines = stage_lines[:6] + [
@@ -1102,13 +1279,15 @@ class TrialApp:
                         "完成、中止或人工停止时发送 5 帧全零。正常完成自动保存为未评估，"
                         "异常自动保存为中断；保存结束后由人工选择下一动作。") % (
                             sequence_note, details)
-                if not messagebox.askokcancel("确认执行航次控制序列", text, parent=self.root):
+                if not messagebox.askokcancel("确认执行航次控制序列", text + self._receiver_note(), parent=self.root):
                     return
             self.backend.subscribe(topics)
         except (RecorderError, ValueError) as exc:
             messagebox.showerror("无法开始采集", str(exc), parent=self.root)
             return
         self.busy = True
+        self.receiver_entry.state(["disabled"])
+        self.trim.refresh()
         if auto_command is not None or sequence is not None:
             self._set_command_input_state(True)
         self.start_button.configure(state="disabled")
@@ -1229,10 +1408,13 @@ class TrialApp:
                     self.log("采集开始：" + str(payload.folder))
                 elif kind == "sequence_started":
                     self._command_output_started(automatic=True)
-                    self.command_status.set("航次序列执行中 · 等待首段稳定")
                     controller = self.backend.sequence_controller
+                    mode = ("执行器+时间" if controller
+                            and controller.sequence.transition_mode == "actuator_time"
+                            else "定位运动反馈")
+                    self.command_status.set("航次序列执行中 · " + mode + " · 等待首段稳定")
                     if controller:
-                        self._set_command_display(controller.sequence.command)
+                        self._show_sequence_stage(controller)
                     self.log("航次序列已启动：" + payload, warning=True)
                 elif kind == "sequence_event":
                     event_kind, note = payload
@@ -1242,7 +1424,7 @@ class TrialApp:
                     controller = self.backend.sequence_controller
                     if event_kind == "stage_start":
                         if controller:
-                            self._set_command_display(controller.sequence.command)
+                            self._show_sequence_stage(controller)
                         self.command_status.set(note)
                     else:
                         self.command_output_automatic = False
@@ -1361,12 +1543,16 @@ class TrialApp:
                 self.log("rosbag 已意外退出；请检查 rosbag_record.log，并点击“结束并保存”完成异常收尾。", warning=True)
         elif self.recorder and self.recorder.process.poll() is None:
             self.recorder_exit_notified = False
+        self.trim.refresh()
+        self.receiver_entry.state(["disabled"] if self._trim_locked() else ["!disabled"])
         if self.connected:
             snapshot = self.backend.snapshot()
             self._update_telemetry(snapshot)
         self.root.after(250, self._poll)
 
     def _update_telemetry(self, snapshot):
+        self.trim.update_telemetry(snapshot, float((self.sequence_config or {}).get(
+            "feedback_max_age_s", 0.5)))
         latest = dict(snapshot["latest"])
         if "yaw_rad" in latest:
             latest["yaw_deg"] = latest["yaw_rad"] * 180.0 / 3.141592653589793

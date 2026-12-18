@@ -8,10 +8,12 @@ import time
 
 from command_control import normalize_command
 from sequence_catalog import build_extended_stages
+from straight_trim import apply_straight_trim, parse_trim_pair
 from trial_plan import ACTIONS, CORE_TOPICS
 
 
 SUPPORTED_SEQUENCE_ACTIONS = tuple(action for action in ACTIONS if action != "P00")
+TRANSITION_MODES = ("motion_feedback", "actuator_time")
 
 
 def default_sequence_config():
@@ -19,6 +21,7 @@ def default_sequence_config():
         "schema_version": 1,
         "sequence_version": "ALL66_DRAFT_V1",
         "parameter_card_version": "P00_V1",
+        "transition_mode": "motion_feedback",
         "low_throttle": 10,
         "mid_throttle": 35,
         "high_throttle": 60,
@@ -78,9 +81,25 @@ def load_sequence_config(path=None):
 
 def sequence_summary(sequence):
     stages = " → ".join(stage["name"] for stage in sequence.stages)
-    return "%s · %s · %s · %s" % (
+    if sequence.trim_applied:
+        port, starboard = parse_trim_pair(sequence.trim_deg)
+        angles = ("%+d°" % port if port == starboard
+                  else "左机 %+d° / 右机 %+d°" % (port, starboard))
+        stages = "直航配平 %s · %s" % (angles, stages)
+    elif sequence.trim_deg:
+        stages = "直航配平未应用 · " + stages
+    mode = "执行器+时间" if sequence.transition_mode == "actuator_time" else "定位运动反馈"
+    return "%s · %s · %s · 换段=%s · %s" % (
         sequence.action_id, sequence.sequence_version,
-        sequence.parameter_card_version, stages)
+        sequence.parameter_card_version, mode, stages)
+
+
+def command_summary(command):
+    port = (command["port_throttle"], command["port_angle"])
+    starboard = (command["starboard_throttle"], command["starboard_angle"])
+    if port == starboard:
+        return "双机 %d%% / %d°" % port
+    return "左机 %d%% / %d° · 右机 %d%% / %d°" % (port + starboard)
 
 
 def _dual(throttle):
@@ -100,11 +119,17 @@ def _stage(name, command, kind, minimum, window, timeout):
     }
 
 
-def build_trial_sequence(action_id, config):
+def _angle_error_deg(actual, target):
+    return abs((actual - target + 180.0) % 360.0 - 180.0)
+
+
+def build_trial_sequence(action_id, config, trim_deg=0):
     if action_id not in SUPPORTED_SEQUENCE_ACTIONS:
         raise ValueError("未知或未开放的航次动作：" + action_id)
     values = default_sequence_config()
     values.update(config)
+    if values["transition_mode"] not in TRANSITION_MODES:
+        raise ValueError("航次换段模式必须为 motion_feedback 或 actuator_time")
     for key, value in values.items():
         if key.endswith(("_s", "_mps", "_degps")) or key in (
                 "throttle_tolerance", "angle_tolerance_deg"):
@@ -121,17 +146,35 @@ def build_trial_sequence(action_id, config):
         raise ValueError("油门和方位角变化率必须大于 0")
     if values["duration_scale"] <= 0:
         raise ValueError("duration_scale 必须大于 0")
+    port, starboard = parse_trim_pair(trim_deg)
+    # Keep the common-angle API, including a false value for (0, 0).
+    trim_deg = port if port == starboard else (port, starboard)
+    stages = _nominal_stages(action_id, values)
+    # Transform targets once, before ramping and checking feedback. Even symmetric
+    # forward stages in the other actions must retain their original baselines.
+    if trim_deg and (action_id.startswith(("A", "B", "C"))
+                     or action_id in ("G01", "G02", "G03", "G04")):
+        for stage in stages:
+            nominal = stage["command"]
+            target = apply_straight_trim(nominal, trim_deg)
+            if target != nominal:
+                stage["nominal_command"] = nominal
+                stage["command"] = target
+    return TrialSequence(action_id, stages, values, trim_deg)
+
+
+def _nominal_stages(action_id, values):
     low = _dual(values["low_throttle"])
     mid = _dual(values["mid_throttle"])
     zero = _dual(0)
+    if action_id not in ("A01", "A02", "A03"):
+        return build_extended_stages(action_id, values)
     response = values["response_time_constant_s"]
     init = values["init_window_s"]
     steady = values["steady_window_s"]
     recover = values["recover_window_s"]
-    stage_minimum = values[action_id + "_stage_min_s"] if action_id in ("A01", "A02", "A03") else 0
-    stage_timeout = values[action_id + "_stage_timeout_s"] if action_id in ("A01", "A02", "A03") else 0
-    if action_id not in ("A01", "A02", "A03"):
-        return TrialSequence(action_id, build_extended_stages(action_id, values), values)
+    stage_minimum = values[action_id + "_stage_min_s"]
+    stage_timeout = values[action_id + "_stage_timeout_s"]
     active_minimum = max(stage_minimum, 4 * response + steady)
     recovery = _stage("recover", zero, "rest", 0, recover, values["recovery_timeout_s"])
     if action_id == "A01":
@@ -156,14 +199,17 @@ def build_trial_sequence(action_id, config):
             _stage("low_return", low, "straight", active_minimum, steady, stage_timeout),
             recovery,
         ]
-    return TrialSequence(action_id, stages, values)
+    return stages
 
 
 class TrialSequence:
-    def __init__(self, action_id, stages, config):
+    def __init__(self, action_id, stages, config, trim_deg=0):
         self.action_id = action_id
         self.stages = stages
+        self.trim_deg = trim_deg
+        self.trim_applied = any("nominal_command" in stage for stage in stages)
         self.config = config
+        self.transition_mode = config["transition_mode"]
         self.parameter_card_version = str(config["parameter_card_version"])
         self.sequence_version = str(config["sequence_version"])
         self.stage_index = 0
@@ -190,21 +236,30 @@ class TrialSequence:
         self.status = "aborted"
         return "abort", _dual(0), self.action_id + " · " + reason
 
-    def _fresh(self, snapshot):
+    def _feedback_times(self, snapshot, now):
+        """Return the oldest and newest required receipts, or None on loss."""
         maximum = self.config["feedback_max_age_s"]
-        for topic in CORE_TOPICS:
-            age = snapshot.get("topics", {}).get(topic, {}).get("age_s")
-            if age is None or not math.isfinite(age) or age > maximum:
-                return False
-        return True
+        topics = CORE_TOPICS if self.transition_mode == "motion_feedback" else CORE_TOPICS[1:]
+        received = []
+        for topic in topics:
+            stats = snapshot.get("topics", {}).get(topic, {})
+            age = stats.get("age_s")
+            if age is None or not math.isfinite(age) or not 0 <= age <= maximum:
+                return None
+            stamp = stats.get("received_monotonic_s", now - age)
+            if stamp is None or not math.isfinite(stamp):
+                return None
+            received.append(stamp)
+        return min(received), max(received)
 
     def _sample(self, snapshot):
         latest = snapshot.get("latest", {})
         keys = (
-            "u_mps", "v_mps", "r_radps",
             "port_thruster_throttle", "starboard_thruster_throttle",
             "port_thruster_angle", "starboard_thruster_angle",
         )
+        if self.transition_mode == "motion_feedback":
+            keys = ("u_mps", "v_mps", "r_radps") + keys
         values = {}
         for key in keys:
             value = latest.get(key)
@@ -219,9 +274,11 @@ class TrialSequence:
             if abs(sample[side + "_thruster_throttle"] - command[side + "_throttle"]) \
                     > self.config["throttle_tolerance"]:
                 return False
-            if abs(sample[side + "_thruster_angle"] - command[side + "_angle"]) \
-                    > self.config["angle_tolerance_deg"]:
+            if _angle_error_deg(sample[side + "_thruster_angle"],
+                                command[side + "_angle"]) > self.config["angle_tolerance_deg"]:
                 return False
+        if self.transition_mode == "actuator_time":
+            return True
         if self.stage["kind"] in ("rest", "straight"):
             if abs(sample["v_mps"]) > self.config["v_abs_max_mps"]:
                 return False
@@ -241,6 +298,8 @@ class TrialSequence:
         samples = [sample for stamp, sample in self.samples if stamp >= now - window]
         if not all(self._within_stage(sample) for sample in samples):
             return False
+        if self.transition_mode == "actuator_time":
+            return True
         if self.stage["kind"] == "rest":
             return True
         kind = self.stage["kind"]
@@ -270,28 +329,41 @@ class TrialSequence:
         speeds = [sample["u_mps"] for sample in samples]
         return max(speeds) - min(speeds) <= self.config["speed_range_mps"]
 
-    def advance(self, snapshot, now):
+    def advance(self, snapshot, now, *, command_ready=True):
         if self.status != "running":
             return None
-        if not self._fresh(snapshot):
-            return self._abort("定位或推进器反馈缺失/超龄，已切换至零指令")
+        feedback = "推进器反馈" if self.transition_mode == "actuator_time" else "定位或推进器反馈"
+        times = self._feedback_times(snapshot, now)
+        if times is None:
+            return self._abort(feedback + "缺失/超龄，已切换至零指令")
         sample = self._sample(snapshot)
         if sample is None:
-            return self._abort("定位或推进器反馈字段无效，已切换至零指令")
+            return self._abort(feedback + "字段无效，已切换至零指令")
         elapsed = now - self.stage_started
-        self.samples.append((now, sample))
         if elapsed > self.stage["timeout_s"]:
-            return self._abort(self.stage["name"] + " 阶段稳定等待超时，已切换至零指令")
-        if elapsed < self.stage["min_duration_s"] - 1e-9 or not self._stable(now):
+            return self._abort(self.stage["name"] + " 阶段超时，已切换至零指令")
+        # The stage deadline includes the ramp. Only stability sampling waits
+        # until the command has reached the stage target.
+        if not command_ready:
+            return None
+        # Observe each snapshot once. No required stream may extend the
+        # stability window on behalf of another stream that has gone quiet.
+        oldest, newest = times
+        if self.samples and newest <= self.samples[-1][0] + 1e-9:
+            return None
+        # A cached frame from before the ramp ended earns no earlier time.
+        self.samples.append((newest if self.samples else now, sample))
+        if elapsed < self.stage["min_duration_s"] - 1e-9 or not self._stable(oldest):
             return None
         if self.stage_index + 1 < len(self.stages):
             self.stage_index += 1
             self.stage_started = now
             self.samples.clear()
             stage = self.stage
-            note = "%s · %s · 双机 %d%% / %d°" % (
-                self.action_id, stage["name"], stage["command"]["port_throttle"],
-                stage["command"]["port_angle"])
+            note = "%s · %s · %s" % (
+                self.action_id, stage["name"], command_summary(stage["command"]))
+            if self.transition_mode == "actuator_time" and stage["kind"] == "rest":
+                note += " · 仅等待执行器与恢复时间，未确认船舶静止"
             return "stage_start", self.command, note
         self.status = "completed"
         return "complete", _dual(0), self.action_id + " · 序列执行完成，激励充分性仍待审计"
@@ -357,16 +429,22 @@ class TrialSequenceController:
         self.publisher.update(output)
         return output == target
 
+    def _step(self, snapshot, now):
+        target = self.sequence.command
+        ready = self._output_command == target
+        # The publisher runs independently. Check this tick's feedback before
+        # making a higher throttle or another angle available to it.
+        transition = self.sequence.advance(snapshot, now, command_ready=ready)
+        if transition is None and not ready:
+            self._ramp(target, now)
+        return transition
+
     def _run(self):
         try:
             while not self._stop_event.is_set():
                 if not self.publisher.active:
                     raise RuntimeError("控制发布线程已停止")
-                now = time.monotonic()
-                if not self._ramp(self.sequence.command, now):
-                    self._stop_event.wait(self.poll_period)
-                    continue
-                transition = self.sequence.advance(self.snapshot(), now)
+                transition = self._step(self.snapshot(), time.monotonic())
                 if transition is not None:
                     kind, command, note = transition
                     if kind == "stage_start":

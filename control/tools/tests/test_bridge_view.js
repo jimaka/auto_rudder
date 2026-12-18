@@ -57,14 +57,21 @@ test("missing feedback freezes the last position and does not bridge history gap
     assert.equal(state.x, 60);
 });
 
-test("idle commands stay neutral, expired targets are hidden, disconnect clears recording status", () => {
+function setupPanel() {
     const fields = {};
-    const byId = key => fields[key] ??= {dataset:{}, classList:{toggle(){}}};
-    const engine = {rpm:{}, cells:[{}, {}, {}, {}]};
+    const byId = key => fields[key] ??= {dataset:{}, classList:{
+        toggle(name, value) { this[name] = value; }
+    }};
+    const engines = [0,1].map(() => ({rpm:{}, cells:[{}, {}, {}, {}]}));
     Object.assign(env, {
         document:{body:byId("body")}, byId, topics:[{count:{}}, {count:{}}, {count:{}}],
-        engines:[engine], series:[], clock: String, drawDial(){}, updateTelemetry(){}
+        engines, series:[], clock: String, drawDial(){}, updateTelemetry(){}
     });
+    return {fields, engines};
+}
+
+test("idle commands stay neutral, expired targets are hidden, disconnect clears recording status", () => {
+    const {fields, engines:[engine]} = setupPanel();
     const state = new BridgeState();
     for (const [tick, command] of [null, [0,0,0,0], [35,8,35,8]].entries()) {
         state.accept(frame(tick, {command, command_stale:true, recording:true}));
@@ -73,12 +80,82 @@ test("idle commands stay neutral, expired targets are hidden, disconnect clears 
         assert.equal(engine.cells[0].textContent, "—");
         assert.equal(engine.cells[1].textContent, "23.0%");
         assert.equal(fields.recStatus.textContent, "采集中");
+        if (tick === 0) assert.match(fields.stageInfo.textContent, /隔离仿真.*Tk.*启用手动输出/);
+        if (tick === 1) assert.ok(fields.stageInfo.hidden);
+        if (tick === 2) assert.match(fields.stageInfo.textContent, /0.5 秒.*归零/);
     }
     state.status = "disconnected";
     renderBridge(state);
     assert.equal(fields.status.dataset.connection, "disconnected");
     assert.equal(fields.recStatus.textContent, "采集状态未知");
     assert.equal(engine.cells[1].textContent, "—");
+    assert.match(fields.stageInfo.textContent, /重连.*BRIDGE_URL/);
+});
+
+test("monitor view never suggests sending commands or claims to zero the drives", () => {
+    const {fields} = setupPanel();
+    const state = new BridgeState();
+    state.accept(frame(1, {mode:"monitor", command:null, command_stale:true}));
+    renderBridge(state);
+    assert.ok(fields.stageInfo.hidden);
+    state.accept(frame(2, {mode:"monitor", command_stale:true}));
+    renderBridge(state);
+    assert.ok(fields.stageInfo.hidden);
+    assert.equal(fields.commandState.textContent, "指令超时");
+});
+
+test("pose, actuator feedback and command readbacks remain independent", () => {
+    const {fields, engines:[port,starboard]} = setupPanel();
+    const state = new BridgeState();
+    state.accept(frame(1));
+    state.accept(frame(2, {valid:false, pose_valid:false, feedback_valid:true,
+        x:99, feedback:[33,-14,21,17], command:[35,-15,20,18]}));
+    renderBridge(state);
+    assert.equal(state.x, 30);
+    assert.equal(fields.position.textContent, "");
+    assert.equal(fields.body.classList["pose-live"], false);
+    assert.equal(fields.body.classList["feedback-live"], true);
+    assert.match(fields.stageInfo.textContent, /定位缺失/);
+    assert.deepEqual(port.cells.map(c => c.textContent), ["35%", "33.0%", "-15°", "-14.0°"]);
+    assert.deepEqual(starboard.cells.map(c => c.textContent), ["20%", "21.0%", "18°", "17.0°"]);
+    state.accept(frame(3, {valid:false, pose_valid:true, feedback_valid:false, x:60}));
+    renderBridge(state);
+    assert.equal(state.x, 60);
+    assert.equal(state.trail.length, 1);
+    assert.equal(fields.body.classList["pose-live"], true);
+    assert.equal(fields.body.classList["feedback-live"], false);
+    assert.match(fields.stageInfo.textContent, /推进器反馈缺失/);
+    assert.equal(starboard.rpm.textContent, "—");
+    assert.deepEqual(port.cells.map(c => c.textContent), ["40%", "—", "25°", "—"]);
+    state.accept(frame(4, {command:null, command_stale:true, counts:{command:1}}));
+    renderBridge(state);
+    assert.equal(fields.commandState.textContent, "指令无效");
+    assert.match(fields.stageInfo.textContent, /无效指令.*归零/);
+    assert.equal(state.history.length, 2);
+    assert.deepEqual(port.cells.map(c => c.textContent), ["—", "23.0%", "—", "20.0°"]);
+    state.accept(frame(5));
+    renderBridge(state);
+    assert.ok(fields.stageInfo.hidden);
+    assert.equal(fields.commandState.textContent, "指令正常");
+    assert.equal(state.accept({type:"not-a-state"}), false);
+    renderBridge(state);
+    assert.equal(state.poseLive, false);
+    assert.deepEqual(port.cells.map(c => c.textContent), ["—","—","—","—"]);
+});
+
+test("first connection failure points to the latest bridge URL and schedules a retry", () => {
+    const {fields} = setupPanel();
+    let retry;
+    Object.assign(env, {
+        WebSocket:class { constructor() { throw Error("offline"); } },
+        setTimeout:fn=>{retry=fn;}
+    });
+    const state = new BridgeState();
+    connectBridge("ws://localhost/test/ws", state);
+    renderBridge(state);
+    assert.equal(fields.mode.textContent, "连接失败");
+    assert.match(fields.stageInfo.textContent, /重连.*BRIDGE_URL/);
+    assert.equal(typeof retry, "function");
 });
 
 test("a silent or stuck source expires and reconnects without any publisher", () => {

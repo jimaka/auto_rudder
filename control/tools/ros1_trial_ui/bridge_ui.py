@@ -1,5 +1,6 @@
 """Tk child for the isolated bridge. All control still goes through TrialApp."""
 import os
+from pathlib import Path
 import signal
 import sys
 import tkinter as tk
@@ -24,7 +25,7 @@ def create_app(root, output, config):
     return app
 
 
-def main(output, config):
+def main(output, config, ready_path=None):
     uri = os.environ["ROS_MASTER_URI"]
     if urlsplit(uri).hostname != "127.0.0.1":
         raise RuntimeError("仿真采集台需要独立的本机 Master")
@@ -36,8 +37,16 @@ def main(output, config):
 
     signal.signal(signal.SIGTERM, request_close)
     signal.signal(signal.SIGINT, request_close)
-    root = tk.Tk()
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        raise SystemExit("无法打开隔离仿真采集台，请检查图形显示和 DISPLAY：%s" % exc)
     app = create_app(root, output, config)
+    if not app.connected:
+        root.destroy()
+        raise SystemExit("隔离仿真采集台未连接到 ROS Master")
+    if ready_path:
+        root.after_idle(Path(ready_path).touch)
 
     def poll():
         # Never touch Tk or rosbag from the signal handler. Let in-flight
