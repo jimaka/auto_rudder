@@ -91,6 +91,7 @@ class RosBackend:
         self.control_receiver = ""
         self.emergency_controller = None
         self.sequence_controller = None
+        self.field_safety = None
 
     def connect(self):
         if self.rospy is None:
@@ -630,7 +631,8 @@ class RosRunRecorder:
                         if on_stopped:
                             on_stopped(manifest)
             controller = TrialSequenceController(
-                self.backend.command_publisher, sequence, self.backend.snapshot, handle_event)
+                self.backend.command_publisher, sequence, self.backend.snapshot, handle_event,
+                field_safety=getattr(self.backend, "field_safety", None))
             self.backend.sequence_controller = controller
             controller.start()
         except Exception as exc:

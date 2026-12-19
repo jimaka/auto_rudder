@@ -288,6 +288,20 @@ class TrimWidgetTest(unittest.TestCase):
         sequence = self.app._checked_sequence("A01")
         self.assertEqual(sequence.transition_mode, "motion_feedback")
 
+    def test_small_field_checkbox_loads_independent_profile(self):
+        field = self.app.field
+        field.draft_enabled.set(True)
+        field.save_button.invoke()
+        self.assertTrue(self.app.field_safety.enabled)
+        self.assertEqual(self.app.vars["parameter_card_version"].get(), "P00_SMALL_FIELD_V1")
+        with self.assertRaises(ValueError):
+            self.app._checked_sequence("D01")
+        field.draft_enabled.set(False)
+        field.save_button.invoke()
+        self.assertFalse(self.app.field_safety.enabled)
+        self.assertEqual(self.app.vars["parameter_card_version"].get(), "P00_V1")
+        self.assertEqual(self.app._checked_sequence("D01").action_id, "D01")
+
     def test_original_readback_and_expiry(self):
         self.enable()
         reading = {"latest": {"port_thruster_angle": 2.8, "cmd_port_thruster_angle": 3},

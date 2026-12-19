@@ -31,6 +31,7 @@ def default_sequence_config():
         "medium_angle": 30,
         "large_angle": 50,
         "response_time_constant_s": 30.0,
+        "response_settle_s": None,
         "baseline_duration_s": 10.0,
         "init_window_s": 30.0,
         "steady_window_s": 60.0,
@@ -72,7 +73,7 @@ def load_sequence_config(path=None):
         raise ValueError("无法读取航次序列参数 %s：%s" % (source, exc))
     if values.get("schema_version") != 1:
         raise ValueError("航次序列参数 schema_version 必须为 1")
-    for action_id in SUPPORTED_SEQUENCE_ACTIONS:
+    for action_id in values.get("allowed_actions", SUPPORTED_SEQUENCE_ACTIONS):
         build_trial_sequence(action_id, values)
     merged = default_sequence_config()
     merged.update(values)
@@ -130,7 +131,16 @@ def build_trial_sequence(action_id, config, trim_deg=0):
     values.update(config)
     if values["transition_mode"] not in TRANSITION_MODES:
         raise ValueError("航次换段模式必须为 motion_feedback 或 actuator_time")
+    allowed = values.get("allowed_actions")
+    if allowed is not None:
+        if not isinstance(allowed, list) or not allowed \
+                or any(action not in SUPPORTED_SEQUENCE_ACTIONS for action in allowed):
+            raise ValueError("allowed_actions 包含未知动作或为空")
+        if action_id not in allowed:
+            raise ValueError("小场地参数卡未开放动作：" + action_id)
     for key, value in values.items():
+        if value is None:
+            continue
         if key.endswith(("_s", "_mps", "_degps")) or key in (
                 "throttle_tolerance", "angle_tolerance_deg"):
             try:
@@ -175,7 +185,9 @@ def _nominal_stages(action_id, values):
     recover = values["recover_window_s"]
     stage_minimum = values[action_id + "_stage_min_s"]
     stage_timeout = values[action_id + "_stage_timeout_s"]
-    active_minimum = max(stage_minimum, 4 * response + steady)
+    response_settle = (4 * response if values["response_settle_s"] is None
+                       else values["response_settle_s"])
+    active_minimum = max(stage_minimum, response_settle + steady)
     recovery = _stage("recover", zero, "rest", 0, recover, values["recovery_timeout_s"])
     if action_id == "A01":
         stages = [
@@ -193,7 +205,7 @@ def _nominal_stages(action_id, values):
         ]
     else:
         stages = [
-            _stage("initial_low", low, "straight", max(stage_minimum, 4 * response + init),
+            _stage("initial_low", low, "straight", max(stage_minimum, response_settle + init),
                    init, stage_timeout),
             _stage("mid", mid, "straight", active_minimum, steady, stage_timeout),
             _stage("low_return", low, "straight", active_minimum, steady, stage_timeout),
@@ -370,12 +382,14 @@ class TrialSequence:
 
 
 class TrialSequenceController:
-    def __init__(self, publisher, sequence, snapshot, on_event, poll_period=0.02):
+    def __init__(self, publisher, sequence, snapshot, on_event, poll_period=0.02,
+                 field_safety=None):
         self.publisher = publisher
         self.sequence = sequence
         self.snapshot = snapshot
         self.on_event = on_event
         self.poll_period = poll_period
+        self.field_safety = field_safety
         self._stop_event = threading.Event()
         self._thread = None
         self._output_command = None
@@ -444,7 +458,12 @@ class TrialSequenceController:
             while not self._stop_event.is_set():
                 if not self.publisher.active:
                     raise RuntimeError("控制发布线程已停止")
-                transition = self._step(self.snapshot(), time.monotonic())
+                snapshot = self.snapshot()
+                if self.field_safety is not None:
+                    decision = self.field_safety.evaluate(snapshot)
+                    if decision["stop"]:
+                        raise RuntimeError(decision["reason"])
+                transition = self._step(snapshot, time.monotonic())
                 if transition is not None:
                     kind, command, note = transition
                     if kind == "stage_start":

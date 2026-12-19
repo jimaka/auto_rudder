@@ -28,10 +28,14 @@ class ExtendedCatalog:
 
     def stage(self, name, cmd, kind="input", minimum=60, timeout=None,
               window=None, direction=0):
+        override = self.config.get("stage_overrides", {}).get(name, {})
+        minimum = override.get("min_duration_s", minimum)
+        window = override.get("stable_window_s", window)
         if window is None:
             window = self.config["steady_window_s"]
         if timeout is None:
             timeout = max(minimum * 2, minimum + window)
+        timeout = override.get("timeout_s", timeout)
         return {
             "name": name, "command": cmd, "kind": kind,
             "min_duration_s": float(minimum * self.scale),

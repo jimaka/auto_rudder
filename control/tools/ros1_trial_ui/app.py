@@ -12,6 +12,8 @@ from tkinter import messagebox, simpledialog, ttk
 
 from command_control import CONTROL_TOPIC, ZERO_COMMAND, apply_link, normalize_command
 from emergency_stop import emergency_command
+from field_panel import FieldMap, FieldPanel
+from field_safety import FieldSafety
 from flow_preview import PROFILE_FIELDS, build_action_flow
 from ros_backend import RecorderError, RosBackend
 from straight_trim import apply_straight_trim
@@ -111,6 +113,9 @@ class TrialApp:
     def __init__(self, root, backend=None, output_root=None, sequence_config_path=None):
         self.root = root
         self.backend = backend or RosBackend()
+        self.field_map = FieldMap.load_default()
+        self.field_safety = FieldSafety()
+        self.backend.field_safety = self.field_safety
         self.recorder = None
         self.connected = False
         self.busy = False
@@ -255,12 +260,15 @@ class TrialApp:
         self.command_tab = ttk.Frame(self.notebook, style="Panel.TFrame", padding=7)
         self.trim = TrimPanel(self.notebook, self._trim_context, self._trim_locked,
                               self._refresh_manual_preview)
+        self.field = FieldPanel(self.notebook, self.field_map, self.field_safety,
+                                self._field_context, self._trim_locked, self._field_changed)
         self.notebook.add(self.trial_tab, text=" 试验信息 ")
         self.notebook.add(self.environment_tab, text=" 载况与环境 ")
         self.notebook.add(self.topics_tab, text=" ROS 话题 ")
         self.notebook.add(self.flow_tab, text=" 流程预览 ")
         self.notebook.add(self.command_tab, text=" 控制输出 ")
         self.notebook.add(self.trim, text=" 直航标定 ")
+        self.notebook.add(self.field, text=" 小场地 ")
         self._build_trial_tab()
         self._build_environment_tab()
         self._build_topics_tab()
@@ -268,7 +276,7 @@ class TrialApp:
         self._build_command_tab()
         self._build_right(right)
         self.trim.refresh()
-        self.notebook.bind("<<NotebookTabChanged>>", lambda _: self.trim.refresh())
+        self.notebook.bind("<<NotebookTabChanged>>", self._notebook_changed)
 
     def _field(self, parent, row, key, label, required=False, width=28, values=None, readonly=False):
         ttk.Label(parent, text=label + (" *" if required else ""), style="Panel.TLabel").grid(
@@ -625,6 +633,28 @@ class TrialApp:
                 spin.configure(from_=minimum, to=limit)
         self._command_changed()
 
+    def _notebook_changed(self, _event=None):
+        self.trim.refresh()
+        self.field.refresh()
+
+    def _field_context(self):
+        return tuple(self.vars[key].get().strip() for key in ("output_root", "vessel_id"))
+
+    def _field_changed(self, values):
+        filename = "sequence_params_small_field.json" if values["enabled"] else "sequence_params.json"
+        try:
+            config = load_sequence_config(Path(__file__).with_name(filename))
+        except ValueError as exc:
+            self.sequence_config = None
+            self.sequence_config_error = str(exc)
+            raise
+        self.sequence_config = config
+        self.sequence_config_error = ""
+        self.vars["parameter_card_version"].set(config["parameter_card_version"])
+        self.sequence_actuator_time.set(config["transition_mode"] == "actuator_time")
+        self.trim.refresh()
+        self._action_changed()
+
     def _trim_context(self):
         return tuple(self.vars[key].get().strip() for key in
                      ("output_root", "vessel_id", "parameter_card_version"))
@@ -884,6 +914,10 @@ class TrialApp:
                     command["starboard_throttle"], command["starboard_angle"])
         if not messagebox.askokcancel("确认启用手动推进控制", text + self._trim_note(command) + self._receiver_note(),
                                      parent=self.root):
+            return
+        decision = self.field_safety.evaluate(self.backend.snapshot())
+        if decision["stop"]:
+            messagebox.showerror("小场地启动检查", decision["reason"], parent=self.root)
             return
         try:
             self.backend.start_command(
@@ -1183,6 +1217,7 @@ class TrialApp:
         values["notes"] = self.notes_text.get("1.0", "end").strip()
         values["straight_trim"] = self.trim.metadata()
         values["control_receiver"] = self.backend.control_receiver
+        values["small_field"] = self.field_safety.metadata()
         return normalize_trial(values)
 
     def _set_metadata_state(self, recording):
@@ -1282,6 +1317,9 @@ class TrialApp:
                 if not messagebox.askokcancel("确认执行航次控制序列", text + self._receiver_note(), parent=self.root):
                     return
             self.backend.subscribe(topics)
+            decision = self.field_safety.evaluate(self.backend.snapshot())
+            if decision["stop"]:
+                raise RecorderError(decision["reason"] + "；已拒绝开始采集")
         except (RecorderError, ValueError) as exc:
             messagebox.showerror("无法开始采集", str(exc), parent=self.root)
             return
@@ -1548,6 +1586,17 @@ class TrialApp:
         if self.connected:
             snapshot = self.backend.snapshot()
             self._update_telemetry(snapshot)
+            decision = self.field.update_telemetry(snapshot)
+            publisher = self.backend.command_publisher
+            if decision["stop"] and (self._sequence_active() or (publisher and publisher.active)):
+                if not getattr(self, "_field_stop_notified", False):
+                    self._field_stop_notified = True
+                    self.stop_command_output()
+                    self._mark_control_event("field_stop", decision["reason"])
+                    self.command_status.set(decision["reason"])
+                    self.log(decision["reason"], warning=True)
+            elif not decision["stop"]:
+                self._field_stop_notified = False
         self.root.after(250, self._poll)
 
     def _update_telemetry(self, snapshot):
